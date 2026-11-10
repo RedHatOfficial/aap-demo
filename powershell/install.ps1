@@ -50,38 +50,18 @@ function Get-PythonCommand {
   return $null
 }
 
-function Test-PipxAapDemoInstalled {
-  $python = Get-PythonCommand
-  if ($null -eq $python) { return $false }
-  try {
-    $json = & $python -m pipx list --json 2>$null
-    if ($LASTEXITCODE -ne 0) { return $false }
-    $items = $json | ConvertFrom-Json
-    return $null -ne $items.venvs.'aap-demo'
-  } catch {
-    return $false
-  }
-}
-
 function Install-PythonCli {
   $python = Get-PythonCommand
   if ($null -eq $python) {
     throw 'Python 3 is required. Install it with: winget install --id Python.Python.3.12 -e --source winget'
   }
 
-  $hadPipxAapDemo = Test-PipxAapDemoInstalled
   Write-Info 'Installing the Python aap-demo CLI from PyPI with pipx...'
   & $python -m pip install --user pipx --disable-pip-version-check
   if ($LASTEXITCODE -ne 0) { throw "Could not install pipx (exit $LASTEXITCODE)" }
   & $python -m pipx ensurepath --force | Out-Host
-  if ($hadPipxAapDemo) {
-    Write-Info 'Keeping the existing user-managed pipx aap-demo installation'
-  } else {
-    & $python -m pipx install aap-demo
-    if ($LASTEXITCODE -ne 0) { throw "Could not install aap-demo from PyPI (exit $LASTEXITCODE)" }
-    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-    Set-Content -LiteralPath $PipxOwnedMarker -Value 'aap-demo' -NoNewline -Encoding ascii
-  }
+  & $python -m pipx install --force aap-demo
+  if ($LASTEXITCODE -ne 0) { throw "Could not install aap-demo from PyPI (exit $LASTEXITCODE)" }
   Write-Ok 'Python aap-demo installed from PyPI'
 }
 
@@ -257,7 +237,7 @@ if not defined AAP_DEMO_REPO (
   echo aap-demo-v1 is not installed: missing %USERPROFILE%\.aap-demo\repo-path 1>&2
   exit /b 1
 )
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%AAP_DEMO_REPO%\powershell\aap-demo.ps1" %*
+bash "%AAP_DEMO_REPO%\aap-demo.sh" %*
 exit /b %ERRORLEVEL%
 "@ | Set-Content -LiteralPath $LegacyShim -Encoding ascii
   Write-Ok "Legacy Bash launcher installed: $LegacyShim"
