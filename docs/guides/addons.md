@@ -1,8 +1,8 @@
 ---
 type: Guide
 title: Add-ons
-description: Fleet machines, product demos and Automation Orchestrator in the new command, and where the other extras still live.
-tags: [addons, fleet, eda, ao]
+description: Fleet machines and product demos in the new command, and where the other extras still live.
+tags: [addons, fleet, eda]
 status: draft
 stale_after: 2027-01-28
 resource: https://github.com/RedHatOfficial/aap-demo
@@ -125,10 +125,9 @@ aap-demo enable eda-playground
 kubectl get route eda-playground -n eda-playground
 ```
 
-Open the Route and finish AAP OAuth login manually. Set
-`EDA_PLAYGROUND_IMAGE` to a reviewed immutable digest before enabling the addon;
-mutable tags require the explicit `EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true`
-override for disposable testing. This addon is not supported for production use.
+Open the Route and finish AAP OAuth login manually. The default image is an
+experimental maintainer-hosted image; set `EDA_PLAYGROUND_IMAGE` to a reviewed
+tag or digest when appropriate. This addon is not supported for production use.
 The live smoke test waits for the browser check by default; use
 `AAP_DEMO_LIVE_NONINTERACTIVE=true` for unattended validation, which reports
 OAuth as unverified.
@@ -138,102 +137,6 @@ When the manual check is complete, remove the addon:
 ```bash
 aap-demo disable eda-playground
 ```
-
-## Automation Orchestrator
-
-`aap-demo enable ao` installs Automation Orchestrator next to AAP and wires the two together. It is part
-of the new command and needs only `kubectl`, so it does not need Bash ([ADR-045](../adr/045-ao-on-python-command.md)).
-AO is not in the OpenShift 5 catalog yet, so it needs the default OpenShift 4 cluster.
-
-An AO that the older command installed is adopted as it is, with its database and admin password. If its
-database is still in CloudNativePG, AO keeps running on it; moving it to the new PostgreSQL needs
-`aap-demo enable ao --force`, which deletes AO's data.
-
-```bash
-aap-demo enable product-demos   # optional, before AO
-aap-demo enable ao
-```
-
-AO needs the `mcp-server` add-on, the MCP server for AAP, and `enable ao` installs it first when it is
-missing.
-
-AO links its workflows to the product demos' job templates when it installs. When no product demos are
-enabled, `enable ao` says so and carries on. Enable them and run `aap-demo enable ao` again to link them later.
-
-Set `AO_LLM_PROVIDER` to choose the model AO's agentic demos use:
-
-| `AO_LLM_PROVIDER` | Model |
-|---|---|
-| `ollama` (default) | Ollama running on this machine (see below) |
-| `external` | An OpenAI-compatible service (see below) |
-| `none` | No model. The agentic demos are unavailable |
-
-For `external`, set `AO_LLM_BASE_URL` and `AO_LLM_MODEL`, and set `AO_LLM_API_KEY` once. The key is kept in
-the new command's state directory for later runs. A key or settings the older command saved are picked up.
-An `http://` URL is allowed, and the URL's host is added to AO's integration allow-list.
-
-### Ollama on this machine
-
-AO uses Ollama running on the host, not in the cluster, so it can use the Mac's GPU and keep the VM small
-([ADR-046](../adr/046-ao-host-ollama.md)). aap-demo does not install Ollama or download models. You choose
-a model and accept its license.
-
-1. Install Ollama from [ollama.com](https://ollama.com/download), or `brew install ollama` on macOS, and
-   start it.
-2. Pull a model that supports tools, which AO's agents call. Some choices:
-
-   | Model | License |
-   |---|---|
-   | `granite3.3:8b` | Apache 2.0 |
-   | `qwen3:8b` | Apache 2.0 |
-   | `llama3.1:8b` | Llama 3.1 Community License |
-
-   ```bash
-   ollama pull granite3.3:8b
-   ```
-
-3. Run `aap-demo enable ao`.
-
-`enable ao` checks that Ollama answers on `127.0.0.1:11434` and that the cluster reaches it before it
-installs anything. With one model pulled, it uses that one. With several, it asks in a terminal, or set
-`OLLAMA_MODEL`. The choice is saved for later runs; set `OLLAMA_MODEL` again to change it. It warns when the
-model does not list tool support.
-
-Pods reach the host through CRC's `host-network-access`, which `aap-demo create` turns on for a new VM on
-macOS and Windows. A VM created before this needs `aap-demo destroy`, then `aap-demo create`. With it on,
-pods in the VM can reach any service that listens on the host's `127.0.0.1`, not only Ollama. To create
-the VM without it, run `AAP_DEMO_HOST_NETWORK_ACCESS=false aap-demo create`; the `ollama` provider then
-cannot reach the host, so use `external`. On Linux, CRC
-has no such setting: make Ollama listen on the libvirt bridge (`OLLAMA_HOST`) and set `AO_LLM_BASE_URL` to
-that address with `/v1`, or use `external`.
-
-Earlier releases ran Ollama in the cluster. `aap-demo disable ollama` removes that install.
-
-To reinstall AO, run `aap-demo enable ao --force`. To remove it:
-
-```bash
-aap-demo disable ao
-AO_PURGE_DATA=1 aap-demo disable ao   # also remove its database and saved admin password
-```
-
-`disable ao` leaves `mcp-server` installed. Disable it by name.
-
-## Local image cache
-
-The native command can save and reload CRC's OCI image cache. Save and load need a running cluster;
-`validate`, `clear`, and `disable` are host-only and still work after the cluster is removed.
-
-```bash
-aap-demo enable local-cache          # save images from the running cluster
-aap-demo enable local-cache load     # load the cache into a fresh cluster
-aap-demo enable local-cache validate
-aap-demo enable local-cache clear   # one-shot clear; keeps the enabled setting
-aap-demo disable local-cache        # clear and remove the enabled setting
-```
-
-The cache is stored per configured CRC preset under `~/.aap-demo/local-cache/`. See the
-[local-cache README](../../addons/local-cache/README.md) and [ADR-021](../adr/021-local-cache-addon.md)
-for the cache format, catalog pinning, and rewrite behavior.
 
 ## Everything else
 
