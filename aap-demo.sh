@@ -648,14 +648,50 @@ Cluster
   kubeconfig        Extract and merge kubeconfig
   redeploy-all      Destroy the cluster and redeploy fresh
 
-AAP
-  deploy            Deploy AAP $AAP_VERSION (operator + CR)
-  status            Show cluster and AAP status
-  watch             Watch deployment status
-  idle              Scale AAP down or up
-  clean             Remove the AAP deployment
-  redeploy          Clean and redeploy AAP
-  wire              Re-run addon wiring
+COMMANDS (all infrastructure types):
+    deploy          Deploy AAP $AAP_VERSION (operator + CR)
+    status          Show cluster and AAP status
+    clean           Remove AAP deployment
+    watch           Watch AAP deployment status
+    redeploy        Clean AAP and redeploy
+    idle [true|false] Scale down/up AAP to save resources
+                    No arg: show current state
+                    true:   scale down all components
+                    false:  scale up all components
+    diagnose [--ai] Check environment health and identify common issues
+                    Checks: cluster, storage, SCCs, pods, PVCs, DNS
+                    --ai: analyze issues with Claude AI (requires 'claude' CLI)
+    must-gather [dir] Collect AAP and cluster diagnostics
+                    Uses AAP must-gather image for AAP-specific collection
+                    Output saved to must-gather.local.<timestamp> (or specified dir)
+    v2 [args...]     Run the Python v2 CLI (for example: aap-demo.sh v2 deploy)
+    enable [addon]  Enable an addon (fleet, olm, console, registry, mcp-server, portal)
+                    Fleet backends: --backend qemu|kube-native
+                    --no-import with --backend kube-native skips AAP registration
+    disable [addon] Disable an addon
+                    Fleet: --backend kube-native delegates to the Python addon
+    fleet --backend qemu|kube-native|all <action>
+    fleet add [N] --image <path>  Create N managed RHEL VMs (requires: enable fleet)
+    fleet remove [N|name]  Remove last N VMs or a specific VM by name
+    fleet list             List running fleet node VMs
+    fleet destroy          Remove all VMs and AAP resources
+    (legacy Bash v1; local QEMU VMs only)
+    Kubernetes-native fleet: aap-demo fleet list (Kubernetes pod-backed nodes)
+    enable [addon]  Enable an addon (ao, ao-pr-testing, mcp-server, opa, portal, portal-operator, setup-pah, product-demos, local-cache, ollama, keycloak, fleet, eda-playground)
+                    portal-operator is Technology Preview and AMD64 only
+                    eda-playground: EDA Playground for testing event-driven integrations
+    keycloak configure [--target aap|ao|all] [--map-groups] [--apply]
+                    Configure Keycloak OIDC consumers; dry-run unless --apply
+                    --map-groups aligns Keycloak groups with AAP roles and AO groups
+    disable [addon] Disable an addon
+                    local-cache: Cache container images locally (~30GB).
+                    Saves images from a running cluster for fast reloads.
+                    Usage: enable local-cache [save|load|clear]
+    redhat-status   Check Red Hat registry status (alias: rh-status)
+    config          Configure aap-demo settings
+    update          Pull latest code and reinstall
+    version         Show aap-demo version and build timestamp
+    help            Show this help
 
 COMMANDS:
     create          Create OpenShift Local cluster
