@@ -23,10 +23,6 @@ from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
 from aap_demo.core.errors import AddonError
 
 _FLEET = FleetAddon()
-_MONITORING = MonitoringAddon()
-_OPA = OpaAddon()
-_LOCAL_CACHE = LocalCacheAddon()
-_KEYCLOAK = KeycloakAddon()
 _EDA_PLAYGROUND = ShellAddon(
     "eda-playground",
     required_tools=("bash", "curl", "jq", "kubectl", "base64"),
@@ -36,32 +32,10 @@ _EDA_PLAYGROUND = ShellAddon(
     state_dir_env="EDA_PLAYGROUND_STATE_DIR",
 )
 
-_KUBE_TOOLS = ("bash", "curl", "jq", "kubectl")
-_AO = AoAddon()
-_MCP_SERVER = ShellAddon(
-    "mcp-server",
-    required_tools=_KUBE_TOOLS,
-    delete_tools=("bash", "kubectl"),
-    wire_after_enable=False,
-    dependencies=(),
-    self_wire=True,
-)
-_OLLAMA = OllamaCleanup()
-_CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND, _MCP_SERVER)}
-
 _REGISTRY: Dict[str, Addon] = {
     _FLEET.name: _FLEET,
-    _MONITORING.name: _MONITORING,
-    _OPA.name: _OPA,
-    _LOCAL_CACHE.name: _LOCAL_CACHE,
-    _KEYCLOAK.name: _KEYCLOAK,
-    _OLLAMA.name: _OLLAMA,
-    **{
-        name: _CUSTOM_SHELL.get(name) or ShellAddon(name)
-        for name in BUNDLED_ADDON_DIRS
-        if name != _AO.name
-    },
-    _AO.name: _AO,
+    **{name: ShellAddon(name) for name in BUNDLED_ADDON_DIRS if name != "eda-playground"},
+    _EDA_PLAYGROUND.name: _EDA_PLAYGROUND,
 }
 
 _ALIASES = {"prometheus": _MONITORING.name}

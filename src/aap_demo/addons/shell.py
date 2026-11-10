@@ -54,21 +54,10 @@ BUNDLED_ADDON_DIRS: tuple = (
     "product-demo-openshift",
     "product-demo-satellite",
     "eda-playground",
-    "ao",
-    "mcp-server",
 )
 
 #: Names ``aap-demo enable`` prints when no addon is given.
-PUBLIC_SHELL_ADDONS: tuple = (
-    "product-demos",
-    "product-demo-satellite",
-    "eda-playground",
-    "ao",
-    "mcp-server",
-)
-
-#: Extra environment for one installer run, worked out before it starts.
-Prepare = Callable[[AppContext], Dict[str, str]]
+PUBLIC_SHELL_ADDONS: tuple = ("product-demos", "product-demo-satellite", "eda-playground")
 
 
 _INSTALLER_TOOLS = ("bash", "curl", "jq")
@@ -100,29 +89,6 @@ def scripts_root() -> Path:
 
 def wire_script() -> Path:
     return Path(__file__).resolve().with_name("product_demos_wire.sh")
-
-
-def _enable_ao(ctx: AppContext, env: Dict[str, str]) -> None:
-    """Product demos with a Fleet host also set up AO's Fleet workflows (ADR-045).
-
-    Without a configured LLM provider this uses ``none``, as the Bash path did,
-    so product demos do not need Ollama.
-    """
-    import argparse
-    import dataclasses
-
-    from aap_demo.addons import get
-    from aap_demo.addons.ao import llm
-
-    ao_ctx = ctx
-    if not llm.configured_provider(ctx):
-        ao_ctx = dataclasses.replace(ctx, env={**ctx.env, "AO_LLM_PROVIDER": "none"})
-    get("ao").enable(
-        ao_ctx,
-        argparse.Namespace(
-            addon="ao", addon_args=[], fleet_host=env.get("AAP_DEMO_FLEET_HOST", "")
-        ),
-    )
 
 
 def require_tools(
@@ -157,8 +123,6 @@ class ShellAddon:
         wire_after_enable: bool = True,
         dependencies: Sequence[str] = ("product-demos-base",),
         state_dir_env: Optional[str] = None,
-        self_wire: bool = False,
-        prepare: Optional[Prepare] = None,
     ) -> None:
         self.name = name
         self.public = name in PUBLIC_SHELL_ADDONS
@@ -167,10 +131,6 @@ class ShellAddon:
         self.wire_after_enable = wire_after_enable
         self.dependencies = tuple(dependencies)
         self.state_dir_env = state_dir_env
-        #: The installer wires itself after a good install (``AAP_DEMO_WIRE_AFTER_DEPLOY=1``).
-        self.self_wire = self_wire
-        #: Runs before the installer on enable: dependencies first, then extra environment.
-        self.prepare = prepare
 
     def enable(self, ctx: AppContext, args: object) -> int:
         extra = getattr(args, "addon_args", None) or []
@@ -214,9 +174,6 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     # wire inside their installer, before steps that need the wiring.
     env["AAP_DEMO_WIRE_AFTER_DEPLOY"] = "1" if addon.self_wire and not delete else "0"
     env["AAP_DEMO_ENABLED_ADDONS"] = " ".join(_enabled(ctx))
-    # The global --force reaches installers the way the bash command passed it.
-    if ctx.force:
-        env["FORCE"] = "1"
     if addon.state_dir_env:
         env[addon.state_dir_env] = str(ctx.paths.state_dir / name)
 
@@ -257,17 +214,9 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
         _say(ctx, f"{name} disabled", addon=name, enabled=False)
         return 0
 
-    previously_enabled = _enabled(ctx)
     _remember(ctx, name, addon.dependencies)
     if addon.wire_after_enable:
         _wire(ctx, env)
-    if name == "product-demos" and env.get("AAP_DEMO_FLEET_HOST"):
-        try:
-            _enable_ao(ctx, env)
-        except AddonError:
-            if name not in previously_enabled:
-                _save_enabled(ctx, [item for item in _enabled(ctx) if item != name])
-            raise
     _say(ctx, _enabled_message(name), addon=name, enabled=True)
     return 0
 
