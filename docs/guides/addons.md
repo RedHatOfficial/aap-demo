@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Add-ons
-description: Fleet machines and product demos in the new command, and where the other extras still live.
+description: Fleet demo machines in the new command, and where the other extras still live.
 tags: [addons, fleet, eda]
 status: draft
 stale_after: 2027-01-28
@@ -140,8 +140,9 @@ aap-demo disable eda-playground
 
 ## Everything else
 
-Portal and the other extras are not in the new command yet.
-Asking the new command for one of them stops with a short error, and your cluster is left as it was.
+Portal, Automation Orchestrator, EDA Playground, product demos, a local cache of container images, and the MCP server
+are not in the new command yet. Asking the new command for one of them stops with a short error, and your cluster is
+left as it was.
 
 Use [the older command](older-command.md) for those. For example, after you have renamed it:
 
@@ -161,32 +162,17 @@ The Python command and native Windows support are deferred.
 ```bash
 aap-demo-v1 enable eda-playground
 kubectl get route eda-playground -n eda-playground
+aap-demo-v1 disable eda-playground
 ```
 
 If the Bash command still has the `aap-demo` name, use that name instead of
 `aap-demo-v1`. Open the Route in a browser and finish AAP OAuth login manually.
-When the manual check is complete, remove the addon:
-
-```bash
-aap-demo-v1 disable eda-playground
-```
-
-The disposable-cluster smoke test waits for this browser check by default:
-
-```bash
-AAP_DEMO_RUN_LIVE_TESTS=true bash test/test-eda-playground-live.sh
-```
-
-For unattended validation, add `AAP_DEMO_LIVE_NONINTERACTIVE=true`. The harness
-then skips the wait and clearly reports OAuth as unverified.
-
 The addon creates the Gateway OAuth application and removes its owned
 application and namespace during cleanup. Retry disable if cleanup reports an
 error.
 
-The image is experimental and hosted in a maintainer's personal GHCR namespace.
-Set `EDA_PLAYGROUND_IMAGE` to a reviewed immutable digest; mutable tags require
-the explicit `EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true` override for disposable
-testing. This addon is not supported for production use. See the
+The default image is an experimental image in a maintainer's personal GHCR
+namespace. Review it or set `EDA_PLAYGROUND_IMAGE` to a reviewed tag or digest.
+This addon is not supported for production use. See the
 [addon README](../../addons/eda-playground/README.md) for configuration and
 limitations.
