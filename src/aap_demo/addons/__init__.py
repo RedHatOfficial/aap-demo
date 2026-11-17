@@ -1,10 +1,8 @@
 """Addon registry: one table of every addon the Python command can enable.
 
-``fleet``, ``monitoring``, ``opa`` and ``ao`` are native Python. Product demos,
-EDA Playground and mcp-server run their bundled bash installers
-(``kind == "legacy"``). ``ollama`` only removes the in-cluster Ollama of earlier
-releases (ADR-046). Any other name is an error that points at the older
-command. See ADR-040.
+``fleet`` and ``monitoring`` are native Python addons. Product demos run their
+bundled bash installers (``kind == "legacy"``). Any other name is an error that
+points at the older command. See ADR-040.
 """
 
 from __future__ import annotations
@@ -14,15 +12,12 @@ from typing import Dict, Literal, Optional, overload
 from aap_demo.addons.ao import AoAddon
 from aap_demo.addons.base import Addon
 from aap_demo.addons.fleet import FleetAddon
-from aap_demo.addons.keycloak import KeycloakAddon
-from aap_demo.addons.local_cache import LocalCacheAddon
 from aap_demo.addons.monitoring import MonitoringAddon
-from aap_demo.addons.ollama import OllamaCleanup
-from aap_demo.addons.opa import OpaAddon
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
 from aap_demo.core.errors import AddonError
 
 _FLEET = FleetAddon()
+_MONITORING = MonitoringAddon()
 _EDA_PLAYGROUND = ShellAddon(
     "eda-playground",
     required_tools=("bash", "curl", "jq", "kubectl", "base64"),
@@ -34,6 +29,7 @@ _EDA_PLAYGROUND = ShellAddon(
 
 _REGISTRY: Dict[str, Addon] = {
     _FLEET.name: _FLEET,
+    _MONITORING.name: _MONITORING,
     **{name: ShellAddon(name) for name in BUNDLED_ADDON_DIRS if name != "eda-playground"},
     _EDA_PLAYGROUND.name: _EDA_PLAYGROUND,
 }
