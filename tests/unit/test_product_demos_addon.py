@@ -157,6 +157,7 @@ def _present_tools(monkeypatch: pytest.MonkeyPatch) -> None:
         "aap_demo.addons.shell.shutil.which",
         lambda name: f"/usr/bin/{name}",
     )
+    monkeypatch.setattr("aap_demo.addons.shell.find_bash", lambda _which=None: "bash")
 
 
 def _deploy(name: str) -> str:
@@ -227,13 +228,10 @@ def test_pyproject_ships_the_opa_fallback_and_native_playbooks() -> None:
 def test_enable_with_no_name_lists_fleet_and_product_demos() -> None:
     assert names() == [
         "ao",
-        "apme-eap",
         "eda-playground",
         "fleet",
-        "keycloak",
-        "local-cache",
         "mcp-server",
-        "monitoring",
+        "ollama",
         "opa",
         "product-demo-satellite",
         "product-demos",
@@ -261,7 +259,6 @@ def test_portal_stays_an_addon_error(app_ctx) -> None:
 
 def test_missing_jq_stops_before_the_installer(app_ctx, monkeypatch) -> None:
     monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda name: None)
-    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
 
     with pytest.raises(PrerequisiteError, match="jq"):
         get("product-demos").enable(app_ctx, argparse.Namespace(addon="product-demos"))
@@ -323,6 +320,62 @@ def test_enable_passes_domain_selection_and_a_galaxy_token(app_ctx, monkeypatch)
     if os.name != "nt":
         assert seen["mode"] == 0o600
     assert _token_files(app_ctx) == []
+
+
+def test_wire_removes_token_when_compatibility_file_setup_fails(app_ctx, monkeypatch) -> None:
+    import aap_demo.addons.shell as shell
+
+    app_ctx.secrets.set("galaxy-token", "offline-token")
+    monkeypatch.setattr(shell, "find_bash", lambda _which=None: "bash")
+    monkeypatch.setattr(shell, "use_oc_for_kubectl", lambda **_kwargs: True)
+
+    def fail_named_temporary_file(**_kwargs):
+        raise OSError("temp file unavailable")
+
+    monkeypatch.setattr(shell.tempfile, "NamedTemporaryFile", fail_named_temporary_file)
+
+    with pytest.raises(OSError, match="temp file unavailable"):
+        shell._wire(app_ctx, {})
+
+    assert _token_files(app_ctx) == []
+
+
+def test_wire_closes_compatibility_file_before_removing_token(app_ctx, monkeypatch) -> None:
+    import aap_demo.addons.shell as shell
+
+    app_ctx.secrets.set("galaxy-token", "offline-token")
+    monkeypatch.setattr(shell, "find_bash", lambda _which=None: "bash")
+    monkeypatch.setattr(shell, "use_oc_for_kubectl", lambda **_kwargs: True)
+    real_named_temporary_file = shell.tempfile.NamedTemporaryFile
+    open_files = []
+
+    class FailingWrite:
+        def __init__(self, **kwargs):
+            self.handle = real_named_temporary_file(**kwargs)
+            self.name = self.handle.name
+            open_files.append(self)
+
+        def write(self, _value):
+            raise OSError("compatibility file write failed")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+        def close(self):
+            self.handle.close()
+
+    monkeypatch.setattr(shell.tempfile, "NamedTemporaryFile", FailingWrite)
+
+    try:
+        with pytest.raises(OSError):
+            shell._wire(app_ctx, {})
+        assert _token_files(app_ctx) == []
+    finally:
+        for handle in open_files:
+            handle.close()
 
 
 def test_locked_keyring_does_not_fail_a_finished_install(app_ctx, monkeypatch) -> None:
@@ -392,6 +445,7 @@ def test_disable_needs_only_bash(app_ctx, monkeypatch, name) -> None:
         "aap_demo.addons.shell.shutil.which",
         lambda tool: "/bin/bash" if tool == "bash" else None,
     )
+    monkeypatch.setattr("aap_demo.addons.shell.find_bash", lambda _which=None: "bash")
     app_ctx.runner.ok(["bash", _deploy(name), "--delete"])
 
     assert get(name).disable(app_ctx, argparse.Namespace()) == 0
@@ -400,35 +454,11 @@ def test_disable_needs_only_bash(app_ctx, monkeypatch, name) -> None:
 
 def test_disable_without_bash_names_only_bash(app_ctx, monkeypatch) -> None:
     monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda tool: None)
-    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
+    monkeypatch.setattr("aap_demo.addons.shell.find_bash", lambda _which=None: None)
 
     with pytest.raises(PrerequisiteError, match="need bash$"):
         get("product-demos").disable(app_ctx, argparse.Namespace())
     assert app_ctx.runner.calls == []
-
-
-@pytest.mark.parametrize("name", ["product-demos", "product-demo-satellite", "eda-playground"])
-def test_bash_addons_on_windows_without_bash_say_not_available_yet(
-    app_ctx, monkeypatch, name
-) -> None:
-    monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda tool: None)
-    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Windows")
-
-    with pytest.raises(PrerequisiteError, match="not available on Windows yet") as excinfo:
-        get(name).enable(app_ctx, argparse.Namespace(addon_args=[]))
-    assert "Install bash" not in (excinfo.value.hint or "")
-    assert app_ctx.runner.calls == []
-
-
-def test_bash_addons_on_windows_with_bash_still_run(app_ctx, monkeypatch) -> None:
-    monkeypatch.setattr(
-        "aap_demo.addons.shell.shutil.which",
-        lambda tool: "C:/Git/bin/bash.exe" if tool == "bash" else None,
-    )
-    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Windows")
-    app_ctx.runner.ok(["bash", _deploy("product-demos"), "--delete"])
-
-    assert get("product-demos").disable(app_ctx, argparse.Namespace()) == 0
 
 
 def test_disable_removes_only_the_named_addon(app_ctx, monkeypatch) -> None:

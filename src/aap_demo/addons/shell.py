@@ -9,8 +9,6 @@ the result in ``addons.enabled``. A wheel carries them under
 from __future__ import annotations
 
 import os
-import platform
-import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -24,17 +22,7 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.core.output import is_structured, render
-
-_LEGACY_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
-_LEGACY_SENSITIVE_PARTS = (
-    "API_KEY",
-    "ACCESS_KEY",
-    "PRIVATE_KEY",
-    "TOKEN",
-    "PASSWORD",
-    "SECRET",
-    "CREDENTIAL",
-)
+from aap_demo.core.platform_tools import find_bash, find_bash_tool
 
 #: ``addons/product-demos/deploy.sh`` writes ``partial <domains>`` to the file
 #: named by ``AAP_DEMO_RESULT_FILE`` when the base installed and some domains
@@ -57,6 +45,7 @@ BUNDLED_ADDON_DIRS: tuple = (
     "eda-playground",
     "ao",
     "mcp-server",
+    "ollama",
 )
 
 #: Names ``aap-demo enable`` prints when no addon is given.
@@ -66,6 +55,7 @@ PUBLIC_SHELL_ADDONS: tuple = (
     "eda-playground",
     "ao",
     "mcp-server",
+    "ollama",
 )
 
 #: Extra environment for one installer run, worked out before it starts.
@@ -107,7 +97,7 @@ def _enable_ao(ctx: AppContext, env: Dict[str, str]) -> None:
     """Product demos with a Fleet host also set up AO's Fleet workflows (ADR-045).
 
     Without a configured LLM provider this uses ``none``, as the Bash path did,
-    so product demos do not need Ollama.
+    so product demos do not pull in Ollama.
     """
     import argparse
     import dataclasses
@@ -127,29 +117,26 @@ def _enable_ao(ctx: AppContext, env: Dict[str, str]) -> None:
 
 
 def require_tools(
-    *,
-    delete: bool = False,
-    tools: Optional[Sequence[str]] = None,
-    name: str = "",
-    system: Optional[str] = None,
+    *, delete: bool = False, tools: Optional[Sequence[str]] = None, name: str = ""
 ) -> None:
     tools = tuple(tools or (_DELETE_TOOLS if delete else _INSTALLER_TOOLS))
-    missing = [name for name in tools if shutil.which(name) is None]
+    missing = []
+    for tool in tools:
+        found = (
+            find_bash(shutil.which) if tool == "bash" and os.name == "nt" else shutil.which(tool)
+        )
+        if tool == "base64" and found is None and os.name == "nt":
+            found = find_bash_tool(tool, shutil.which)
+        if tool == "kubectl" and found is None and use_oc_for_kubectl(which=shutil.which):
+            continue
+        if found is None:
+            missing.append(tool)
     if not missing:
         return
-    label = "product demos" if name == "product-demos" else (name or "the addon")
-    if "bash" in missing and (system or platform.system()) == "Windows":
-        # These installers are bash scripts waiting for their Python port. A
-        # Windows user with bash on PATH can still run them; without it, say
-        # so plainly instead of asking them to install bash.
-        raise PrerequisiteError(
-            f"{label} is not available on Windows yet",
-            hint="Its installer is still a bash script and is being ported to Python. "
-            "Run it from macOS or Linux for now.",
-        )
     hint = "Install " + ", ".join(missing) + " and run the command again."
     if "jq" in missing:
         hint += " On macOS: brew install jq"
+    label = "product demos" if name == "product-demos" else (name or "the addon")
     raise PrerequisiteError(
         label + " need " + " and ".join(missing),
         hint=hint,
@@ -207,8 +194,7 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
         raise AddonError(f"addon {name!r} has no deploy.sh")
 
     extra_env = addon.prepare(ctx) if addon.prepare is not None and not delete else {}
-    env = _legacy_environment(ctx)
-    env.update(ctx.kube_env())
+    env = ctx.kube_env()
     env.update(extra_env)
     if name == "product-demos" and not delete:
         try:
@@ -234,7 +220,10 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     if addon.state_dir_env:
         env[addon.state_dir_env] = str(ctx.paths.state_dir / name)
 
-    argv = ["bash", str(deploy)]
+    bash = find_bash(shutil.which) if os.name == "nt" else "bash"
+    if not bash:
+        raise PrerequisiteError("Git Bash not found", hint="Install Git for Windows and retry.")
+    argv = [bash, str(deploy)]
     if delete:
         argv.append("--delete")
     argv.extend(extra)
@@ -242,12 +231,20 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     result_file = None if delete else _result_file(ctx)
     if result_file is not None:
         env["AAP_DEMO_RESULT_FILE"] = str(result_file)
+    compat_file = None
     try:
-        result = ctx.runner.run(argv, env=env, sink=ctx.console.log_sink(verbose=ctx.verbose))
+        if use_oc_for_kubectl(which=shutil.which):
+            compat_file = _kubectl_compat_file()
+            env["BASH_ENV"] = str(compat_file).replace("\\", "/")
+        result = ctx.runner.run(argv, env=env, sink=ctx.console.log_sink())
         failed_domains = _partial_domains(result_file) if not result.ok else None
     finally:
-        if result_file is not None:
-            result_file.unlink(missing_ok=True)
+        try:
+            if compat_file is not None:
+                compat_file.unlink(missing_ok=True)
+        finally:
+            if result_file is not None:
+                result_file.unlink(missing_ok=True)
     if failed_domains is not None:
         # The base and some domains are in AAP. Record them so disable and a
         # retry see them, wire the credentials, then report the failure.
@@ -286,35 +283,15 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     return 0
 
 
-def _legacy_environment(ctx: AppContext) -> Dict[str, str]:
-    """Load safe variables from the legacy config for bundled shell addons.
-
-    The Bash command has always inherited these settings. Keep that behavior
-    for the Python command while preserving the process environment's higher
-    precedence and never importing credentials from a broadly readable file.
-    """
-    from aap_demo.core.migration import parse_legacy_config
-
-    configured = ctx.env.get("AAP_DEMO_CONFIG")
-    path = Path(configured).expanduser() if configured else ctx.paths.legacy_config_file
-    try:
-        if not path.is_file():
-            return {}
-        values = parse_legacy_config(path.read_text(encoding="utf-8"))
-    except OSError:
-        return {}
-
-    loaded: Dict[str, str] = {}
-    for key, value in values.items():
-        upper = key.upper()
-        if not _LEGACY_ENV_KEY.fullmatch(key):
-            continue
-        if not upper.endswith(("_FILE", "_PATH")) and any(
-            part in upper for part in _LEGACY_SENSITIVE_PARTS
-        ):
-            continue
-        loaded[key] = value
-    return loaded
+def use_oc_for_kubectl(
+    *,
+    windows: Optional[bool] = None,
+    which: Optional[Callable[[str], Optional[str]]] = None,
+) -> bool:
+    """Use OpenShift's kubectl-compatible client when Windows lacks kubectl."""
+    is_windows = os.name == "nt" if windows is None else windows
+    finder = shutil.which if which is None else which
+    return is_windows and finder("kubectl") is None and finder("oc") is not None
 
 
 def _result_file(ctx: AppContext) -> Optional[Path]:
@@ -326,6 +303,29 @@ def _result_file(ctx: AppContext) -> Optional[Path]:
         return None
     os.close(fd)
     return Path(name)
+
+
+def _kubectl_compat_file() -> Path:
+    """Write and close the Bash compatibility function before handing it off."""
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            suffix=".sh",
+            prefix="aap-demo-bash-env-",
+            delete=False,
+        ) as handle:
+            path = Path(handle.name)
+            handle.write('kubectl() { command oc "$@"; }\n')
+    except BaseException:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    return path
 
 
 def _partial_domains(path: Optional[Path]) -> Optional[List[str]]:
@@ -359,15 +359,26 @@ def _wire(ctx: AppContext, env: Dict[str, str]) -> None:
     wire_env["AAP_DEMO_ENABLED_ADDONS"] = " ".join(_enabled(ctx))
     if token_path is not None:
         wire_env["GALAXY_TOKEN_FILE"] = str(token_path)
+    compat_file = None
     try:
+        bash = find_bash(shutil.which) if os.name == "nt" else "bash"
+        if not bash:
+            raise PrerequisiteError("Git Bash not found", hint="Install Git for Windows and retry.")
+        if use_oc_for_kubectl(which=shutil.which):
+            compat_file = _kubectl_compat_file()
+            wire_env["BASH_ENV"] = str(compat_file).replace("\\", "/")
         result = ctx.runner.run(
-            ["bash", str(script), str(library)],
+            [bash, str(script), str(library)],
             env=wire_env,
-            sink=ctx.console.log_sink(verbose=ctx.verbose),
+            sink=ctx.console.log_sink(),
         )
     finally:
-        if token_path is not None:
-            token_path.unlink(missing_ok=True)
+        try:
+            if compat_file is not None:
+                compat_file.unlink(missing_ok=True)
+        finally:
+            if token_path is not None:
+                token_path.unlink(missing_ok=True)
     if not result.ok:
         ctx.console.warn(
             "Product demos are installed, and credential wiring did not finish. "
