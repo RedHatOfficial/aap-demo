@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 
 import pytest
 import yaml
@@ -320,24 +321,48 @@ def test_failed_token_generation_reports_credential_free_recovery(app_ctx, monke
     assert "password" not in output.lower()
 
 
-def test_failed_claude_replacement_restores_previous_entry(app_ctx, tmp_path, monkeypatch) -> None:
+def test_claude_registration_keeps_token_out_of_process_args(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    app_ctx.env = {"HOME": str(tmp_path)}
+    config_path = tmp_path / ".claude.json"
+    existing = {"type": "http", "url": "https://other.example/mcp"}
+    config_path.write_text(json.dumps({"mcpServers": {"other": existing}}), encoding="utf-8")
+    monkeypatch.setattr(mcp_server.shutil, "which", lambda _name: "/usr/bin/claude")
+    runner = _runner(app_ctx)
+    runner.ok("claude mcp get aap-demo")
+
+    assert _configure_claude(app_ctx, "mcp.apps.example.test", "temporary-secret")
+
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    assert document["mcpServers"]["other"] == existing
+    assert document["mcpServers"]["aap-demo"] == {
+        "type": "http",
+        "url": "https://mcp.apps.example.test/mcp",
+        "headers": {"Authorization": "Bearer temporary-secret"},
+    }
+    if os.name != "nt":
+        assert config_path.stat().st_mode & 0o077 == 0
+    assert all("temporary-secret" not in arg for call in runner.calls for arg in call.argv)
+    assert not runner.called("claude mcp add")
+
+
+def test_failed_claude_config_write_preserves_previous_entry(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
     app_ctx.env = {"HOME": str(tmp_path)}
     config_path = tmp_path / ".claude.json"
     previous = {"type": "http", "url": "https://old.example/mcp", "headers": {"X-Old": "x"}}
-    config_path.write_text(json.dumps({"mcpServers": {"aap-demo": previous}}), encoding="utf-8")
-    monkeypatch.setattr(mcp_server.shutil, "which", lambda _name: "/usr/bin/claude")
+    original = {"mcpServers": {"aap-demo": previous}}
+    config_path.write_text(json.dumps(original), encoding="utf-8")
+    monkeypatch.setattr(os, "replace", lambda *_args: (_ for _ in ()).throw(OSError()))
     runner = _runner(app_ctx)
-    runner.ok(["claude", "mcp", "remove", "aap-demo", "--scope", "user"])
-    runner.fail("claude mcp add aap-demo", stderr="write failed")
-    runner.ok(["claude", "mcp", "remove", "aap-demo", "--scope", "user"])
-    runner.ok("claude mcp add-json aap-demo")
 
     assert not _configure_claude(app_ctx, "mcp.apps.example.test", "temporary-secret")
 
-    restore = next(call for call in runner.calls if call.argv[:3] == ("claude", "mcp", "add-json"))
-    assert json.loads(restore.argv[4]) == previous
-    assert "temporary-secret" not in app_ctx.console.stderr
-    assert "previous Claude MCP entry was restored" in app_ctx.console.stderr
+    assert json.loads(config_path.read_text(encoding="utf-8")) == original
+    assert "temporary-secret" not in app_ctx.console.stdout + app_ctx.console.stderr
+    assert not runner.called("claude mcp get")
 
 
 def test_claude_connection_failure_includes_host_dns_guidance(
@@ -348,7 +373,6 @@ def test_claude_connection_failure_includes_host_dns_guidance(
     app_ctx.paths.ingress_ca.parent.mkdir(parents=True)
     app_ctx.paths.ingress_ca.write_text("test CA", encoding="utf-8")
     runner = _runner(app_ctx)
-    runner.ok("claude mcp add aap-demo")
     runner.ok("claude mcp get aap-demo", stdout="✗ Failed to connect")
 
     assert _configure_claude(app_ctx, "mcp.apps.example.test", "temporary-secret")
@@ -358,9 +382,8 @@ def test_claude_connection_failure_includes_host_dns_guidance(
     assert "NODE_EXTRA_CA_CERTS" in output
     assert "mcp.apps.example.test" in output
     assert "aap-demo start" in output
-    assert (
-        next(call for call in runner.calls if call.argv[:3] == ("claude", "mcp", "add")).env is None
-    )
+    status_call = next(call for call in runner.calls if call.argv[:3] == ("claude", "mcp", "get"))
+    assert status_call.env == {"NODE_EXTRA_CA_CERTS": str(app_ctx.paths.ingress_ca)}
 
 
 def test_disable_keeps_state_when_configmap_inspection_is_forbidden(app_ctx) -> None:
@@ -442,7 +465,9 @@ def test_enabling_mcp_runs_ao_wiring_when_ao_is_already_installed(app_ctx, monke
     assert calls == [app_ctx.namespace]
 
 
-def test_token_request_quotes_curl_config_values_and_parses_response(app_ctx) -> None:
+def test_token_request_uses_ingress_ca_and_parses_response(app_ctx, tmp_path) -> None:
+    app_ctx.paths.ingress_ca.parent.mkdir(parents=True)
+    app_ctx.paths.ingress_ca.write_text("test CA", encoding="utf-8")
     app_ctx.runner.ok(
         "kubectl get secret aap-admin-password",
         stdout=base64.b64encode(b'p@ss"word').decode(),
@@ -457,6 +482,9 @@ def test_token_request_quotes_curl_config_values_and_parses_response(app_ctx) ->
     assert 'header = "Content-Type: application/json"' in request.input
     assert 'user = "admin:p@ss\\"word"' in request.input
     assert 'data = "{\\"description\\":\\"claude-mcp\\",\\"scope\\":\\"write\\"}"' in request.input
+    assert "insecure" not in request.input
+    assert "--cacert" in request.argv
+    assert str(app_ctx.paths.ingress_ca) in request.argv
 
 
 def test_token_request_treats_http_failure_as_no_token(app_ctx) -> None:
@@ -467,3 +495,6 @@ def test_token_request_treats_http_failure_as_no_token(app_ctx) -> None:
     app_ctx.runner.fail("curl --silent --show-error --fail", stderr="HTTP 401")
 
     assert _generate_token(app_ctx, "aap.apps.example.test") is None
+    request = next(call for call in app_ctx.runner.calls if call.argv[0] == "curl")
+    assert "insecure" not in (request.input or "")
+    assert "--cacert" not in request.argv

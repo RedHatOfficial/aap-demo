@@ -6,7 +6,9 @@ import argparse
 import base64
 import binascii
 import json
+import os
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -431,19 +433,20 @@ def _generate_token(ctx: AppContext, aap_host: str) -> str | None:
         "request = POST\n"
         f"header = {_curl_config_value('Content-Type: application/json')}\n"
         f"data = {_curl_config_value(token_request)}\n"
-        "insecure\n"
     )
+    argv = [
+        "curl",
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--max-time",
+        "30",
+    ]
+    if ctx.paths.ingress_ca.is_file():
+        argv.extend(["--cacert", str(ctx.paths.ingress_ca)])
+    argv.extend(["--config", "-"])
     response = ctx.runner.run(
-        [
-            "curl",
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--max-time",
-            "30",
-            "--config",
-            "-",
-        ],
+        argv,
         input=curl_config,
     )
     if not response.ok:
@@ -461,69 +464,51 @@ def _curl_config_value(value: str) -> str:
 
 
 def _configure_claude(ctx: AppContext, mcp_host: str, token: str) -> bool:
-    previous = _existing_claude_entry(ctx)
-    if previous is _INVALID_CLAUDE_CONFIG:
+    config_path = Path(ctx.env.get("HOME") or Path.home()) / ".claude.json"
+    try:
+        if config_path.exists():
+            document = json.loads(config_path.read_text(encoding="utf-8"))
+        else:
+            document = {}
+    except (OSError, json.JSONDecodeError):
         ctx.console.warn(
             "Could not inspect Claude Code user configuration; leaving the existing entry "
             "unchanged."
         )
         return False
-    if previous is not None:
-        removed = ctx.runner.run(["claude", "mcp", "remove", "aap-demo", "--scope", "user"])
-        if not removed.ok:
-            ctx.console.warn(
-                "Could not update the existing Claude MCP entry; it was left unchanged."
-            )
-            return False
-
-    added = ctx.runner.run(
-        [
-            "claude",
-            "mcp",
-            "add",
-            "aap-demo",
-            f"https://{mcp_host}/mcp",
-            "--transport",
-            "http",
-            "--scope",
-            "user",
-            "--header",
-            f"Authorization: Bearer {token}",
-        ]
-    )
-    if not added.ok:
-        if previous is not None:
-            ctx.runner.run(["claude", "mcp", "remove", "aap-demo", "--scope", "user"])
-            restored = ctx.runner.run(
-                [
-                    "claude",
-                    "mcp",
-                    "add-json",
-                    "aap-demo",
-                    json.dumps(previous),
-                    "--scope",
-                    "user",
-                ]
-            )
-            if restored.ok:
-                ctx.console.warn(
-                    "Claude MCP setup failed; the previous Claude MCP entry was restored."
-                )
-            else:
-                ctx.console.warn(
-                    "Claude MCP setup failed and the previous entry could not be restored. "
-                    "Restore it from your Claude Code configuration."
-                )
+    if not isinstance(document, dict):
+        ctx.console.warn(
+            "Claude Code user configuration is not a JSON object; leaving it unchanged."
+        )
+        return False
+    servers = document.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        ctx.console.warn("Claude Code mcpServers configuration is invalid; leaving it unchanged.")
+        return False
+    servers["aap-demo"] = {
+        "type": "http",
+        "url": f"https://{mcp_host}/mcp",
+        "headers": {"Authorization": f"Bearer {token}"},
+    }
+    try:
+        _write_claude_config(config_path, document)
+    except OSError:
+        ctx.console.warn(
+            "Could not write Claude Code user configuration; the existing configuration was "
+            "left unchanged."
+        )
         return False
 
     ca_path = ctx.paths.ingress_ca
+    client_env = None
     if ca_path.is_file():
+        client_env = {"NODE_EXTRA_CA_CERTS": str(ca_path)}
         ctx.console.note(
             "For future Claude Code sessions, set NODE_EXTRA_CA_CERTS to "
             f"{ca_path} before launching Claude Code so Node trusts the CRC ingress CA."
         )
 
-    status = ctx.runner.run(["claude", "mcp", "get", "aap-demo"])
+    status = ctx.runner.run(["claude", "mcp", "get", "aap-demo"], env=client_env)
     status_text = f"{status.stdout}\n{status.stderr}".lower()
     if not status.ok or "failed to connect" in status_text:
         ctx.console.warn(
@@ -533,21 +518,27 @@ def _configure_claude(ctx: AppContext, mcp_host: str, token: str) -> bool:
     return True
 
 
-_INVALID_CLAUDE_CONFIG = object()
-
-
-def _existing_claude_entry(ctx: AppContext):
-    home = Path(ctx.env.get("HOME") or Path.home())
-    path = home / ".claude.json"
-    if not path.exists():
-        return None
+def _write_claude_config(path: Path, document: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return _INVALID_CLAUDE_CONFIG
-    servers = document.get("mcpServers", {}) if isinstance(document, dict) else {}
-    entry = servers.get("aap-demo") if isinstance(servers, dict) else None
-    return entry if isinstance(entry, dict) else None
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as stream:
+            temporary_path = Path(stream.name)
+            os.chmod(temporary_path, 0o600)
+            json.dump(document, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def _remember(ctx: AppContext) -> None:
