@@ -231,7 +231,7 @@ def has_signature_failure(
         return False
     if "SignatureValidationFailed" in container_waiting(ctx, namespace, catalog_name=catalog_name):
         return True
-    if not has_image_pull_backoff(ctx, namespace):
+    if not has_image_pull_backoff(ctx, namespace, catalog_name=catalog_name):
         return False
     events = ctx.runner.run(
         [
