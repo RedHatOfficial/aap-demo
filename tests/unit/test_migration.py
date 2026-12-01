@@ -115,6 +115,20 @@ def test_empty_config_falls_back_to_schema_defaults(legacy) -> None:
     assert config.get("addons.enabled") == []
 
 
+def test_empty_legacy_values_fall_back_to_schema_defaults(legacy) -> None:
+    paths = legacy("empty_config")
+    paths.legacy_config_file.write_text('CRC_CPUS=\nCRC_PRESET=""\nNAMESPACE=""\nADDONS=\n')
+
+    plan = migration.plan(paths)
+    migration.apply(paths, plan, secret_store=InMemorySecretStore())
+    config = config_mod.load(paths.config_file, env={})
+
+    assert config.get("crc.cpus") == 8
+    assert config.get("crc.preset") == "microshift"
+    assert config.get("core.namespace") == "aap-operator"
+    assert config.get("addons.enabled") == []
+
+
 def test_addons_only_config(legacy) -> None:
     paths = legacy("addons_only")
     plan = migration.plan(paths)

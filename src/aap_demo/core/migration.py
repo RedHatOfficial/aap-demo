@@ -132,6 +132,8 @@ def legacy_to_config(values: Mapping[str, str]) -> Tuple[Dict[str, Any], List[st
         if target is None:
             unmapped.append(key)
             continue
+        if raw == "":
+            continue
         section_name, field_name = target
         prop = schema.section(section_name)["properties"][field_name]
         data.setdefault(section_name, {})[field_name] = config_mod._coerce(raw, prop)
