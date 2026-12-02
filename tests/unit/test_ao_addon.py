@@ -1,6 +1,7 @@
 """AO and MCP are native; AO uses host Ollama (ADR-046).
 
-The ``ollama`` addon only removes the in-cluster Ollama of earlier releases.
+AO's ``ollama`` provider is the host's Ollama (ADR-046), checked before anything
+installs; the ``ollama`` addon only removes the in-cluster one.
 """
 
 from __future__ import annotations
