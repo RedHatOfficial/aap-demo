@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Dict, Literal, Optional, overload
 
 from aap_demo.addons.ao import AoAddon
+from aap_demo.addons.apme_eap import ApmeEapAddon
 from aap_demo.addons.base import Addon
 from aap_demo.addons.fleet import FleetAddon
 from aap_demo.addons.keycloak import KeycloakAddon
@@ -23,6 +24,7 @@ from aap_demo.addons.opa import OpaAddon
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
 from aap_demo.core.errors import AddonError
 
+_APME_EAP = ApmeEapAddon()
 _FLEET = FleetAddon()
 _MCP_NATIVE = McpServerAddon()
 _MONITORING = MonitoringAddon()
@@ -43,6 +45,7 @@ _OLLAMA = OllamaCleanup()
 _CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND,)}
 
 _REGISTRY: Dict[str, Addon] = {
+    _APME_EAP.name: _APME_EAP,
     _FLEET.name: _FLEET,
     _MCP_NATIVE.name: _MCP_NATIVE,
     _MONITORING.name: _MONITORING,

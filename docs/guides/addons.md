@@ -13,6 +13,23 @@ resource: https://github.com/RedHatOfficial/aap-demo
 Add-ons are optional extras on top of AAP: monitoring, a self-service portal, demo job
 templates, a local model, and practice machines.
 
+## APME Early Access portal
+
+Run the following commands on macOS or Linux. On Windows, run enable from a WSL2
+Linux environment with the CLI, kubectl, and access to the same cluster.
+
+```bash
+aap-demo enable apme-eap
+aap-demo status apme-eap
+aap-demo disable apme-eap
+```
+
+Enable installs Ansible in a private environment and deploys the portal and gateway
+to the `apme` namespace. Disable removes the owned namespace and leaves the shared
+registry available. Use `disable apme-eap --purge-creds` to remove the saved GitHub
+credentials and private key. See the [APME guide](../../addons/apme-eap/README.md)
+for registry, pull-secret, and portal configuration.
+
 ## Monitoring
 
 The Python command can install a small, AAP-focused Prometheus and Grafana stack:
