@@ -109,7 +109,8 @@ def env_map() -> Dict[str, Tuple[str, str]]:
     """
     mapping: Dict[str, Tuple[str, str]] = {}
     for name, key, prop in iter_properties():
-        for annotation in ("x-env", "x-env-legacy"):
+        # Emit legacy names first so canonical x-env wins in env_overlay().
+        for annotation in ("x-env-legacy", "x-env"):
             var = prop.get(annotation)
             if var:
                 mapping[var] = (name, key)
