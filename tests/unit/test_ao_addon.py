@@ -156,11 +156,66 @@ def test_a_host_ollama_failure_stops_before_any_install(app_ctx, monkeypatch) ->
     assert _ran(app_ctx) == []
 
 
-def test_enabled_dependencies_are_not_installed_again(app_ctx) -> None:
+_MCP_CR_GET = (
+    "kubectl",
+    "get",
+    "ansiblemcpservers.mcpserver.ansible.com",
+    "aap-mcp-server",
+    "-n",
+    "aap-operator",
+    "--ignore-not-found",
+    "-o",
+    "name",
+)
+
+
+def _mcp_check(app_ctx, result: CompletedCommand) -> None:
+    app_ctx.runner._rules.insert(0, (_MCP_CR_GET, result))
+
+
+@pytest.fixture
+def mcp_enables(monkeypatch) -> list:
+    """MCP Server installs, recorded instead of run."""
+    seen: list = []
+    monkeypatch.setattr(
+        type(get("mcp-server")), "enable", lambda _self, _ctx, args: seen.append(args.addon) or 0
+    )
+    return seen
+
+
+def test_enabled_dependencies_are_not_installed_again(app_ctx, mcp_enables) -> None:
     app_ctx.config.set("addons.enabled", ["product-demos", "mcp-server"])
+    _mcp_check(
+        app_ctx,
+        CompletedCommand(argv=(), returncode=0, stdout="ansiblemcpserver/aap-mcp-server\n"),
+    )
     deps.prepare(app_ctx)
     assert _ran(app_ctx) == []
+    assert mcp_enables == []
     assert "No product demos are enabled" not in app_ctx.console.stdout + app_ctx.console.stderr
+
+
+def test_a_listed_mcp_server_missing_from_the_cluster_is_installed_again(
+    app_ctx, mcp_enables
+) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "none"
+    app_ctx.config.set("addons.enabled", ["product-demos", "mcp-server"])
+    deps.prepare(app_ctx)
+    assert mcp_enables == ["mcp-server"]
+    out = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "mcp-server is recorded as enabled but is not on this cluster" in out
+    assert "mcp-server" not in app_ctx.config.get("addons.enabled")
+
+
+def test_a_listed_mcp_server_is_trusted_when_the_cluster_cannot_be_checked(
+    app_ctx, mcp_enables
+) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "none"
+    app_ctx.config.set("addons.enabled", ["product-demos", "mcp-server"])
+    _mcp_check(app_ctx, CompletedCommand(argv=(), returncode=1, stderr="forbidden"))
+    deps.prepare(app_ctx)
+    assert mcp_enables == []
+    assert app_ctx.config.get("addons.enabled") == ["product-demos", "mcp-server"]
 
 
 def test_a_detected_mcp_server_is_reused_and_recorded(app_ctx) -> None:
