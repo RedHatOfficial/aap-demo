@@ -1,4 +1,4 @@
-"""AO is native (ADR-045); mcp-server runs its bash installer (ADR-040).
+"""AO and MCP are native; AO uses host Ollama (ADR-046).
 
 AO's ``ollama`` provider is the host's Ollama (ADR-046), checked before anything
 installs; the ``ollama`` addon only removes the in-cluster one.
@@ -7,6 +7,8 @@ installs; the ``ollama`` addon only removes the in-cluster one.
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import re
 from pathlib import Path
 
@@ -20,13 +22,70 @@ from aap_demo.core.errors import AddonError, UsageError
 from aap_demo.exec.runner import CompletedCommand
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_CERT = "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----"
 
 
 @pytest.fixture(autouse=True)
 def _tools(monkeypatch, fake_runner) -> None:
     monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda name: f"/usr/bin/{name}")
     fake_runner.ok("kubectl get ansiblemcpservers.mcpserver.ansible.com")
-    fake_runner.ok("kubectl get deployment aap-mcp-server")
+    fake_runner.ok(
+        "kubectl get ansiblemcpservers.mcpserver.ansible.com aap-mcp-server "
+        "-n aap-operator --ignore-not-found -o name"
+    )
+    fake_runner.ok(
+        "kubectl get deployment aap-mcp-server -n aap-operator --ignore-not-found -o name"
+    )
+    fake_runner.ok(
+        "kubectl get deployment aap-mcp-server -n aap-operator",
+        stdout=json.dumps(
+            {
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "volumes": [{"name": "ingress-ca"}],
+                            "containers": [
+                                {
+                                    "volumeMounts": [{"name": "ingress-ca"}],
+                                    "env": [{"name": "NODE_EXTRA_CA_CERTS"}],
+                                }
+                            ],
+                        }
+                    }
+                }
+            }
+        ),
+    )
+    fake_runner.ok(
+        "kubectl get deployment aap-mcp-server -n aap-operator --ignore-not-found -o name"
+    )
+    fake_runner.ok("kubectl cluster-info")
+    fake_runner.ok("kubectl get route aap", stdout="aap-aap-operator.apps.example.test")
+    fake_runner.ok("kubectl get ingresses.config/cluster")
+    fake_runner.ok(
+        "kubectl get secret router-certs-default",
+        stdout=json.dumps(
+            {"data": {"tls.crt": base64.b64encode(_CERT.encode()).decode()}},
+        ),
+    )
+    fake_runner.ok(
+        "kubectl get configmap aap-ingress-ca",
+        stdout=json.dumps(
+            {
+                "metadata": {
+                    "labels": {
+                        "app.kubernetes.io/managed-by": "aap-demo",
+                        "app.kubernetes.io/name": "mcp-server",
+                    }
+                }
+            }
+        ),
+    )
+    fake_runner.ok("kubectl apply")
+    fake_runner.ok("kubectl rollout status")
+    fake_runner.ok("kubectl patch deployment")
+    fake_runner.fail("kubectl get deployment automation-orchestrator-backend")
+    fake_runner.fail("kubectl get secret aap-admin-password")
 
 
 @pytest.fixture(autouse=True)
@@ -52,10 +111,13 @@ def _call(app_ctx, name: str):
     return next(call for call in app_ctx.runner.calls if call.argv[1] == _deploy(name))
 
 
-def test_ao_is_native_and_mcp_server_is_legacy() -> None:
+def test_ao_and_mcp_server_are_native_and_ollama_is_hidden() -> None:
     assert isinstance(get("ao"), AoAddon)
     assert get("ao").kind == "native"
-    assert get("mcp-server").kind == "legacy"
+    assert get("mcp-server").kind == "native"
+    assert isinstance(get("ollama"), OllamaCleanup)
+    assert get("ollama").public is False
+    assert "ollama" not in names()
     for name in ("ao", "mcp-server"):
         assert get(name).public is True
         assert get(name).needs_cluster is True
@@ -79,8 +141,7 @@ def test_prepare_checks_the_hosts_ollama_then_enables_mcp_server(
     assert deps.prepare(app_ctx) == str(secret)
 
     assert host_checks == [host_ollama.CLUSTER_URL]
-    assert _ran(app_ctx) == ["mcp-server"]
-    assert _call(app_ctx, "mcp-server").env["AAP_DEMO_WIRE_AFTER_DEPLOY"] == "1"
+    assert _ran(app_ctx) == []
     assert app_ctx.config.get("addons.enabled") == ["mcp-server"]
     assert "No product demos are enabled" in app_ctx.console.stdout + app_ctx.console.stderr
 
@@ -108,7 +169,17 @@ def test_a_detected_mcp_server_is_reused_and_recorded(app_ctx) -> None:
     app_ctx.runner._rules.insert(
         0,
         (
-            ("kubectl", "get", "ansiblemcpservers.mcpserver.ansible.com"),
+            (
+                "kubectl",
+                "get",
+                "ansiblemcpservers.mcpserver.ansible.com",
+                "aap-mcp-server",
+                "-n",
+                "aap-operator",
+                "--ignore-not-found",
+                "-o",
+                "name",
+            ),
             CompletedCommand(argv=(), returncode=0, stdout="ansiblemcpserver/aap-mcp-server\n"),
         ),
     )
@@ -122,7 +193,17 @@ def test_prepare_stops_if_existing_mcp_cannot_be_checked(app_ctx) -> None:
     app_ctx.runner._rules.insert(
         0,
         (
-            ("kubectl", "get", "ansiblemcpservers.mcpserver.ansible.com"),
+            (
+                "kubectl",
+                "get",
+                "ansiblemcpservers.mcpserver.ansible.com",
+                "aap-mcp-server",
+                "-n",
+                "aap-operator",
+                "--ignore-not-found",
+                "-o",
+                "name",
+            ),
             CompletedCommand(argv=(), returncode=1, stderr="forbidden"),
         ),
     )
@@ -136,9 +217,8 @@ def test_an_llm_provider_other_than_ollama_skips_the_host_check(
     app_ctx, provider, host_checks
 ) -> None:
     app_ctx.env["AO_LLM_PROVIDER"] = provider
-    app_ctx.runner.ok(["bash", _deploy("mcp-server")])
     deps.prepare(app_ctx)
-    assert _ran(app_ctx) == ["mcp-server"]
+    assert _ran(app_ctx) == []
     assert host_checks == []
 
 
@@ -146,9 +226,8 @@ def test_a_provider_saved_by_the_bash_command_picks_the_dependencies(app_ctx) ->
     legacy = app_ctx.paths.legacy_config_file
     legacy.parent.mkdir(parents=True, exist_ok=True)
     legacy.write_text("AO_LLM_PROVIDER=external\n", encoding="utf-8")
-    app_ctx.runner.ok(["bash", _deploy("mcp-server")])
     deps.prepare(app_ctx)
-    assert _ran(app_ctx) == ["mcp-server"]
+    assert _ran(app_ctx) == []
 
 
 def test_an_unknown_llm_provider_stops_before_any_install(app_ctx) -> None:
@@ -159,10 +238,13 @@ def test_an_unknown_llm_provider_stops_before_any_install(app_ctx) -> None:
 
 
 def test_a_failed_dependency_stops_before_ao(app_ctx) -> None:
-    app_ctx.runner.fail(["bash", _deploy("mcp-server")])
-    with pytest.raises(AddonError, match="enable mcp-server failed"):
+    app_ctx.runner._rules.insert(
+        0,
+        (("kubectl", "cluster-info"), CompletedCommand(argv=(), returncode=1)),
+    )
+    with pytest.raises(AddonError, match="kubectl is not connected"):
         get("ao").enable(app_ctx, argparse.Namespace(addon="ao", addon_args=[]))
-    assert _ran(app_ctx) == ["mcp-server"]
+    assert _ran(app_ctx) == []
     assert not any(c.argv[:2] == ("kubectl", "create") for c in app_ctx.runner.calls)
 
 
