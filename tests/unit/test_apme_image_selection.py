@@ -1,6 +1,7 @@
 """Exercise the install wrapper before any cluster or registry operation."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,8 +34,11 @@ OPENSHIFT_API_URL=https://api.invalid CLUSTER_DOMAIN=apps.invalid AAP_HOST=aap.i
 """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APME_", "GITHUB_", "QUAY_"))}
     env["APME_PYTHON_BIN"] = Path(sys.executable).as_posix()
+    # Resolve PATH first so Windows starts the configured Git Bash executable.
+    bash = shutil.which("bash")
+    assert bash is not None
     subprocess.run(
-        ["bash", "-c", script, "test", addon.as_posix(), mode],
+        [bash, "-c", script, "test", addon.as_posix(), mode],
         cwd=tmp_path,
         env=env,
         check=True,
