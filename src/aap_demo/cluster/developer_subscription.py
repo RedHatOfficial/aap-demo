@@ -50,6 +50,9 @@ def _read_login(ctx: AppContext, read: Callable[[str], str]) -> Optional[Dict[st
         )
         return None
     ctx.console.note("AAP keeps this login for subscription lookup and renewal.")
+    ctx.console.note(
+        "After a matching lookup, aap-demo saves the login in your OS credential store."
+    )
     try:
         user = read("Red Hat username (Enter to skip): ").strip()
         if not user:

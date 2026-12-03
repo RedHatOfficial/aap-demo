@@ -21,8 +21,9 @@ no developer subscription. ADR-036 established explicit consent to spend subscri
 ## Decision
 
 Add a per-invocation `deploy --auto-attach-subscription` flag. Once AAP reports it is unlicensed, send the
-login to the local gateway over HTTPS verified with the ingress CA. Use the existing controller configuration
-API and reject redirects. A successful lookup lets AAP retain credentials for renewal.
+login over HTTPS verified with the ingress CA. Resolve the route serving the operator-owned gateway pods
+using the existing gateway helper. Use the controller configuration API and reject redirects.
+A successful lookup lets AAP retain credentials for renewal.
 
 Select a single distinct, valid AAP entitlement identified by the developer license type or the individual developer
 subscription's full name. Skip ambiguous results. Keep the controller's subscription ID type when attaching and

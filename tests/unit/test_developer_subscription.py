@@ -10,8 +10,8 @@ import warnings
 import pytest
 
 from aap_demo.cli import lifecycle, main, ops
+from aap_demo.cluster import aap, deploy, subscription
 from aap_demo.cluster import developer_subscription as dev
-from aap_demo.cluster import subscription
 from aap_demo.cluster.deploy import DeployResult
 from aap_demo.core.errors import AapDemoError, UsageError
 from aap_demo.core.secrets import SecretStore
@@ -32,7 +32,7 @@ PAID = dict(DEVELOPER, subscription_name="Red Hat Developer Subscription for Tea
 
 class Gateway:
     def __init__(self):
-        self.info = {"valid_key": False}
+        self.info = {}
         self.options = [PAID, DEVELOPER]
         self.attached = DEVELOPER
         self.requests = []
@@ -179,6 +179,7 @@ def test_skips_unsafe_or_ambiguous_options(app_ctx, gateway, options):
 
 
 def test_developer_type_and_numeric_id(app_ctx, gateway):
+    gateway.info = {"valid_key": False}
     gateway.attached = dict(
         DEVELOPER, subscription_name="RHEL Developer", license_type="developer", subscription_id=47
     )
@@ -223,7 +224,7 @@ def test_no_login_read_before_verified_unlicensed_aap(app_ctx, gateway, monkeypa
     if failure == "no-ca":
         app_ctx.paths.ingress_ca.unlink()
     else:
-        gateway.info = {"valid_key": True} if failure == "licensed" else {}
+        gateway.info = {"valid_key": True} if failure == "licensed" else {"unexpected": True}
     monkeypatch.setattr(app_ctx.secrets, "native", lambda: pytest.fail("must not open keyring"))
     run(app_ctx, gateway)
     assert gateway.requests == ([] if failure == "no-ca" else [("", None)])
@@ -261,3 +262,18 @@ def test_clear_cannot_be_combined_with_other_config_actions(app_ctx):
     args = main.build_parser().parse_args(["config", "--clear-credentials", "list"])
     with pytest.raises(UsageError):
         args.func(app_ctx, args)
+
+
+@pytest.mark.parametrize("identified", [False, True])
+def test_deploy_uses_only_the_operator_gateway_for_a_login(app_ctx, monkeypatch, identified):
+    def gateway(_):
+        if not identified:
+            raise AapDemoError("route lookup failed")
+        return "https://operator-gateway.test"
+
+    calls = []
+    monkeypatch.setattr(deploy.gateway, "gateway_url", gateway)
+    monkeypatch.setattr(subscription, "ensure", lambda ctx, **kwargs: calls.append(kwargs))
+    ready = aap.AapReadiness(ready=True, elapsed=1, route="a-different-service.test")
+    deploy._ensure_subscription(app_ctx, ready, auto_attach_subscription=True)
+    assert [call["route"] for call in calls] == (["operator-gateway.test"] if identified else [])

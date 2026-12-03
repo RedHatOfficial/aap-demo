@@ -18,7 +18,7 @@ from aap_demo.core.secrets import SecretStore
     os.environ.get("AAP_DEMO_TEST_NATIVE_KEYRING") != "1",
     reason="requires an unlocked credential store on a disposable test host",
 )
-def test_subscription_login_survives_a_new_store_and_can_be_cleared(monkeypatch, tmp_path):
+def test_subscription_login_survives_a_new_store_and_can_be_cleared(app_ctx, monkeypatch, tmp_path):
     import keyring
     import keyring.core
 
@@ -28,15 +28,35 @@ def test_subscription_login_survives_a_new_store_and_can_be_cleared(monkeypatch,
     # entire service (including the name index), not just the account name.
     monkeypatch.setattr(secrets, "SERVICE", "aap-demo-test-" + uuid.uuid4().hex)
     env = {"AAP_DEMO_DIR": str(tmp_path), "AAP_DEMO_SKIP_MIGRATION": "1"}
-    login = json.dumps(
-        {"subscriptions_username": "ci-user", "subscriptions_password": uuid.uuid4().hex}
-    )
+    login = {"subscriptions_username": "ci-user", "subscriptions_password": uuid.uuid4().hex}
+    offer = {
+        "product_name": "Red Hat Ansible Automation Platform",
+        "subscription_name": dev.INDIVIDUAL,
+        "subscription_id": "ci-id",
+        "valid_key": True,
+    }
+    requests = []
+
+    def controller(*, endpoint, body):
+        requests.append(endpoint)
+        if endpoint == "subscriptions/":
+            assert json.loads(body) == login
+            return 200, [offer]
+        assert endpoint == "attach/" and json.loads(body) == {"subscription_id": "ci-id"}
+        return 200, offer
+
     try:
         keyring.core.init_backend()
         store = SecretStore().native()
         try:
-            store.set(dev.LOGIN, login)
-            assert SecretStore().native().get(dev.LOGIN) == login
+            app_ctx.secrets = SecretStore()
+            monkeypatch.setattr(dev, "_read_login", lambda *_: login)
+            dev.attach(app_ctx, call=controller, read=input)
+            assert json.loads(store.get(dev.LOGIN)) == login
+            app_ctx.secrets = SecretStore()
+            monkeypatch.setattr(dev, "_read_login", lambda *_: pytest.fail("should reuse login"))
+            dev.attach(app_ctx, call=controller, read=input)
+            assert requests == ["subscriptions/", "attach/"] * 2
             assert main.run(["config", "--clear-credentials"], env=env) == 0
             assert SecretStore().native().get(dev.LOGIN) is None
             assert main.run(["config", "--clear-credentials"], env=env) == 0

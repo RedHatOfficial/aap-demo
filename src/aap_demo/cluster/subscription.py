@@ -1,7 +1,7 @@
-"""Attach a subscription manifest to AAP, when the user has agreed to.
+"""Attach a subscription to AAP when the user has agreed to.
 
 Attaching uses up the subscription's capacity, so it is off by default. See
-ADR-036. The manifest is a credential: it is read only to send it to this AAP
+ADRs 036 and 047. The manifest is a credential: it is read only to send it to this AAP
 over a verified connection, and its content never reaches logs or errors.
 """
 
@@ -131,7 +131,8 @@ def ensure(
             return
 
         if auto_attach_subscription:
-            if not isinstance(info, dict) or info.get("valid_key") is not False:
+            # The controller returns an empty license_info object when unlicensed.
+            if not isinstance(info, dict) or (info and info.get("valid_key") is not False):
                 ctx.console.warn(
                     "Developer subscription skipped. AAP did not confirm license status."
                 )

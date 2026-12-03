@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from aap_demo.addons.common import gateway
 from aap_demo.cluster import aap as aap_mod
 from aap_demo.cluster import bootstrap, catalog_signature, coredns, olm, runtime, subscription
 from aap_demo.cluster import namespace as namespace_mod
@@ -411,13 +412,23 @@ def _finish_wait(ctx: AppContext, readiness: aap_mod.AapReadiness) -> None:
 def _ensure_subscription(
     ctx: AppContext, readiness: aap_mod.AapReadiness, auto_attach_subscription: bool
 ) -> None:
-    if readiness.ready:
-        subscription.ensure(
-            ctx,
-            route=readiness.route,
-            password=readiness.password,
-            auto_attach_subscription=auto_attach_subscription,
-        )
+    if not readiness.ready:
+        return
+    route = readiness.route
+    if auto_attach_subscription:
+        # A namespace can have multiple routes signed by the same ingress CA.
+        # Resolve the one serving the operator's gateway before sending a login.
+        try:
+            route = gateway.gateway_url(ctx).removeprefix("https://")
+        except AapDemoError:
+            ctx.console.warn("Developer subscription skipped. Could not identify the AAP gateway.")
+            return
+    subscription.ensure(
+        ctx,
+        route=route,
+        password=readiness.password,
+        auto_attach_subscription=auto_attach_subscription,
+    )
 
 
 def _report_times(
