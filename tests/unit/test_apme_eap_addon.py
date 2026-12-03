@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -13,7 +15,7 @@ import pytest
 import yaml
 
 from aap_demo.addons import apme_eap, get, names, needs_cluster
-from aap_demo.core.errors import AddonError
+from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.exec.runner import CompletedCommand
 
 
@@ -29,8 +31,10 @@ def _env(app_ctx) -> None:
 def _cached_venv(app_ctx) -> None:
     root = Path(__file__).resolve().parents[2] / "addons" / "apme-eap"
     venv = app_ctx.paths.addon_dir("apme-eap") / "venv"
-    (venv / "bin").mkdir(parents=True)
-    (venv / "bin" / "python").write_text("", encoding="utf-8")
+    bin_dir = venv / ("Scripts" if sys.platform == "win32" else "bin")
+    python_name = "python.exe" if sys.platform == "win32" else "python"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / python_name).write_text("", encoding="utf-8")
     (venv / ".requirements.sha256").write_text(
         hashlib.sha256((root / "requirements.txt").read_bytes()).hexdigest() + "\n",
         encoding="utf-8",
@@ -43,7 +47,7 @@ def _cached_venv(app_ctx) -> None:
 
 def _namespace_missing(app_ctx) -> None:
     app_ctx.runner.fail(["kubectl", "get", "namespace", "apme"], stderr="NotFound")
-    app_ctx.runner.ok(["kubectl", "label", "namespace", "apme"])
+    app_ctx.runner.ok(["kubectl", "create", "-f", "-"], stdout="apme-uid")
 
 
 def _registry_pull_secret_ready(app_ctx) -> None:
@@ -55,8 +59,16 @@ def _registry_pull_secret_ready(app_ctx) -> None:
 
 
 def _registry_ready(app_ctx) -> None:
+    app_ctx.runner.ok(
+        ["kubectl", "get", "namespace", "aap-demo-registry"],
+        stdout=json.dumps({"metadata": {"labels": {"app": "aap-demo-registry"}}}),
+    )
     app_ctx.runner.ok(["kubectl", "get", "deployment", "registry"])
     app_ctx.runner.ok(["kubectl", "wait", "--for=condition=available", "deployment/registry"])
+    app_ctx.runner.ok(
+        ["kubectl", "get", "route", "registry", "-n", "aap-demo-registry"],
+        stdout="registry-aap-demo-registry.apps.example.test",
+    )
 
 
 def test_apme_eap_is_a_public_native_addon() -> None:
@@ -75,6 +87,8 @@ def test_missing_registry_is_bootstrapped_before_apme(app_ctx) -> None:
         ["kubectl", "get", "deployment", "registry"],
         stderr="NotFound",
     )
+    app_ctx.runner.fail(["kubectl", "get", "namespace", "aap-demo-registry"], stderr="NotFound")
+    app_ctx.runner.ok(["kubectl", "create", "-f", "-"], stdout="registry-uid")
     app_ctx.runner.ok(["kubectl", "apply", "-f", "-"])
     app_ctx.runner.ok(["kubectl", "wait", "--for=condition=available", "deployment/registry"])
 
@@ -89,6 +103,7 @@ def test_missing_registry_is_bootstrapped_before_apme(app_ctx) -> None:
     )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
 def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -100,13 +115,19 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
-    app_ctx.runner.ok(["kubectl", "label", "namespace", "apme"])
 
     assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
 
-    call = next(call for call in app_ctx.runner.calls if call.argv[0].endswith("/ansible-playbook"))
-    assert call.argv[0].endswith("/ansible-playbook")
-    assert "playbooks/deploy_apme_portal.yml" in call.argv[1]
+    def normalized(path: str) -> str:
+        return path.replace("\\", "/").removesuffix(".exe")
+
+    call = next(
+        call
+        for call in app_ctx.runner.calls
+        if normalized(call.argv[0]).endswith("/ansible-playbook")
+    )
+    assert normalized(call.argv[0]).endswith("/ansible-playbook")
+    assert "playbooks/deploy_apme_portal.yml" in normalized(call.argv[1])
     assert call.env["K8S_AUTH_KUBECONFIG"] == str(app_ctx.kubeconfig)
     temp_root = tempfile.gettempdir()
     assert call.env["ANSIBLE_LOCAL_TEMP"].startswith(temp_root)
@@ -114,15 +135,19 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     assert app_ctx.runner.index_of(["kubectl", "wait"]) < app_ctx.runner.index_of(
         ["~ansible-playbook$"]
     )
-    assert app_ctx.runner.index_of(
-        ["kubectl", "label", "namespace", "apme"]
-    ) < app_ctx.runner.index_of(["~ansible-playbook$"])
-    assert call.cwd.endswith("addons/apme-eap")
+    create = next(c for c in app_ctx.runner.calls if c.argv[:3] == ("kubectl", "create", "-f"))
+    assert (
+        json.loads(create.input)["metadata"]["labels"][apme_eap._OWNER_LABEL]
+        == apme_eap._OWNER_VALUE
+    )
+    assert Path(call.env["PATH"].split(os.pathsep)[0]) == Path(call.argv[0]).parent
+    assert normalized(call.cwd).endswith("addons/apme-eap")
     assert app_ctx.config.get("addons.enabled") == ["apme-eap"]
     assert not (app_ctx.paths.addon_dir("apme-eap") / "vars.yml").exists()
     assert "redacted-password" not in app_ctx.console.stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
 def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -134,7 +159,7 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
-    app_ctx.runner.ok(["kubectl", "delete", "namespace", "apme"])
+    app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
 
     with pytest.raises(AddonError, match="enable apme-eap failed"):
         get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
@@ -142,6 +167,7 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     assert app_ctx.config.get("addons.enabled") == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
 def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -153,12 +179,14 @@ def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> 
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
-    app_ctx.runner.ok(["kubectl", "delete", "namespace", "apme"])
+    app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
 
     with pytest.raises(AddonError, match="enable apme-eap failed"):
         get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
 
-    assert app_ctx.runner.called(["kubectl", "delete", "namespace", "apme"])
+    assert app_ctx.runner.called(
+        ["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"]
+    )
     assert app_ctx.config.get("addons.enabled") == []
 
 
@@ -169,17 +197,20 @@ def test_fresh_enable_bootstraps_the_dedicated_venv(app_ctx, monkeypatch) -> Non
         lambda name: f"/usr/bin/{name}",
     )
     venv_dir = app_ctx.paths.addon_dir("apme-eap") / "venv"
+    bin_dir = venv_dir / ("Scripts" if sys.platform == "win32" else "bin")
+    python_name = "python.exe" if sys.platform == "win32" else "python"
 
     def create_venv(args):
-        (venv_dir / "bin").mkdir(parents=True)
-        (venv_dir / "bin" / "python").write_text("", encoding="utf-8")
+        bin_dir.mkdir(parents=True)
+        (bin_dir / python_name).write_text("", encoding="utf-8")
         return CompletedCommand(argv=tuple(args), returncode=0)
 
-    app_ctx.runner.register(["python3", "-m", "venv"], create_venv)
-    app_ctx.runner.ok([str(venv_dir / "bin" / "python"), "-m", "pip"])
-    app_ctx.runner.ok([str(venv_dir / "bin" / "ansible-galaxy"), "collection"])
+    app_ctx.runner.register([sys.executable, "-m", "venv"], create_venv)
+    app_ctx.runner.ok([str(bin_dir / python_name), "-m", "pip"])
+    galaxy_name = "ansible-galaxy.exe" if sys.platform == "win32" else "ansible-galaxy"
+    app_ctx.runner.ok([str(bin_dir / galaxy_name), "collection"])
 
-    assert apme_eap._ensure_venv(app_ctx, apme_eap._addon_root()) == venv_dir / "bin" / "python"
+    assert apme_eap._ensure_venv(app_ctx, apme_eap._addon_root()) == bin_dir / python_name
     assert (venv_dir / ".requirements.sha256").is_file()
     assert (venv_dir / ".collections.sha256").is_file()
 
@@ -197,9 +228,8 @@ def test_apme_helm_bootstrap_selects_architecture_specific_client() -> None:
         / "main.yml"
     ).read_text(encoding="utf-8")
 
-    assert "apme_helm_bootstrap_platform: >-" in defaults
-    assert "apme_helm_bootstrap_arch: >-" in defaults
-    assert "apme_helm_bootstrap_platform ~ '-' ~ apme_helm_bootstrap_arch" in defaults
+    assert "{{ apme_helm_os }}-{{ apme_helm_arch }}" in defaults
+    assert "helm-v{{ apme_helm_version }}-{{ apme_helm_platform }}.tar.gz" in defaults
     assert "aarch64" in defaults
     assert "linux-amd64.tar.gz" not in defaults
 
@@ -255,20 +285,27 @@ def test_apme_pah_seed_conditions_are_strict_boolean_expressions() -> None:
     assert all("is true" in line for line in seed_lines)
 
 
-def test_crc_portal_url_and_custom_aap_secret_are_discovered(app_ctx) -> None:
+def test_crc_portal_url_and_custom_aap_secret_are_discovered(app_ctx, monkeypatch) -> None:
     app_ctx.env = {
         "APME_EAP_OPENSHIFT_API_URL": "https://api.crc.testing:6443",
         "APME_EAP_CLUSTER_DOMAIN": "crc.testing",
         "APME_EAP_AAP_NAMESPACE": "custom-aap",
         "APME_EAP_AAP_CR_NAME": "demo",
     }
-    app_ctx.runner.ok(
-        ["kubectl", "get", "route", "-n", "custom-aap"],
-        stdout="aap.apps.crc.testing",
-    )
+
+    def gateway_route(ctx, *, namespace, platform_name):
+        assert platform_name == "demo"
+        assert namespace == "custom-aap"
+        return "https://aap.apps.crc.testing"
+
+    monkeypatch.setattr(apme_eap.gateway, "gateway_url", gateway_route)
     app_ctx.runner.ok(
         ["kubectl", "get", "secret", "demo-admin-password"],
         stdout=json.dumps({"data": {"password": "c2VjcmV0"}}),
+    )
+    app_ctx.runner.ok(
+        ["kubectl", "get", "route", "registry", "-n", "aap-demo-registry"],
+        stdout="registry-aap-demo-registry.crc.testing",
     )
 
     values = apme_eap._discover_vars(app_ctx)
@@ -289,6 +326,10 @@ def test_cluster_domain_falls_back_to_aap_route_on_microshift(app_ctx) -> None:
         ["kubectl", "get", "route", "-n", "openshift-console"],
         stderr='namespaces "openshift-console" not found',
     )
+    app_ctx.runner.ok(
+        ["kubectl", "get", "route", "registry", "-n", "aap-demo-registry"],
+        stdout="registry-aap-demo-registry.apps.example.test",
+    )
 
     values = apme_eap._discover_vars(app_ctx)
 
@@ -303,7 +344,8 @@ def test_user_overrides_survive_and_run_vars_are_ephemeral(app_ctx) -> None:
     user_vars.write_text("custom_setting: preserved\n", encoding="utf-8")
 
     path = apme_eap._write_run_vars(app_ctx, {"aap_password": "secret"})
-    assert path.stat().st_mode & 0o777 == 0o600
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
     values = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert values == {
         "aap_password": "secret",  # pragma: allowlist secret
@@ -321,14 +363,23 @@ def test_disable_removes_owned_namespace_and_state(app_ctx) -> None:
     app_ctx.runner.ok(
         ["kubectl", "get", "namespace", "apme"],
         stdout=json.dumps(
-            {"metadata": {"labels": {"app.kubernetes.io/managed-by": "aap-demo-apme-eap"}}}
+            {
+                "metadata": {
+                    "uid": "apme-uid",
+                    "labels": {"app.kubernetes.io/managed-by": "aap-demo-apme-eap"},
+                }
+            }
         ),
     )
-    app_ctx.runner.ok(["kubectl", "delete", "namespace", "apme"])
+    app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
 
     assert get("apme-eap").disable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
 
-    assert app_ctx.runner.called(["kubectl", "delete", "namespace", "apme"])
+    assert app_ctx.runner.called(
+        ["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"]
+    )
+    delete = next(c for c in app_ctx.runner.calls if c.argv[:2] == ("kubectl", "delete"))
+    assert json.loads(delete.input)["preconditions"] == {"uid": "apme-uid"}
     assert app_ctx.config.get("addons.enabled") == ["fleet"]
     assert (state_dir / "vars.yml").is_file()
 
@@ -342,19 +393,127 @@ def test_disable_refuses_unowned_namespace(app_ctx) -> None:
     with pytest.raises(AddonError, match="unowned namespace"):
         get("apme-eap").disable(app_ctx, argparse.Namespace(addon="apme-eap"))
 
-    assert not app_ctx.runner.called(["kubectl", "delete", "namespace", "apme"])
+    assert not app_ctx.runner.called(
+        ["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"]
+    )
 
 
 def test_status_requires_ready_deployments(app_ctx) -> None:
     app_ctx.runner.ok(
         ["kubectl", "get", "namespace", "apme"],
         stdout=json.dumps(
-            {"metadata": {"labels": {"app.kubernetes.io/managed-by": "aap-demo-apme-eap"}}}
+            {
+                "metadata": {
+                    "uid": "apme-uid",
+                    "labels": {"app.kubernetes.io/managed-by": "aap-demo-apme-eap"},
+                }
+            }
         ),
     )
     app_ctx.runner.ok(
-        ["kubectl", "get", "deployments", "-n", "apme"],
-        stdout=json.dumps({"items": [{"status": {"availableReplicas": 0}}]}),
+        ["kubectl", "get", "deployment", "redhat-rhaap-portal", "-n", "apme"],
+        stdout=json.dumps({"status": {"availableReplicas": 0}}),
     )
 
     assert get("apme-eap").status(app_ctx, argparse.Namespace()) == 1
+
+
+@pytest.mark.parametrize("gateway_replicas", [0, 1])
+def test_status_requires_current_portal_and_gateway(app_ctx, gateway_replicas) -> None:
+    app_ctx.runner.ok(
+        ["kubectl", "get", "namespace", "apme"],
+        stdout=json.dumps(
+            {
+                "metadata": {
+                    "uid": "apme-uid",
+                    "labels": {"app.kubernetes.io/managed-by": "aap-demo-apme-eap"},
+                }
+            }
+        ),
+    )
+    app_ctx.runner.ok(
+        ["kubectl", "get", "deployment", "redhat-rhaap-portal", "-n", "apme"],
+        stdout=json.dumps(
+            {
+                "metadata": {"generation": 2},
+                "status": {"observedGeneration": 2, "availableReplicas": 1, "updatedReplicas": 1},
+            }
+        ),
+    )
+
+    app_ctx.runner.ok(
+        ["kubectl", "get", "deployment", "apme-gateway"],
+        stdout=json.dumps(
+            {
+                "metadata": {"generation": 2},
+                "status": {
+                    "observedGeneration": 2,
+                    "availableReplicas": gateway_replicas,
+                    "updatedReplicas": gateway_replicas,
+                },
+            }
+        ),
+    )
+    assert get("apme-eap").status(app_ctx, argparse.Namespace()) == (0 if gateway_replicas else 1)
+
+
+def test_native_windows_enable_explains_wsl_before_using_cluster(app_ctx, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    with pytest.raises(PrerequisiteError) as error:
+        get("apme-eap").enable(app_ctx, argparse.Namespace())
+    assert "WSL" in error.value.hint
+    assert not app_ctx.runner.calls
+
+
+def test_disable_preserves_a_replacement_namespace(app_ctx):
+    state = app_ctx.paths.addon_dir("apme-eap")
+    state.mkdir(parents=True)
+    (state / "namespace-uid").write_text("original", encoding="utf-8")
+    app_ctx.runner.ok(
+        ["kubectl", "get", "namespace", "apme"],
+        stdout=json.dumps(
+            {
+                "metadata": {
+                    "uid": "replacement",
+                    "labels": {apme_eap._OWNER_LABEL: apme_eap._OWNER_VALUE},
+                }
+            }
+        ),
+    )
+    with pytest.raises(AddonError, match="UID"):
+        get("apme-eap").disable(app_ctx, argparse.Namespace())
+    assert not app_ctx.runner.called(["kubectl", "delete"])
+
+
+def test_legacy_vars_cannot_redirect_deployment(app_ctx):
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+    (app_ctx.paths.legacy_dir / "apme-eap-vars.yml").write_text(
+        "openshift_project_name: someone-else\ncustom: keep\n", encoding="utf-8"
+    )
+    run_vars = apme_eap._write_run_vars(app_ctx, {"openshift_project_name": "apme"})
+    assert yaml.safe_load(run_vars.read_text(encoding="utf-8")) == {
+        "openshift_project_name": "apme",
+        "custom": "keep",
+    }
+
+
+def test_ignore_unowned_registry_before_apply(app_ctx):
+    app_ctx.runner.ok(
+        ["kubectl", "get", "namespace", "aap-demo-registry"],
+        stdout=json.dumps({"metadata": {"labels": {}}}),
+    )
+    with pytest.raises(AddonError, match="unowned namespace"):
+        apme_eap._ensure_registry(app_ctx, apme_eap._addon_root())
+    assert not app_ctx.runner.called(["kubectl", "apply"])
+
+
+def test_disable_absent_namespace_can_purge_saved_credentials(app_ctx):
+    legacy = app_ctx.paths.legacy_dir
+    legacy.mkdir(parents=True, exist_ok=True)
+    files = [legacy / "apme-eap-github-creds.yml", legacy / "apme-github-app.pem"]
+    for path in files:
+        path.touch()
+    _namespace_missing(app_ctx)
+    get("apme-eap").disable(app_ctx, argparse.Namespace(purge_creds=True))
+    assert all(not path.exists() for path in files)
+    assert not app_ctx.runner.called(["kubectl", "delete"])

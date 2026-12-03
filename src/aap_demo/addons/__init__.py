@@ -24,10 +24,13 @@ from aap_demo.addons.opa import OpaAddon
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
 from aap_demo.core.errors import AddonError
 
+_APME_EAP = ApmeEapAddon()
 _FLEET = FleetAddon()
 _MCP_NATIVE = McpServerAddon()
 _MONITORING = MonitoringAddon()
-_APME_EAP = ApmeEapAddon()
+_OPA = OpaAddon()
+_LOCAL_CACHE = LocalCacheAddon()
+_KEYCLOAK = KeycloakAddon()
 _EDA_PLAYGROUND = ShellAddon(
     "eda-playground",
     required_tools=("bash", "curl", "jq", "kubectl", "base64"),
@@ -36,11 +39,11 @@ _EDA_PLAYGROUND = ShellAddon(
     dependencies=(),
     state_dir_env="EDA_PLAYGROUND_STATE_DIR",
 )
-
 _AO = AoAddon()
 _OLLAMA = OllamaCleanup()
 _CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND,)}
 _REGISTRY: Dict[str, Addon] = {
+    _APME_EAP.name: _APME_EAP,
     _FLEET.name: _FLEET,
     _MCP_NATIVE.name: _MCP_NATIVE,
     _MONITORING.name: _MONITORING,
@@ -48,7 +51,6 @@ _REGISTRY: Dict[str, Addon] = {
     _LOCAL_CACHE.name: _LOCAL_CACHE,
     _KEYCLOAK.name: _KEYCLOAK,
     _OLLAMA.name: _OLLAMA,
-    _APME_EAP.name: _APME_EAP,
     **{
         name: _CUSTOM_SHELL.get(name) or ShellAddon(name)
         for name in BUNDLED_ADDON_DIRS

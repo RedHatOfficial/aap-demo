@@ -19,9 +19,9 @@ def aap_namespace(ctx: AppContext) -> str:
     return str(ctx.config.get("core.namespace") or "aap-operator")
 
 
-def gateway_url(ctx: AppContext) -> str:
-    namespace = aap_namespace(ctx)
-    pods = _operator_gateway_pods(ctx, namespace)
+def gateway_url(ctx: AppContext, *, namespace: str = "", platform_name: str = "") -> str:
+    namespace = namespace or aap_namespace(ctx)
+    pods = _operator_gateway_pods(ctx, namespace, platform_name)
     if not pods:
         raise AddonError(
             "gateway deployment not found",
@@ -36,13 +36,15 @@ def gateway_url(ctx: AppContext) -> str:
     return f"https://{host}"
 
 
-def _operator_gateway_pods(ctx: AppContext, namespace: str) -> dict:
+def _operator_gateway_pods(ctx: AppContext, namespace: str, platform_name: str) -> dict:
     """Ready gateway pods, keyed by name to their API UID.
 
     More than one matching deployment fails closed. A second object that
     only claims the platform UID must not become an alternate gateway.
     """
     platforms = dict(_named(ctx, "aap", namespace))
+    if platform_name:
+        platforms = {name: item for name, item in platforms.items() if name == platform_name}
     deploy_items = dict(_named(ctx, "deploy", namespace))
     deployments = {
         name: item
