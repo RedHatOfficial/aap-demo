@@ -40,6 +40,11 @@ def test_legacy_env_name_still_works() -> None:
     assert config_mod.resolve(env={"AAP_DEMO_NAMESPACE": "other"}).get("core.namespace") == "other"
 
 
+def test_canonical_env_name_beats_legacy_when_both_are_set() -> None:
+    resolved = config_mod.resolve(env={"AAP_DEMO_NAMESPACE": "new-ns", "NAMESPACE": "old-ns"})
+    assert resolved.get("core.namespace") == "new-ns"
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [("true", True), ("1", True), ("yes", True), ("false", False), ("0", False)],

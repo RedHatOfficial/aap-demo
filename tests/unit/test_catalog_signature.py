@@ -187,6 +187,21 @@ def test_no_catalog_pod_is_not_a_signature_failure(app_ctx) -> None:
     assert cs.has_signature_failure(app_ctx, NS) is False
 
 
+def test_signature_failure_forwards_custom_catalog_name(app_ctx) -> None:
+    custom_calls = iter(["custom-pod-1", "", "Pending", "ImagePullBackOff: x"])
+
+    def pods(argv):
+        if "olm.catalogSource=custom-catalog" in argv:
+            return CompletedCommand(argv=argv, returncode=0, stdout=next(custom_calls, ""))
+        return CompletedCommand(argv=argv, returncode=0, stdout="Running")
+
+    runner = FakeRunner()
+    runner.register("kubectl get pods", pods)
+    runner.ok("kubectl get events", stdout="SignatureValidationFailed for image")
+    app_ctx.runner = runner
+    assert cs.has_signature_failure(app_ctx, NS, catalog_name="custom-catalog") is True
+
+
 @pytest.mark.parametrize(
     ("state", "phase", "expected"),
     [
