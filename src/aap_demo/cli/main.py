@@ -268,7 +268,7 @@ def build_parser(
     _add_config_command(add, sub)
 
     # -- addons -------------------------------------------------------------
-    p = add("enable", "Enable an addon (fleet, product-demos, or EDA Playground)")
+    p = add("enable", "Enable an addon (fleet, monitoring, product-demos, ao, ...)")
     p.add_argument("addon", nargs="?", help="Addon name; omit to list available addons")
     p.add_argument("addon_args", nargs="*", metavar="ARGS", help="Addon-specific arguments")
     p.add_argument(
@@ -593,6 +593,13 @@ def _addon_needs_cluster(command: str, args: argparse.Namespace) -> bool:
     if command == "fleet":
         return True
     if command in {"enable", "disable"}:
+        if (
+            command == "enable"
+            and getattr(args, "addon", None) == "apme-eap"
+            and sys.platform == "win32"
+        ):
+            # The addon explains how to run Ansible in WSL before kubeconfig setup.
+            return False
         if getattr(args, "addon", None) == "local-cache":
             if command == "disable":
                 return False

@@ -8,7 +8,9 @@
     # Use the same Python that runs ansible (avoids brew vs venv module mismatches)
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
     collection_root: "{{ playbook_dir | dirname }}"
-    apme_portal_helm_values_path: "{{ playbook_dir | dirname }}/.rendered/portal-apme-values.yaml"
+    apme_render_dir: "{{ collection_root }}/.rendered"
+    apme_report_dir: "{{ collection_root }}"
+    apme_portal_helm_values_path: "{{ apme_render_dir }}/portal-apme-values.yaml"
     # Force use of api_key/host auth instead of kubeconfig
     ansible_kubernetes_context: ~
 
@@ -22,21 +24,21 @@
 
     - name: Create local directory for rendered registry artifacts
       ansible.builtin.file:
-        path: "{{ collection_root }}/.rendered"
+        path: "{{ apme_render_dir }}"
         state: directory
         mode: "0700"
 
     - name: Write kubeconfig for OCI registry commands
       ansible.builtin.template:
         src: kubeconfig.j2
-        dest: "{{ collection_root }}/.rendered/kubeconfig"
+        dest: "{{ apme_render_dir }}/kubeconfig"
         mode: "0600"
       no_log: true
       when: openshift_token is defined and openshift_token | length > 0
 
     - name: Set kubeconfig path for OCI registry tasks
       ansible.builtin.set_fact:
-        apme_oci_kubeconfig: "{{ collection_root }}/.rendered/kubeconfig"
+        apme_oci_kubeconfig: "{{ apme_render_dir }}/kubeconfig"
       when: openshift_token is defined and openshift_token | length > 0
 
     - name: Derive OpenShift cluster domain from API URL if not specified
@@ -81,7 +83,7 @@
       ansible.builtin.file:
         path: "{{ apme_portal_helm_values_path | dirname }}"
         state: directory
-        mode: "0755"
+        mode: "0700"
 
   roles:
     - role: apme_helm_bootstrap
@@ -107,14 +109,14 @@
         src: deployment-info.md.j2
         # yamllint disable rule:line-length
         dest: >-
-          {{ collection_root }}/apme-portal-deployment-{{ ansible_date_time.year }}-{{ ansible_date_time.month }}-{{ ansible_date_time.day }}-{{ ansible_date_time.hour }}{{ ansible_date_time.minute }}.md
+          {{ apme_report_dir }}/apme-portal-deployment-{{ ansible_date_time.year }}-{{ ansible_date_time.month }}-{{ ansible_date_time.day }}-{{ ansible_date_time.hour }}{{ ansible_date_time.minute }}.md
         # yamllint enable rule:line-length
         mode: "0644"
       changed_when: false
 
     - name: Remove local rendered artifacts
       ansible.builtin.file:
-        path: "{{ collection_root }}/.rendered"
+        path: "{{ apme_render_dir }}"
         state: absent
 
     - name: Display deployment complete

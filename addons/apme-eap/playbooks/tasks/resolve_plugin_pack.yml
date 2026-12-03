@@ -37,10 +37,10 @@
     msg: "OCI plugin pack not found: {{ apme_oci_tar_resolved }}"
   when: not plugin_pack_tarball.stat.exists
 
-- name: Set external and internal registry defaults
+- name: Set the default internal registry
   ansible.builtin.set_fact:
     oci_registry_internal: "registry.aap-demo-registry.svc.cluster.local:5000/apme"
-  when: oci_registry is not defined or oci_registry | length == 0
+  when: oci_registry_internal is not defined or oci_registry_internal | length == 0
 
 - name: Set the default external registry route
   ansible.builtin.set_fact:

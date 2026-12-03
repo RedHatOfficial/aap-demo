@@ -16,9 +16,10 @@ metadata:
   namespace: aap-demo-registry
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
   name: aap-demo-registry-anyuid
+  namespace: aap-demo-registry
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
