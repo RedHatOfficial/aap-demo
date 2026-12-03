@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Dict, Sequence
 
@@ -10,7 +11,9 @@ import yaml
 
 from aap_demo.cli.main import main, run
 from aap_demo.core import config as config_mod
+from aap_demo.core import self_update
 from aap_demo.core.errors import ConfigError
+from aap_demo.core.version import VersionInfo
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 BAD_FILES = {
@@ -58,6 +61,53 @@ def test_config_edit_opens_the_bad_file_without_rewriting_it(bad_config: Path) -
     assert _run(["config", "edit"], bad_config, runner, EDITOR="vi") == 0
     assert runner.calls[-1].argv == ("vi", str(bad_config))
     assert bad_config.read_text(encoding="utf-8") == before
+
+
+def test_update_runs_past_a_bad_config(
+    bad_config: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A newer release may be what reads the file, so updating must stay possible (#394).
+    pipx = "/usr/bin/pipx"
+    monkeypatch.setattr(self_update.shutil, "which", lambda _name: pipx)
+    monkeypatch.setattr(
+        self_update,
+        "version_info",
+        lambda _runner: VersionInfo(version="2.0.0rc2", source="/tmp", install_mode="package"),
+    )
+    listing = {"venvs": {"aap-demo": {"metadata": {"main_package": {"package": "aap-demo"}}}}}
+    runner = FakeRunner()
+    runner.ok([pipx, "list", "--json"], stdout=json.dumps(listing))
+    runner.ok([pipx, "upgrade", "aap-demo"])
+    before = bad_config.read_text(encoding="utf-8")
+
+    assert _run(["update"], bad_config, runner) == 0
+
+    assert runner.called([pipx, "upgrade", "aap-demo"])
+    assert str(bad_config) in capsys.readouterr().err
+    assert bad_config.read_text(encoding="utf-8") == before
+
+
+UNKNOWN_SETTINGS = {
+    "key in a section": "crc:\n  from_a_newer_release: x\n",
+    "section": "from_a_newer_release: {}\n",
+}
+
+
+@pytest.mark.parametrize("text", UNKNOWN_SETTINGS.values(), ids=list(UNKNOWN_SETTINGS))
+def test_an_unknown_setting_points_at_update(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError) as excinfo:
+        _run(["status"], path, FakeRunner())
+    assert "from_a_newer_release" in excinfo.value.message
+    assert "aap-demo update" in str(excinfo.value.hint)
+    assert "aap-demo config edit" in str(excinfo.value.hint)
+
+
+def test_other_config_errors_do_not_point_at_update(bad_config: Path) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        _run(["status"], bad_config, FakeRunner())
+    assert "aap-demo update" not in str(excinfo.value.hint)
 
 
 @pytest.mark.parametrize("argv", [["status"], ["deploy"], ["config", "set", "crc.cpus", "8"]])
