@@ -213,7 +213,9 @@ def build_parser(
     add("redeploy", "Clean AAP and redeploy").set_defaults(func=lifecycle.redeploy)
 
     # -- observation --------------------------------------------------------
-    add("status", "Show cluster and AAP status").set_defaults(func=observe.status)
+    p = add("status", "Show cluster and AAP status")
+    p.set_defaults(func=observe.status)
+    p.add_argument("addon", nargs="?", help="Show status for one native addon")
     add("watch", "Watch AAP deployment status").set_defaults(func=observe.watch)
 
     p = add("diagnose", "Check environment health and identify common issues")
@@ -266,7 +268,7 @@ def build_parser(
     _add_config_command(add, sub)
 
     # -- addons -------------------------------------------------------------
-    p = add("enable", "Enable an addon (fleet, product-demos, ao, EDA Playground, ...)")
+    p = add("enable", "Enable an addon (fleet, monitoring, product-demos, ao, ...)")
     p.add_argument("addon", nargs="?", help="Addon name; omit to list available addons")
     p.add_argument("addon_args", nargs="*", metavar="ARGS", help="Addon-specific arguments")
     p.add_argument(
@@ -583,13 +585,21 @@ def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
 def _addon_needs_cluster(command: str, args: argparse.Namespace) -> bool:
     """Kubeconfig preflight for addons this command can install.
 
-    ``enable portal`` stays an addon error and does not touch the cluster.
+    ``enable portal`` and ``enable ollama`` stay addon errors and do not touch
+    the cluster.
     """
     from aap_demo.addons import needs_cluster
 
     if command == "fleet":
         return True
     if command in {"enable", "disable"}:
+        if getattr(args, "addon", None) == "local-cache":
+            if command == "disable":
+                return False
+            action = str((getattr(args, "addon_args", None) or ["save"])[0])
+            return action not in {"clear", "delete", "validate"}
+        if getattr(args, "addon", None) == "ollama" and command == "enable":
+            return False
         return needs_cluster(getattr(args, "addon", None))
     return False
 
@@ -604,7 +614,7 @@ def run(
     environ: Dict[str, str] = dict(os.environ if env is None else env)
 
     paths = resolve_paths(environ)
-    console = Console(quiet=bool(environ.get("QUIET")), env=environ)
+    console = Console(quiet=config_mod.is_true(environ.get("QUIET")), env=environ)
     secrets = SecretStore()
 
     # The one-time legacy migration runs before config is read, and is cheap on

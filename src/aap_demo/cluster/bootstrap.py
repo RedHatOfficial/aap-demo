@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple
 
 from aap_demo import data as packaged
-from aap_demo.cluster import coredns, pull_secret
+from aap_demo.cluster import coredns, preflight, pull_secret
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core import config as config_mod
 from aap_demo.core import prompts
@@ -43,6 +43,11 @@ METRICS_SERVER_URL = (
 NIPIO_DOMAIN = "127.0.0.1.nip.io"
 METRICS_APPLY_RETRIES = 2
 METRICS_APPLY_RETRY_SECONDS = 15
+
+#: CRC uses user-mode networking here, where host-network-access applies.
+HOST_NETWORK_SYSTEMS = ("Darwin", "Windows")
+#: Set to false, 0, no or off to create the VM without host network access.
+HOST_NETWORK_ENV = "AAP_DEMO_HOST_NETWORK_ACCESS"
 
 HostResources = Tuple[int, int]
 
@@ -180,14 +185,15 @@ def _start_crc(ctx: AppContext, secret: Path, *, bundle: Optional[Path] = None) 
             "bundle against Red Hat's signed checksum before starting it."
         )
     started = ctx.runner.run(
-        ["crc", "start", "-p", str(secret), *extra], sink=ctx.console.log_sink()
+        ["crc", "start", "-p", str(secret), *extra], sink=ctx.console.log_sink(verbose=ctx.verbose)
     )
     if started.ok:
         ctx.console.checkpoint("CRC is running")
         return
     ctx.console.warn("CRC post-start did not finish; retrying")
     retried = ctx.runner.run(
-        ["crc", "start", "--pull-secret-file", str(secret), *extra], sink=ctx.console.log_sink()
+        ["crc", "start", "--pull-secret-file", str(secret), *extra],
+        sink=ctx.console.log_sink(verbose=ctx.verbose),
     )
     if not retried.ok:
         raise AapDemoError("crc start failed", hint="See the crc output above.")
@@ -513,17 +519,41 @@ def install_nfs(ctx: AppContext) -> None:
 def _ensure_stable(ctx: AppContext, secret: Path, *, sleep: Callable[[float], None]) -> None:
     attempts = int(ctx.env.get("AAP_DEMO_CRC_STABILITY_ATTEMPTS", infra_crc.STABILITY_ATTEMPTS))
     pause = float(ctx.env.get("AAP_DEMO_CRC_STABILITY_SLEEP", infra_crc.STABILITY_SLEEP_SECONDS))
-    if infra_crc.wait_until_stable(ctx.runner, attempts=attempts, sleep_seconds=pause, sleep=sleep):
+    if infra_crc.wait_until_stable(
+        ctx.runner, kubeconfig=ctx.kubeconfig, attempts=attempts, sleep_seconds=pause, sleep=sleep
+    ):
         return
     ctx.console.warn("CRC did not remain healthy after setup; restarting CRC once...")
-    restarted = ctx.runner.run(["crc", "start", "-p", str(secret)], sink=ctx.console.log_sink())
-    if restarted.ok and infra_crc.wait_until_stable(
-        ctx.runner, attempts=attempts, sleep_seconds=pause, sleep=sleep
+    try:
+        # Allow a slow VM restart while ensuring a stuck recovery eventually fails.
+        restarted = ctx.runner.run(
+            ["crc", "start", "-p", str(secret)],
+            sink=ctx.console.log_sink(verbose=ctx.verbose),
+            timeout=600,
+        )
+    except AapDemoError as exc:
+        raise AapDemoError(
+            f"CRC recovery restart failed: {exc.message}",
+            hint=infra_crc.health_failure_hint(ctx.env, platform.system()),
+        ) from exc
+    if not restarted.ok:
+        detail = (restarted.stderr or restarted.stdout or "").strip()
+        hint = infra_crc.health_failure_hint(ctx.env, platform.system())
+        raise AapDemoError(
+            f"CRC recovery restart failed (exit {restarted.returncode})",
+            hint=f"{detail}\n{hint}" if detail else hint,
+        )
+    if infra_crc.wait_until_stable(
+        ctx.runner,
+        kubeconfig=ctx.kubeconfig,
+        attempts=attempts,
+        sleep_seconds=pause,
+        sleep=sleep,
     ):
         return
     raise AapDemoError(
         "CRC did not remain running after create",
-        hint="Check: crc status",
+        hint=infra_crc.health_failure_hint(ctx.env, platform.system()),
     )
 
 
@@ -565,7 +595,48 @@ def _target_version(ctx: AppContext, home: Path, state: str) -> Optional[ocp_ver
     return target
 
 
+def host_network_access(ctx: AppContext) -> bool:
+    """Whether a new VM gets CRC host-network-access. On unless turned off."""
+    value = (ctx.env.get(HOST_NETWORK_ENV) or "true").strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
+
 def create(
+    ctx: AppContext,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    host: Optional[HostResources] = None,
+    which: Callable[[str], Optional[str]] = _which,
+) -> None:
+    """Bound create's subprocesses so stalled setup cannot hide the final gate."""
+
+    class CreateRunner:
+        def __init__(self, inner: Any) -> None:
+            self.inner = inner
+
+        def run(self, argv: Any, **kwargs: Any) -> Any:
+            if kwargs.get("timeout") is None:
+                # CRC setup/start can take much longer than individual probes.
+                kwargs["timeout"] = (
+                    1200 if list(argv[:2]) in (["crc", "start"], ["crc", "setup"]) else 300
+                )
+            return self.inner.run(argv, **kwargs)
+
+    runner = ctx.runner
+    ctx.runner = CreateRunner(runner)
+    try:
+        _create(ctx, sleep=sleep, host=host, which=which)
+    except AapDemoError as exc:
+        if exc.message.startswith("command timed out"):
+            raise AapDemoError(
+                exc.message, hint=infra_crc.health_failure_hint(ctx.env, platform.system())
+            ) from exc
+        raise
+    finally:
+        ctx.runner = runner
+
+
+def _create(
     ctx: AppContext,
     *,
     sleep: Callable[[float], None] = time.sleep,
@@ -579,6 +650,8 @@ def create(
             "The OpenShift preset is not available in this release",
             hint="Use the MicroShift preset.",
         )
+
+    preflight.require_local_kubeconfig(ctx)
 
     home = Path(ctx.env.get("HOME") or Path.home())
     if platform.system() == "Linux" and not (home / ".crc" / "crc-http.sock").is_socket():
@@ -663,9 +736,43 @@ def create(
     ctx.runner.run(["crc", "config", "set", "preset", "microshift"])
     ctx.console.progress("CRC preset: microshift")
 
+    if state == infra_crc.STATE_NOT_CREATED and platform.system() in HOST_NETWORK_SYSTEMS:
+        # Lets pods reach the host, such as AO's Ollama (ADR-046). CRC applies
+        # it only to a VM it creates after crc setup.
+        allow = host_network_access(ctx)
+        result = ctx.runner.run(
+            ["crc", "config", "set", "host-network-access", "true" if allow else "false"]
+        )
+        if not result.ok:
+            detail = (result.stderr or result.stdout or "").strip()
+            if not allow:
+                # The user asked for no host access; do not create a VM that may have it.
+                raise AapDemoError(
+                    "Could not turn off CRC host-network-access",
+                    hint=detail
+                    or f"Run crc config set host-network-access false, or unset "
+                    f"{HOST_NETWORK_ENV}.",
+                )
+            ctx.console.warn(
+                "Could not turn on CRC host-network-access, so AO's ollama provider will not "
+                "reach Ollama on this host." + (f" {detail}" if detail else "")
+            )
+        elif allow:
+            ctx.console.progress("CRC host network access: on")
+            ctx.console.note(
+                "Pods in the VM can reach services on this host's 127.0.0.1, such as Ollama. "
+                f"To create the VM without it, set {HOST_NETWORK_ENV}=false."
+            )
+        else:
+            ctx.console.progress(f"CRC host network access: off ({HOST_NETWORK_ENV})")
+            ctx.console.note(
+                "AO's ollama provider cannot reach Ollama on this host. "
+                "Use AO_LLM_PROVIDER=external instead."
+            )
+
     if state == infra_crc.STATE_NOT_CREATED:
         ctx.console.progress("Running CRC setup...")
-        setup = ctx.runner.run(["crc", "setup"], sink=ctx.console.log_sink())
+        setup = ctx.runner.run(["crc", "setup"], sink=ctx.console.log_sink(verbose=ctx.verbose))
         if not setup.ok:
             release = infra_crc.managed_crc_release()
             raise AapDemoError(
@@ -789,6 +896,19 @@ def create(
             ctx.console.checkpoint("Ingress certificate is trusted locally")
         else:
             ctx.console.cancel_step()
+    if not infra_crc.wait_until_stable(
+        ctx.runner,
+        kubeconfig=ctx.kubeconfig,
+        attempts=int(ctx.env.get("AAP_DEMO_CRC_STABILITY_ATTEMPTS", infra_crc.STABILITY_ATTEMPTS)),
+        sleep_seconds=float(
+            ctx.env.get("AAP_DEMO_CRC_STABILITY_SLEEP", infra_crc.STABILITY_SLEEP_SECONDS)
+        ),
+        sleep=sleep,
+    ):
+        raise AapDemoError(
+            "CRC did not remain healthy after create",
+            hint=infra_crc.health_failure_hint(ctx.env, platform.system()),
+        )
     ctx.console.finish_checklist()
     ctx.console.next_steps(
         (

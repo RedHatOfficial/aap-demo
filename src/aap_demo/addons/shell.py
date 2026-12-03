@@ -9,6 +9,7 @@ the result in ``addons.enabled``. A wheel carries them under
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -22,6 +23,17 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.core.output import is_structured, render
+
+_LEGACY_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
+_LEGACY_SENSITIVE_PARTS = (
+    "API_KEY",
+    "ACCESS_KEY",
+    "PRIVATE_KEY",
+    "TOKEN",
+    "PASSWORD",
+    "SECRET",
+    "CREDENTIAL",
+)
 
 #: ``addons/product-demos/deploy.sh`` writes ``partial <domains>`` to the file
 #: named by ``AAP_DEMO_RESULT_FILE`` when the base installed and some domains
@@ -44,7 +56,6 @@ BUNDLED_ADDON_DIRS: tuple = (
     "eda-playground",
     "ao",
     "mcp-server",
-    "ollama",
 )
 
 #: Names ``aap-demo enable`` prints when no addon is given.
@@ -54,7 +65,6 @@ PUBLIC_SHELL_ADDONS: tuple = (
     "eda-playground",
     "ao",
     "mcp-server",
-    "ollama",
 )
 
 #: Extra environment for one installer run, worked out before it starts.
@@ -92,34 +102,27 @@ def wire_script() -> Path:
     return Path(__file__).resolve().with_name("product_demos_wire.sh")
 
 
-def ao_script() -> Path:
-    """Find AO's installer in a checkout or in the bundled shell runtime."""
-    return scripts_root() / "ao" / "deploy.sh"
-
-
 def _enable_ao(ctx: AppContext, env: Dict[str, str]) -> None:
-    from aap_demo.core.migration import parse_legacy_config
+    """Product demos with a Fleet host also set up AO's Fleet workflows (ADR-045).
 
-    script = ao_script()
-    if not script.is_file():
-        raise AddonError("Automation Orchestrator installer is not included in this installation")
-    ao_env = dict(env)
-    legacy = ctx.paths.legacy_config_file
-    try:
-        saved = parse_legacy_config(legacy.read_text(encoding="utf-8")) if legacy.is_file() else {}
-    except OSError as exc:
-        raise AddonError("could not read existing AO configuration", hint=str(exc)) from exc
-    for key in ("AO_LLM_PROVIDER", "AO_LLM_BASE_URL", "AO_LLM_MODEL"):
-        if not ao_env.get(key) and saved.get(key):
-            ao_env[key] = saved[key]
-    ao_env.setdefault("AO_LLM_PROVIDER", "none")
-    ao_env["AAP_DEMO_NAMESPACE"] = ctx.namespace
-    ao_env["AAP_DEMO_WIRE_AFTER_DEPLOY"] = "1"
-    result = ctx.runner.run(["bash", str(script)], env=ao_env, sink=ctx.console.log_sink())
-    if not result.ok:
-        raise AddonError(
-            "Automation Orchestrator setup failed", hint="Review the installer log and retry."
-        )
+    Without a configured LLM provider this uses ``none``, as the Bash path did,
+    so product demos do not need Ollama.
+    """
+    import argparse
+    import dataclasses
+
+    from aap_demo.addons import get
+    from aap_demo.addons.ao import llm
+
+    ao_ctx = ctx
+    if not llm.configured_provider(ctx):
+        ao_ctx = dataclasses.replace(ctx, env={**ctx.env, "AO_LLM_PROVIDER": "none"})
+    get("ao").enable(
+        ao_ctx,
+        argparse.Namespace(
+            addon="ao", addon_args=[], fleet_host=env.get("AAP_DEMO_FLEET_HOST", "")
+        ),
+    )
 
 
 def require_tools(
@@ -190,7 +193,8 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
         raise AddonError(f"addon {name!r} has no deploy.sh")
 
     extra_env = addon.prepare(ctx) if addon.prepare is not None and not delete else {}
-    env = ctx.kube_env()
+    env = _legacy_environment(ctx)
+    env.update(ctx.kube_env())
     env.update(extra_env)
     if name == "product-demos" and not delete:
         try:
@@ -225,7 +229,7 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     if result_file is not None:
         env["AAP_DEMO_RESULT_FILE"] = str(result_file)
     try:
-        result = ctx.runner.run(argv, env=env, sink=ctx.console.log_sink())
+        result = ctx.runner.run(argv, env=env, sink=ctx.console.log_sink(verbose=ctx.verbose))
         failed_domains = _partial_domains(result_file) if not result.ok else None
     finally:
         if result_file is not None:
@@ -266,6 +270,37 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
             raise
     _say(ctx, _enabled_message(name), addon=name, enabled=True)
     return 0
+
+
+def _legacy_environment(ctx: AppContext) -> Dict[str, str]:
+    """Load safe variables from the legacy config for bundled shell addons.
+
+    The Bash command has always inherited these settings. Keep that behavior
+    for the Python command while preserving the process environment's higher
+    precedence and never importing credentials from a broadly readable file.
+    """
+    from aap_demo.core.migration import parse_legacy_config
+
+    configured = ctx.env.get("AAP_DEMO_CONFIG")
+    path = Path(configured).expanduser() if configured else ctx.paths.legacy_config_file
+    try:
+        if not path.is_file():
+            return {}
+        values = parse_legacy_config(path.read_text(encoding="utf-8"))
+    except OSError:
+        return {}
+
+    loaded: Dict[str, str] = {}
+    for key, value in values.items():
+        upper = key.upper()
+        if not _LEGACY_ENV_KEY.fullmatch(key):
+            continue
+        if not upper.endswith(("_FILE", "_PATH")) and any(
+            part in upper for part in _LEGACY_SENSITIVE_PARTS
+        ):
+            continue
+        loaded[key] = value
+    return loaded
 
 
 def _result_file(ctx: AppContext) -> Optional[Path]:
@@ -314,7 +349,7 @@ def _wire(ctx: AppContext, env: Dict[str, str]) -> None:
         result = ctx.runner.run(
             ["bash", str(script), str(library)],
             env=wire_env,
-            sink=ctx.console.log_sink(),
+            sink=ctx.console.log_sink(verbose=ctx.verbose),
         )
     finally:
         if token_path is not None:

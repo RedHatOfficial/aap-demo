@@ -47,6 +47,8 @@ source "${SCRIPT_DIR}/includes/aap-demo-paths.sh"
 source "${SCRIPT_DIR}/includes/kubeconfig-guard.sh"
 # shellcheck source=includes/ao-llm.sh
 source "${SCRIPT_DIR}/includes/ao-llm.sh"
+# shellcheck source=includes/ao-host-ollama.sh
+source "${SCRIPT_DIR}/includes/ao-host-ollama.sh"
 # shellcheck source=includes/json-utils.sh
 source "${SCRIPT_DIR}/includes/json-utils.sh"
 
@@ -490,6 +492,12 @@ setup_kubeconfig() {
           mv "${AAP_DEMO_KUBECONFIG}.tmp" "$AAP_DEMO_KUBECONFIG"
           chmod 600 "$AAP_DEMO_KUBECONFIG"
           export KUBECONFIG="$AAP_DEMO_KUBECONFIG"
+          # The VM kubeconfig can be valid while leaving current-context
+          # empty. Select the local context explicitly so kubectl does not
+          # silently fall back to localhost:8080.
+          if kubectl config get-contexts -o name 2>/dev/null | grep -Fxq "aap-demo"; then
+            kubectl config use-context "aap-demo" >/dev/null 2>&1 || true
+          fi
           if ! aap_demo_reject_remote_kubeconfig; then
             exit 1
           fi
@@ -498,6 +506,13 @@ setup_kubeconfig() {
         fi
       fi
     fi
+  fi
+
+  # A kubeconfig supplied by the VM may already be reachable but still have
+  # no selected context. Repair that state on every default local invocation.
+  if [ -z "$KUBECTL_KUBECONFIG" ] \
+    && kubectl config get-contexts -o name 2>/dev/null | grep -Fxq "aap-demo"; then
+    kubectl config use-context "aap-demo" >/dev/null 2>&1 || true
   fi
 
   if [ -z "$KUBECTL_KUBECONFIG" ]; then
@@ -551,9 +566,6 @@ _help_addon_summary() {
       ;;
     local-cache)
       printf '%s\n' "Cache container images locally (~30GB). save, load, or clear"
-      ;;
-    ollama)
-      printf '%s\n' "Deploy with aap-demo enable ollama (qwen2.5:3b, wires into AO as llm_provider)"
       ;;
     keycloak)
       printf '%s\n' "Keycloak OIDC provider for local AAP and AO authentication tests"
@@ -2143,7 +2155,11 @@ cmd_status() {
 
   # Show the credential paths for the Keycloak OIDC lab addon without exposing
   # secret values in terminal output or CI logs.
-  local _keycloak_state_dir="${KEYCLOAK_STATE_DIR:-${HOME}/.aap-demo/keycloak}"
+  local _keycloak_state_root="${AAP_DEMO_STATE_DIR:-${AAP_DEMO_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/aap-demo}}"
+  local _keycloak_state_dir="${KEYCLOAK_STATE_DIR:-${_keycloak_state_root}/addons/keycloak}"
+  if [ -z "${KEYCLOAK_STATE_DIR:-}" ] && [ ! -d "$_keycloak_state_dir" ] && [ -d "${HOME}/.aap-demo/keycloak" ]; then
+    _keycloak_state_dir="${HOME}/.aap-demo/keycloak"
+  fi
   if [ -d "$_keycloak_state_dir" ]; then
     if [ -f "$_keycloak_state_dir/admin-password" ]; then
       if [ "$_cred_found" = "false" ]; then
@@ -2151,8 +2167,11 @@ cmd_status() {
         echo "------------"
         _cred_found=true
       fi
-      echo "  Keycloak users: aap-oidc-admin, aap-oidc-operator, aap-oidc-auditor, aap-oidc-developer"
-      echo "  Keycloak credential files: ${_keycloak_state_dir}/"
+      echo "  Keycloak user password files:"
+      echo "    aap-oidc-admin:     ${_keycloak_state_dir}/aap-oidc-admin-password"
+      echo "    aap-oidc-operator:  ${_keycloak_state_dir}/aap-oidc-operator-password"
+      echo "    aap-oidc-auditor:   ${_keycloak_state_dir}/aap-oidc-auditor-password"
+      echo "    aap-oidc-developer: ${_keycloak_state_dir}/aap-oidc-developer-password"
       echo ""
     fi
   fi
@@ -2520,11 +2539,51 @@ cmd_stop() {
   echo "To restart: aap-demo start"
 }
 
+_wait_for_start_ready() {
+  local timeout="${AAP_DEMO_START_TIMEOUT:-180}"
+  local interval=5
+  local elapsed=0
+
+  while [ "$elapsed" -lt "$timeout" ]; do
+    if kubectl cluster-info --request-timeout=5s >/dev/null 2>&1 \
+      && kubectl wait --for=condition=Ready node --all --timeout=5s >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$interval"
+    elapsed=$((elapsed + interval))
+  done
+
+  echo "ERROR: Kubernetes was not ready after ${timeout}s" >&2
+  echo "  Check: aap-demo diagnose" >&2
+  return 1
+}
+
+_restart_crc_after_failed_start() {
+  echo "CRC did not become ready; restarting CRC to recover its VM state..." >&2
+  crc stop >/dev/null 2>&1 || true
+  _crc_wait_for_stopped 60 || true
+  crc start
+}
+
 cmd_start() {
   echo ""
   printf "\033[1maap-demo start\033[0m - Starting CRC cluster...\n"
   _start_crc_cluster
   setup_kubeconfig
+
+  if ! _wait_for_start_ready; then
+    if ! _restart_crc_after_failed_start; then
+      return 1
+    fi
+    setup_kubeconfig
+    if ! _wait_for_start_ready; then
+      return 1
+    fi
+  fi
+
+  if ! _wait_for_ovn_ready; then
+    return 1
+  fi
 
   # Re-apply CoreDNS config (fixes DNS after restarts)
   if [ -f "${SCRIPT_DIR}/includes/crc-create.sh" ]; then
@@ -2532,7 +2591,11 @@ cmd_start() {
       AAP_DEMO_CONFIGURE_COREDNS_ONLY=1
       source '${SCRIPT_DIR}/includes/crc-create.sh'
       configure_coredns
-    " || true
+    " || return 1
+  fi
+
+  if ! _wait_for_start_ready; then
+    return 1
   fi
 
   echo "✓ CRC cluster started"
@@ -3517,7 +3580,7 @@ cmd_fleet() {
 # ---------------------------------------------------------------------------
 # product-demos installs all APD domains (runs product-demos-base automatically).
 # product-demos-base and individual domain addons are hidden from status; enable directly if needed.
-AVAILABLE_ADDONS="fleet mcp-server portal portal-operator setup-pah ao ao-pr-testing apme-eap local-cache product-demos product-demo-satellite opa ollama keycloak eda-playground"
+AVAILABLE_ADDONS="fleet mcp-server portal portal-operator setup-pah ao ao-pr-testing apme-eap local-cache product-demos product-demo-satellite opa keycloak eda-playground"
 
 _normalize_addon_name() {
   case "$1" in
@@ -3753,7 +3816,8 @@ cmd_enable() {
     _ao_prompt_product_demos || return 1
     _ensure_addon_dependency mcp-server "$@" || return 1
     if [ "${AO_LLM_PROVIDER:-ollama}" = ollama ]; then
-      _ensure_addon_dependency ollama "$@" || return 1
+      # Ollama runs on the host (ADR-046). Check it and the path to it before installing AO.
+      ao_host_ollama_prepare "$NAMESPACE" || return 1
     fi
   fi
   local _addon_was_enabled=false
@@ -3959,7 +4023,8 @@ case "$COMMAND" in
     # These commands don't need cluster access
     ;;
   enable)
-    if [ "$_ENABLE_HELP" != true ]; then
+    # enable ollama only prints that Ollama moved to the host (ADR-046).
+    if [ "$_ENABLE_HELP" != true ] && [ "${EXTRA_ARGS[0]:-}" != ollama ]; then
       setup_kubeconfig
       verify_cluster_type || exit 1
     fi

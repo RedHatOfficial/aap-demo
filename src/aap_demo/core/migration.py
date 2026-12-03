@@ -36,7 +36,6 @@ from aap_demo.core.paths import Paths
 #: playbooks. Dropping them silently would look like data loss.
 RETIRED_ADDONS = {
     "registry": "playbooks run registry-mirror",
-    "local-cache": "playbooks run image-store",
 }
 
 #: Legacy addon aliases collapsed by the registry.
@@ -132,6 +131,8 @@ def legacy_to_config(values: Mapping[str, str]) -> Tuple[Dict[str, Any], List[st
         target = env_map.get(key)
         if target is None:
             unmapped.append(key)
+            continue
+        if raw == "":
             continue
         section_name, field_name = target
         prop = schema.section(section_name)["properties"][field_name]
