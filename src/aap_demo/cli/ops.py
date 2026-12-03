@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+from aap_demo.cluster import developer_subscription
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import runtime as runtime_mod
 from aap_demo.core import config as config_mod
@@ -76,6 +77,12 @@ def ocp_version_list(ctx: AppContext, args: argparse.Namespace) -> int:
 
 def config(ctx: AppContext, args: argparse.Namespace) -> int:
     action = getattr(args, "config_action", None)
+    if getattr(args, "clear_credentials", False):
+        if action is not None:
+            raise UsageError("Run config --clear-credentials on its own.")
+        developer_subscription.clear_login(ctx)
+        ctx.console.success("Local Red Hat subscription credentials cleared.")
+        return 0
     if action is None:
         raise UsageError(
             "config requires a subcommand: get, set, list, edit, path, migrate, secrets"

@@ -104,6 +104,34 @@ class SecretStore:
         backend = self._resolve()
         return type(backend).__name__
 
+    def native(self) -> "SecretStore":
+        """Use only the platform keyring for a personal Red Hat login.
+
+        Keyring can select a file plugin, including inside a ChainerBackend.
+        Pin the selected native backend for all operations on this store.
+        """
+        from keyring.backends.chainer import ChainerBackend
+
+        from aap_demo.core.errors import PrerequisiteError
+
+        backend = self._resolve()
+        candidates = backend.backends if isinstance(backend, ChainerBackend) else [backend]
+        allowed = {
+            "darwin": {"keyring.backends.macOS.Keyring"},
+            "win32": {"keyring.backends.Windows.WinVaultKeyring"},
+            "linux": {
+                "keyring.backends.SecretService.Keyring",
+                "keyring.backends.libsecret.Keyring",
+            },
+        }.get(sys.platform, set())
+        for candidate in candidates:
+            cls = type(candidate)
+            if f"{cls.__module__}.{cls.__name__}" in allowed:
+                native = SecretStore(prefix=self._prefix, backend=self._backend_mode)
+                native._keyring = candidate
+                return native
+        raise PrerequisiteError("A native OS credential store is required.", hint=_platform_hint())
+
     def available(self) -> bool:
         """Probe without raising. Used only by the migration's skip path."""
         from aap_demo.core.errors import PrerequisiteError
@@ -200,6 +228,9 @@ class InMemorySecretStore(SecretStore):
     @property
     def backend_name(self) -> str:
         return "InMemorySecretStore"
+
+    def native(self) -> "InMemorySecretStore":
+        return self
 
     def available(self) -> bool:
         return True

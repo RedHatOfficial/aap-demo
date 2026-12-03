@@ -204,6 +204,7 @@ def run(
     ctx: AppContext,
     *,
     cr_name: Optional[str] = None,
+    auto_attach_subscription: bool = False,
     wait: bool = True,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
@@ -276,7 +277,7 @@ def run(
                     readiness.csv,
                 )
                 _finish_wait(ctx, readiness)
-                _ensure_subscription(ctx, readiness)
+                _ensure_subscription(ctx, readiness, auto_attach_subscription)
                 _report_times(ctx, None, aap_elapsed, readiness.component_times)
             return result
 
@@ -359,7 +360,7 @@ def run(
             readiness.csv or result.csv,
         )
         _finish_wait(ctx, readiness)
-        _ensure_subscription(ctx, readiness)
+        _ensure_subscription(ctx, readiness, auto_attach_subscription)
         _report_readiness(ctx, readiness, ns, operator_elapsed, aap_elapsed)
 
     return result
@@ -407,9 +408,16 @@ def _finish_wait(ctx: AppContext, readiness: aap_mod.AapReadiness) -> None:
         ctx.console.fail_step("AAP did not become ready")
 
 
-def _ensure_subscription(ctx: AppContext, readiness: aap_mod.AapReadiness) -> None:
+def _ensure_subscription(
+    ctx: AppContext, readiness: aap_mod.AapReadiness, auto_attach_subscription: bool
+) -> None:
     if readiness.ready:
-        subscription.ensure(ctx, route=readiness.route, password=readiness.password)
+        subscription.ensure(
+            ctx,
+            route=readiness.route,
+            password=readiness.password,
+            auto_attach_subscription=auto_attach_subscription,
+        )
 
 
 def _report_times(

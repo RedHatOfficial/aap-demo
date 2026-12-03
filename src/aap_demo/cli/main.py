@@ -207,6 +207,11 @@ def build_parser(
     # -- AAP lifecycle ------------------------------------------------------
     p = add("deploy", "Deploy AAP 2.7 (operator + CR)", aliases=["deploy-all"])
     add_schema_arguments(p, "deploy", resolved=values.get("deploy", {}), suppress=suppress)
+    p.add_argument(
+        "--auto-attach-subscription",
+        action="store_true",
+        help="Use your OS keyring and AAP online lookup to attach an individual developer license",
+    )
     p.set_defaults(func=lifecycle.deploy)
 
     add("clean", "Remove AAP deployment").set_defaults(func=lifecycle.clean)
@@ -376,6 +381,11 @@ def build_parser(
 
 def _add_config_command(add: Any, sub: Any) -> None:
     p = add("config", "Configure aap-demo settings")
+    p.add_argument(
+        "--clear-credentials",
+        action="store_true",
+        help="Remove the local Red Hat subscription login",
+    )
     config_sub = p.add_subparsers(dest="config_action", metavar="<ACTION>")
 
     config_sub.add_parser("list", help="Print the resolved configuration")
@@ -492,6 +502,10 @@ def _parse(
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
+    if getattr(args, "auto_attach_subscription", False) and (
+        hasattr(supplied, "deploy__manifest_path") or hasattr(supplied, "deploy__auto_license")
+    ):
+        raise UsageError("Choose either --auto-attach-subscription or a manifest option.")
     # Global options live on both the root parser and (via `parents=`) every
     # subparser, so a value typed *before* the subcommand is otherwise clobbered
     # by the subparser's default. The SUPPRESS-default parse holds only what the
