@@ -77,7 +77,7 @@ class ManifestPublicationTests(unittest.TestCase):
                 (bindir / tool).chmod(0o755)
             (work / "resolved").mkdir(exist_ok=True)
             (work / "resolved/artifact.env").write_text(
-                "export APME_SOURCE_REPO=ansible/apme APME_SOURCE_SHA=" + "1" * 40 + "\n"
+                "export APME_WORKFLOW_SHA=fixture APME_SOURCE_REPO=ansible/apme APME_SOURCE_SHA=" + "1" * 40 + "\n"
                 "export APME_RUN_ID=1 APME_ARTIFACT_ID=2 APME_ARTIFACT_NAME=plugins\n"
                 "export APME_PACK_FORMAT=oci APME_PACK_SHA256=sha256:" + "2" * 64 + "\n")
             image_manifests = {

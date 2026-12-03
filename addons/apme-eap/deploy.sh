@@ -828,7 +828,8 @@ prompt_apme_quay_token() {
   fi
   image_registry="${image_ref%%/*}"
 
-  if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ] && [ -f "$APME_PRELOADED_IMAGE_AUTH_FILE" ]; then
+  if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ]; then
+    [ -f "$APME_PRELOADED_IMAGE_AUTH_FILE" ] || die "Registry auth file does not exist: $APME_PRELOADED_IMAGE_AUTH_FILE"
     info "Using registry credentials from $APME_PRELOADED_IMAGE_AUTH_FILE"
     export APME_PRELOADED_IMAGE_AUTH_FILE
     return 0
@@ -878,6 +879,10 @@ prompt_apme_quay_token() {
 }
 
 apme_preloaded_image_selected_or_default() {
+  if [ "${APME_PRELOADED_IMAGE_REF+x}" = x ]; then
+    [ -n "$APME_PRELOADED_IMAGE_REF" ]
+    return
+  fi
   apme_preloaded_image_selected "$VARS_FILE" && return 0
   [ -f "$VARS_FILE" ] && return 1
   [ -n "$(sed -n 's/^apme_preloaded_image_ref:[[:space:]]*//p' "${SCRIPT_DIR}/defaults.yml" | head -1 | tr -d '"')" ]
@@ -918,10 +923,13 @@ generate_vars_file() {
   preloaded_secret=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_pull_secret '""')
   preloaded_auth=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_auth_file '""')
   preloaded_verify=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_verify true)
-  if [ -n "${APME_PRELOADED_IMAGE_REF:-}" ]; then
+  if [ "${APME_PRELOADED_IMAGE_REF+x}" = x ]; then
     preloaded_ref=$(_apme_python -c 'import json, os; print(json.dumps(os.environ["APME_PRELOADED_IMAGE_REF"]))')
   fi
-  if [ -n "${APME_PRELOADED_IMAGE_PULL_SECRET:-}" ]; then
+  if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ] && [ "$preloaded_secret" = '""' ]; then
+    preloaded_secret='"automation-portal-pull-secret"'
+  fi
+  if [ "${APME_PRELOADED_IMAGE_PULL_SECRET+x}" = x ]; then
     preloaded_secret=$(_apme_python -c 'import json, os; print(json.dumps(os.environ["APME_PRELOADED_IMAGE_PULL_SECRET"]))')
   fi
   if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ]; then
@@ -1157,7 +1165,7 @@ show_routes() {
   warn "Re-running aap-demo enable apme-eap resets the Ansible Modernization Content"
   warn "Engine to the bundled demo config. AI providers you configured in the automation"
   warn "portal are cleared — re-add them under Git Repositories → Modernization → AI"
-  warn "providers if you use AI escalation. See docs/adr/045-apme-abbenay-bundled-config.md"
+  warn "providers if you use AI escalation. See docs/adr/047-apme-abbenay-bundled-config.md"
   info ""
   info "Verify deployment:"
   info "  kubectl get pods -n $NAMESPACE"
@@ -1228,6 +1236,10 @@ cleanup() {
 # ---------------------------------------------------------------------------
 # Main Execution
 # ---------------------------------------------------------------------------
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 
 case "$ACTION" in
   deploy | --deploy)

@@ -40,10 +40,23 @@ case "$endpoint" in
     jq '{workflow_runs: .workflow_runs[:3]}' "$FIXTURE_DIR/runs.json"
     jq '{workflow_runs: .workflow_runs[3:]}' "$FIXTURE_DIR/runs.json"
     ;;
-  repos/*/actions/runs/*/artifacts)
-    [[ " $* " == *' --paginate '* ]] || exit 94
-    jq '{artifacts: .artifacts[:2]}' "$FIXTURE_DIR/artifacts.json"
-    jq '{artifacts: .artifacts[2:]}' "$FIXTURE_DIR/artifacts.json"
+  repos/ansible/ansible-backstage-plugins/commits/*)
+    short=${endpoint##*/}
+    jq -n --arg sha "$(printf '%-40s' "$short" | tr ' ' a)" '{sha:$sha}'
+    ;;
+  repos/*/actions/artifacts)
+    cat "$FIXTURE_DIR/by-plugin.json"
+    ;;
+  repos/*/actions/runs/[0-9]*)
+    if [[ "$endpoint" != */artifacts ]]; then
+      jq --arg id "${endpoint##*/}" '.workflow_runs[]|select((.id|tostring)==$id)' "$FIXTURE_DIR/runs.json"
+    else
+      run_id="${endpoint%/artifacts}"
+      fixtures="$FIXTURE_DIR/artifacts-${run_id##*/}.json"
+      [[ -f "$fixtures" ]] || fixtures="$FIXTURE_DIR/artifacts.json"
+      jq '{artifacts: .artifacts[:2]}' "$fixtures"
+      jq '{artifacts: .artifacts[2:]}' "$fixtures"
+    fi
     ;;
   repos/*/actions/artifacts/*/zip)
     if [[ -n "${ZIP_PAYLOAD:-}" ]]; then cat "$ZIP_PAYLOAD"; else printf 'fixture ZIP bytes'; fi
@@ -338,7 +351,9 @@ pass 'an explicitly empty artifact digest is rejected'
 reset_case
 run_success
 assert_equal 30 "$APME_RUN_ID"
-assert_equal 3333333333333333333333333333333333333333 "$APME_SOURCE_SHA"
+assert_equal 3333333333333333333333333333333333333333 "$APME_WORKFLOW_SHA"
+assert_equal "$(printf '%-40s' e3c16bd | tr ' ' a)" "$APME_PLUGIN_SHA"
+assert_equal "$APME_PLUGIN_SHA" "$APME_SOURCE_SHA"
 assert_equal 301 "$APME_ARTIFACT_ID"
 assert_equal oci "$APME_PACK_FORMAT"
 assert_log repos/ansible/ansible-rhdh-plugins/actions/runs/30/artifacts
@@ -349,9 +364,28 @@ reset_case
 export APME_SOURCE_REF=1111111111111111111111111111111111111111
 run_success
 assert_equal 20 "$APME_RUN_ID"
-assert_equal 1111111111111111111111111111111111111111 "$APME_SOURCE_SHA"
+assert_equal 1111111111111111111111111111111111111111 "$APME_WORKFLOW_SHA"
 assert_log repos/ansible/ansible-rhdh-plugins/actions/runs/20/artifacts
 pass 'exact SHA chooses newest matching successful run, including nondefault branches'
+
+reset_case
+update_runs '(.workflow_runs[] | select(.id == 20)).head_sha = "3333333333333333333333333333333333333333"'
+jq '(.artifacts[2].name) |= sub("e3c16bd"; "ba12345")' "$work/artifacts.json" >"$work/artifacts-20.json"
+export APME_SOURCE_REF=run:20
+run_success
+assert_equal 20 "$APME_RUN_ID"
+assert_equal "$(printf '%-40s' ba12345 | tr ' ' a)" "$APME_PLUGIN_SHA"
+jq '{artifacts: [.artifacts[2] + {workflow_run:{id:20}}]}' "$work/artifacts-20.json" >"$work/by-plugin.json"
+export APME_SOURCE_REF="plugin:$APME_PLUGIN_SHA"
+run_success
+assert_equal 20 "$APME_RUN_ID"
+unset APME_ARTIFACT_NAME
+export APME_SOURCE_REF=run:30
+run_success
+assert_equal 30 "$APME_RUN_ID"
+assert_equal "$(printf '%-40s' e3c16bd | tr ' ' a)" "$APME_PLUGIN_SHA"
+rm "$work/artifacts-20.json"
+pass 'run ID and plugin SHA distinguish dispatches at the same packaging commit'
 
 reset_case
 export DEFAULT_BRANCH=release
