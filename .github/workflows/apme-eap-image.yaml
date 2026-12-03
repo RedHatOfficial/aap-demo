@@ -91,7 +91,8 @@ jobs:
           APME_PACK_FORMAT: ${{ inputs.pack_format || 'oci' }}
         run: |
           set +x
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! "$APME_SOURCE_REF" =~ ^([0-9a-f]{40}|run:[1-9][0-9]*|plugin:[0-9a-f]{40})$ ]]; then
+          pinned_ref='^([0-9a-f]{40}|run:[1-9][0-9]*|plugin:[0-9a-f]{40})$'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! "$APME_SOURCE_REF" =~ $pinned_ref ]]; then
             echo '::error::Manual dispatch requires a full 40-character source_ref, run:<id>, or plugin:<full-sha>.'
             exit 1
           fi
@@ -296,7 +297,8 @@ jobs:
             printf 'Architectures: `%s-amd64`, `%s-arm64`\n\n' "$IMMUTABLE_TAG" "$IMMUTABLE_TAG"
             printf 'Packaging checkout: `%s@%s`\n\n' "$APME_SOURCE_REPO" "$APME_WORKFLOW_SHA"
             printf 'Upstream: `%s@%s`\n\nRun: `%s`; artifact: `%s` (`%s`)\n\n' \
-              "${APME_PLUGIN_REPO:-$APME_SOURCE_REPO}" "$APME_SOURCE_SHA" "$APME_RUN_ID" "$APME_ARTIFACT_ID" "$APME_ARTIFACT_NAME"
+              "${APME_PLUGIN_REPO:-$APME_SOURCE_REPO}" "$APME_SOURCE_SHA" \
+              "$APME_RUN_ID" "$APME_ARTIFACT_ID" "$APME_ARTIFACT_NAME"
             printf 'Pack: `%s`; SHA256: `%s`\n\n' "$APME_PACK_FORMAT" "$APME_PACK_SHA256"
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$PUBLISH_ENABLED" == true ]] && \

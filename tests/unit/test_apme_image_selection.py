@@ -29,7 +29,7 @@ case "$2" in
 esac
 prompt_apme_quay_token
 OPENSHIFT_API_URL=https://api.invalid CLUSTER_DOMAIN=apps.invalid AAP_HOST=aap.invalid \
-  AAP_HOST_URL=https://aap.invalid AAP_PASSWORD=fixture ARCH=amd64 generate_vars_file
+  AAP_HOST_URL=https://aap.invalid AAP_PASSWORD="" ARCH=amd64 generate_vars_file
 """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APME_", "GITHUB_", "QUAY_"))}
     env["APME_PYTHON_BIN"] = Path(sys.executable).as_posix()
@@ -45,4 +45,5 @@ OPENSHIFT_API_URL=https://api.invalid CLUSTER_DOMAIN=apps.invalid AAP_HOST=aap.i
         assert values["apme_preloaded_image_pull_secret"] == ""
     else:
         assert values["apme_preloaded_image_auth_file"] == "auth.json"
-        assert values["apme_preloaded_image_pull_secret"] == "automation-portal-pull-secret"
+        resource_name = "automation-portal-pull-secret"
+        assert values["apme_preloaded_image_pull_secret"] == resource_name
