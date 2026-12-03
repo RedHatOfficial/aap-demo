@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Usage: APME_SOURCE_REPO=owner/repo APME_SOURCE_REF=latest|<full-sha> \
+# Usage: APME_SOURCE_REPO=owner/repo APME_SOURCE_REF=latest|<workflow-sha>|run:<id>|plugin:<sha> \
 #        GH_TOKEN=... fetch-plugin-artifact.sh <output-directory>
 # Defaults: ansible/ansible-rhdh-plugins, latest, APME_PACK_FORMAT=oci.
 # APME_ARTIFACT_NAME overrides automatic format/name selection.
-# Outputs: plugin-pack.tar.gz and artifact.env (eight shell-safe exports).
+# Outputs: plugin-pack.tar.gz and artifact.env (shell-safe provenance exports).
 # APME_PACK_FILENAME is the normalized output filename; format is oci or npm.
 # Command overrides are executable paths, not shell fragments, for offline tests:
 # APME_GH_CMD, APME_UNZIP_CMD, APME_TAR_CMD, APME_SHA256_CMD (sha256sum interface).
@@ -35,7 +35,9 @@ APME_SOURCE_REF="${APME_SOURCE_REF:-latest}"
 requested_format="${APME_PACK_FORMAT:-oci}"
 [[ "$requested_format" == oci || "$requested_format" == npm ]] || die 'APME_PACK_FORMAT must be oci or npm'
 [[ "$APME_SOURCE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 'invalid source repository; use owner/repo'
-[[ "$APME_SOURCE_REF" == latest || "$APME_SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || die 'source ref must be latest or a full 40-character commit SHA'
+[[ "$APME_SOURCE_REF" == latest || "$APME_SOURCE_REF" =~ ^[0-9a-f]{40}$ ||
+  "$APME_SOURCE_REF" =~ ^run:[1-9][0-9]*$ || "$APME_SOURCE_REF" =~ ^plugin:[0-9a-f]{40}$ ]] \
+  || die 'source ref must be latest, a full workflow SHA, run:<id>, or plugin:<full-sha>'
 [[ -n "${GH_TOKEN:-}" ]] || die 'GH_TOKEN is required for GitHub artifact access'
 export GH_TOKEN
 gh_cmd="${APME_GH_CMD:-gh}"
@@ -64,29 +66,52 @@ api() {
   "$gh_cmd" api "$@" || die 'GitHub API request failed'
 }
 
-run_filters=(--raw-field status=success --raw-field per_page=100)
-branch=''
-if [[ "$APME_SOURCE_REF" == latest ]]; then
-  api "repos/$APME_SOURCE_REPO" >"$work/repo.json"
-  branch="$(jq -er '.default_branch | strings | select(length > 0)' "$work/repo.json")" || die 'GitHub repository has no default branch'
-  run_filters+=(--raw-field "branch=$branch")
-else
-  run_filters+=(--raw-field "head_sha=$APME_SOURCE_REF")
+# A packaging workflow may check out a different repository for the plugins.
+# A run ID replays one dispatch even if several share the same workflow SHA.
+requested_run=''
+if [[ "$APME_SOURCE_REF" == run:* ]]; then
+  requested_run="${APME_SOURCE_REF#run:}"
+elif [[ "$APME_SOURCE_REF" == plugin:* ]]; then
+  plugin_ref="${APME_SOURCE_REF#plugin:}"
+  api "repos/$APME_SOURCE_REPO/actions/artifacts" --method GET --paginate --raw-field per_page=100 >"$work/by-plugin.json"
+  requested_run="$(jq -ers --arg sha "$plugin_ref" --arg format "$requested_format" --arg name "${APME_ARTIFACT_NAME:-}" '
+    [.[] | .artifacts[] | select(.expired == false)
+     | select($name == "" or .name == $name)
+     | select((.name | endswith(".oci.tar.gz")) == ($format == "oci"))
+     | select(.name | test("^early-access-plugins-.*-[0-9a-f]{7,40}-[0-9]{14}(\\.oci)?\\.tar\\.gz$"))
+     | select(.name | capture("-(?<rev>[0-9a-f]{7,40})-[0-9]{14}").rev as $rev | $sha | startswith($rev))
+     | .workflow_run.id] | unique | select(length == 1) | .[0]' "$work/by-plugin.json")" \
+    || die 'plugin revision has no unique matching run; select run:<id>'
 fi
-api "repos/$APME_SOURCE_REPO/actions/runs" --method GET --paginate "${run_filters[@]}" >"$work/runs.json"
-# Recheck API filters locally, sort explicitly, and use all pages. Never fall
-# back to an older run just because the selected run has unusable artifacts.
-run="$(jq -ces --arg ref "$APME_SOURCE_REF" --arg branch "$branch" '
-  [.[] | .workflow_runs[]
-    | select(.status == "completed" and .conclusion == "success")
-    | select(if $ref == "latest" then .head_branch == $branch else .head_sha == $ref end)]
-  | if all(.[]; .created_at | if type == "string" then
-      test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
-      else false end) then . else error("invalid run timestamp") end
-  | sort_by([.created_at, .id]) | last | select(. != null)
-' "$work/runs.json")" || die "no successful run for $APME_SOURCE_REPO ref $APME_SOURCE_REF"
+if [[ -n "$requested_run" ]]; then
+  [[ "$requested_run" =~ ^[1-9][0-9]*$ ]] || die 'invalid requested run ID'
+  run="$(api "repos/$APME_SOURCE_REPO/actions/runs/$requested_run")"
+  jq -e --arg id "$requested_run" '(.id | tostring) == $id and .status == "completed" and .conclusion == "success"' <<<"$run" >/dev/null || die 'requested run is not a successful completed run'
+else
+  run_filters=(--raw-field status=success --raw-field per_page=100)
+  branch=''
+  if [[ "$APME_SOURCE_REF" == latest ]]; then
+    api "repos/$APME_SOURCE_REPO" >"$work/repo.json"
+    branch="$(jq -er '.default_branch | strings | select(length > 0)' "$work/repo.json")" || die 'GitHub repository has no default branch'
+    run_filters+=(--raw-field "branch=$branch")
+  else
+    run_filters+=(--raw-field "head_sha=$APME_SOURCE_REF")
+  fi
+  api "repos/$APME_SOURCE_REPO/actions/runs" --method GET --paginate "${run_filters[@]}" >"$work/runs.json"
+  # Recheck API filters locally, sort explicitly, and use all pages. Never fall
+  # back to an older run just because the selected run has unusable artifacts.
+  run="$(jq -ces --arg ref "$APME_SOURCE_REF" --arg branch "$branch" '
+    [.[] | .workflow_runs[]
+      | select(.status == "completed" and .conclusion == "success")
+      | select(if $ref == "latest" then .head_branch == $branch else .head_sha == $ref end)]
+    | if all(.[]; .created_at | if type == "string" then
+        test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+        else false end) then . else error("invalid run timestamp") end
+    | sort_by([.created_at, .id]) | last | select(. != null)
+  ' "$work/runs.json")" || die "no successful run for $APME_SOURCE_REPO ref $APME_SOURCE_REF"
+fi
 APME_RUN_ID="$(jq -er '.id | numbers | select(. > 0 and floor == .)' <<<"$run")" || die 'invalid GitHub run ID'
-APME_SOURCE_SHA="$(jq -er '.head_sha | strings | select(test("^[0-9a-f]{40}$"))' <<<"$run")" || die 'selected run has an invalid source SHA'
+APME_WORKFLOW_SHA="$(jq -er '.head_sha | strings | select(test("^[0-9a-f]{40}$"))' <<<"$run")" || die 'selected run has an invalid source SHA'
 jq -e '.created_at | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<<"$run" >/dev/null || die 'selected run has an invalid timestamp'
 
 api "repos/$APME_SOURCE_REPO/actions/runs/$APME_RUN_ID/artifacts" --method GET --paginate --raw-field per_page=100 >"$work/artifacts.json"
@@ -109,6 +134,19 @@ fi
 artifact="$(jq '.[0]' <<<"$candidates")"
 APME_ARTIFACT_ID="$(jq -er '.id | numbers | select(. > 0 and floor == .)' <<<"$artifact")" || die 'invalid GitHub artifact ID'
 APME_ARTIFACT_NAME="$(jq -er '.name | strings | select(length > 0 and (contains("\u0000") | not))' <<<"$artifact")" || die 'invalid GitHub artifact name'
+APME_PLUGIN_SHA=''
+APME_PLUGIN_REPO=''
+if [[ "$APME_ARTIFACT_NAME" =~ ^early-access-plugins-.+-([0-9a-f]{7,40})-[0-9]{14}(\.oci)?\.tar\.gz$ ]]; then
+  short_sha="${BASH_REMATCH[1]}"
+  APME_PLUGIN_REPO=ansible/ansible-backstage-plugins
+  APME_PLUGIN_SHA="$(api "repos/$APME_PLUGIN_REPO/commits/$short_sha" \
+    | jq -er --arg prefix "$short_sha" '.sha | strings | select(test("^[0-9a-f]{40}$") and startswith($prefix))')" \
+    || die 'cannot resolve artifact plugin revision'
+fi
+if [[ "$APME_SOURCE_REF" == plugin:* && "$APME_PLUGIN_SHA" != "${APME_SOURCE_REF#plugin:}" ]]; then
+  die 'artifact does not match requested plugin revision'
+fi
+APME_SOURCE_SHA="${APME_PLUGIN_SHA:-$APME_WORKFLOW_SHA}"
 payload_digest="$(jq -er '
   if .digest == null then "" else
     .digest | select(type == "string") | select(test("^sha256:[0-9a-f]{64}$"))
@@ -305,7 +343,7 @@ fi
 
 APME_PACK_FILENAME='plugin-pack.tar.gz'
 {
-  for key in APME_SOURCE_REPO APME_SOURCE_SHA APME_RUN_ID APME_ARTIFACT_ID APME_ARTIFACT_NAME \
+  for key in APME_WORKFLOW_SHA APME_PLUGIN_REPO APME_PLUGIN_SHA APME_SOURCE_REPO APME_SOURCE_SHA APME_RUN_ID APME_ARTIFACT_ID APME_ARTIFACT_NAME \
     APME_PACK_FILENAME APME_PACK_FORMAT APME_PACK_SHA256; do
     printf 'export %s=%q\n' "$key" "${!key}"
   done
@@ -314,4 +352,4 @@ mv -- "$work/plugin-pack.tar.gz" "$output/plugin-pack.tar.gz"
 # Metadata is the completion marker and is published only after validation.
 mv -- "$work/artifact.env" "$output/artifact.env"
 printf 'Resolved %s@%s run %s artifact %s (%s, %s)\n' \
-  "$APME_SOURCE_REPO" "$APME_SOURCE_SHA" "$APME_RUN_ID" "$APME_ARTIFACT_ID" "$APME_PACK_FORMAT" "$APME_PACK_SHA256"
+  "${APME_PLUGIN_REPO:-$APME_SOURCE_REPO}" "$APME_SOURCE_SHA" "$APME_RUN_ID" "$APME_ARTIFACT_ID" "$APME_PACK_FORMAT" "$APME_PACK_SHA256"

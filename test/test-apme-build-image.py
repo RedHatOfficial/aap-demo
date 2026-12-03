@@ -28,7 +28,7 @@ PLUGINS = (
 
 class BuildImageTests(unittest.TestCase):
     @staticmethod
-    def build_input_tag(base="registry.redhat.io/rhdh/rhdh-hub-rhel9:1.10"):
+    def build_input_tag(base="registry.redhat.io/rhdh/rhdh-hub-rhel9@" + DIGEST):
         recipe_sha = hashlib.sha256((ROOT / "addons/apme-eap/Containerfile.ci").read_bytes()).hexdigest()
         extractor_sha = hashlib.sha256((ROOT / "addons/apme-eap/ci/extract-plugin-pack.py").read_bytes()).hexdigest()
         return hashlib.sha256(f"{base}:{recipe_sha}:{extractor_sha}".encode()).hexdigest()[:12]
@@ -122,6 +122,9 @@ with (w / "remote.log").open("a") as log:
 if args[0] == "manifest-digest":
     print(os.environ.get("REMOTE_DIGEST", "sha256:" + hashlib.sha256(pathlib.Path(args[1]).read_bytes()).hexdigest()))
     sys.exit(0)
+if "--no-tags" in args:
+    print(json.dumps({"Name": "registry.redhat.io/rhdh/rhdh-hub-rhel9", "Digest": os.environ.get("BASE_DIGEST", "sha256:" + "b"*64)}))
+    sys.exit(0)
 state = os.environ.get("REMOTE_STATE", "missing")
 if state == "exists":
     raw = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
@@ -139,6 +142,9 @@ if state == "exists":
               "Labels": {"org.opencontainers.image.source": "https://github.com/" +
                          os.environ.get("REMOTE_SOURCE_REPO", "ansible/ansible-rhdh-plugins"),
                          "org.opencontainers.image.revision": os.environ.get("REMOTE_SHA", "a" * 40),
+                         "io.apme.base.image": os.environ.get("REMOTE_BASE", "registry.redhat.io/rhdh/rhdh-hub-rhel9@sha256:" + "b"*64),
+                         "io.apme.build.recipe.sha256": os.environ.get("REMOTE_RECIPE", os.environ["RECIPE_HASH"]),
+                         "io.apme.extractor.sha256": os.environ.get("REMOTE_EXTRACTOR", os.environ["EXTRACTOR_HASH"]),
                          "io.apme.pack.sha256": os.environ.get("REMOTE_PACK_SHA", os.environ["PACK_HASH"])}}))
     sys.exit(0)
 print({"missing": "manifest unknown: tag not found",
@@ -152,7 +158,9 @@ sys.exit(1)
         self.env.update(PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         FIXTURE_DIR=str(self.work), GH_TOKEN="github-test-secret",
                         QUAY_USERNAME="robot", QUAY_TOKEN="quay-test-secret", APME_PACK_FORMAT="npm",
-                        PACK_HASH=self.pack_hash)
+                        PACK_HASH=self.pack_hash,
+                        RECIPE_HASH=hashlib.sha256((SCRIPT.parent.parent/"Containerfile.ci").read_bytes()).hexdigest(),
+                        EXTRACTOR_HASH=hashlib.sha256((SCRIPT.parent/"extract-plugin-pack.py").read_bytes()).hexdigest())
         self.env["REAL_AUTH_CLI"] = shutil.which("skopeo") or ""
 
     def stub(self, name, content):
@@ -191,7 +199,7 @@ sys.exit(1)
         self.assertIn("quay.io/ansible-automation-platform-dev-preview/automation-portal:apme-" + SHA + "-" + self.pack_hash[7:19]
                       + "-" + self.build_input_tag(), build)
         for arg in ("PLUGIN_PACK_SHA256=" + self.pack_hash, "PLUGIN_PACK_FORMAT=npm",
-                    "BASE_IMAGE=registry.redhat.io/rhdh/rhdh-hub-rhel9:1.10",
+                    "BASE_IMAGE=registry.redhat.io/rhdh/rhdh-hub-rhel9@" + DIGEST,
                     "org.opencontainers.image.revision=" + SHA,
                     "org.opencontainers.image.source=https://github.com/ansible/ansible-rhdh-plugins",
                     "io.apme.artifact.id=2", "io.apme.pack.sha256=" + self.pack_hash):
@@ -277,13 +285,21 @@ sys.exit(1)
         for key, value in (("REMOTE_ARCH", "arm64"), ("REMOTE_OS", "windows"),
                            ("REMOTE_SHA", "d" * 40), ("REMOTE_PACK_SHA", DIGEST),
                            ("REMOTE_SOURCE_REPO", "other/repo"), ("REMOTE_INDEX", "yes"),
-                           ("REMOTE_DIGEST", "invalid"), ("REMOTE_METADATA_DIGEST", DIGEST)):
+                           ("REMOTE_DIGEST", "invalid"), ("REMOTE_METADATA_DIGEST", DIGEST), ("REMOTE_BASE", "stale"), ("REMOTE_RECIPE", ""), ("REMOTE_EXTRACTOR", "")):
             with self.subTest(key=key):
                 self.env[key] = value
                 self.run_build("--pack-dir", str(resolved), "--architecture", "amd64",
                                "--push", "--reuse-existing", ok=False)
                 self.assertEqual(self.calls(), [])
                 self.env.pop(key)
+
+    def test_refreshing_base_tag_changes_standalone_image(self):
+        self.run_build()
+        self.env["BASE_DIGEST"] = "sha256:" + "e" * 64
+        self.run_build()
+        builds = [call for call in self.calls() if call[0] == "build"]
+        self.assertNotEqual(builds[0][builds[0].index("--tag")+1], builds[1][builds[1].index("--tag")+1])
+        self.assertIn("BASE_IMAGE=registry.redhat.io/rhdh/rhdh-hub-rhel9@" + self.env["BASE_DIGEST"], builds[1])
 
     def test_workflow_reuse_builds_only_when_tag_is_confirmed_absent(self):
         resolved = self.resolved_pack()

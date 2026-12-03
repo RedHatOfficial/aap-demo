@@ -211,6 +211,18 @@ _find_compatible_python() {
   # Try to find Python 3.11-3.14 in order of preference
   local python_cmd=""
 
+  # Honor the configured interpreter if it is compatible with Ansible.
+  if [ -n "${APME_PYTHON_BIN:-}" ] && command -v "$APME_PYTHON_BIN" &>/dev/null; then
+    local configured_version
+    configured_version=$(env -u PYTHONPATH "$APME_PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || true)
+    case "$configured_version" in
+      3.11 | 3.12 | 3.13 | 3.14)
+        printf '%s\n' "$APME_PYTHON_BIN"
+        return 0
+        ;;
+    esac
+  fi
+
   # Try specific versions first (newest compatible to oldest)
   for py_version in python3.14 python3.13 python3.12 python3.11; do
     if command -v "$py_version" &>/dev/null; then
@@ -243,7 +255,7 @@ setup_venv() {
   # Create venv with full Ansible suite + collections for local playbook execution
   local req_checksum_file="${VENV_DIR}/.requirements_checksum"
   local pip_checksum_file="${VENV_DIR}/.pip_requirements_checksum"
-  local requested_python_version
+  local requested_python_version existing_python_version
 
   requested_python_version=$("$APME_PYTHON_BIN" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
 
@@ -252,38 +264,20 @@ setup_venv() {
     rm -rf "$VENV_DIR"
   fi
 
-  # Find a compatible Python version for Ansible
-  local python_cmd="$APME_PYTHON_BIN"
-  case "$requested_python_version" in
-    3.11 | 3.12 | 3.13 | 3.14)
-      ;;
-    *)
-    local current_py_ver
-    current_py_ver=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "unknown")
-    die "Python 3.11-3.14 required for Ansible (found: python3 = $current_py_ver)
-Ansible does not yet support Python 3.15+. Install a compatible version.
-Then re-run: aap-demo enable apme-eap"
-      ;;
-  esac
-
-  # Validate existing venv Python version before reuse
-  if [ -d "$VENV_DIR" ] && [ -x "$VENV_DIR/bin/python3" ]; then
-    local venv_py_ver
-    venv_py_ver=$("$VENV_DIR/bin/python3" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "0.0")
-    case "$venv_py_ver" in
-      3.11 | 3.12 | 3.13 | 3.14)
-        # Compatible version — venv can be reused
-        ;;
-      *)
-        warn "APME venv uses incompatible Python $venv_py_ver — recreating with $python_cmd..."
-        rm -rf "$VENV_DIR"
-        ;;
-    esac
+  if [ -d "$VENV_DIR" ]; then
+    existing_python_version=$(
+      env -u PYTHONPATH "$VENV_DIR/bin/python3" \
+        -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || true
+    )
+    if [ "$existing_python_version" != "$requested_python_version" ]; then
+      warn "APME venv uses Python ${existing_python_version:-unknown}; recreating with Python ${requested_python_version}..."
+      rm -rf "$VENV_DIR"
+    fi
   fi
 
   if [ ! -d "$VENV_DIR" ]; then
-    info "Creating Python venv with Ansible and collections (using $python_cmd)..."
-    env -u PYTHONPATH "$python_cmd" -m venv "$VENV_DIR"
+    info "Creating Python venv with Ansible and collections..."
+    env -u PYTHONPATH "$APME_PYTHON_BIN" -m venv "$VENV_DIR"
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
 
@@ -427,7 +421,8 @@ check_prerequisites() {
 Ansible does not yet support Python 3.15+. Install a compatible version:
   brew install python@3.12"
   fi
-  info "Using Python: $python_cmd ($(command -v "$python_cmd"))"
+  APME_PYTHON_BIN=$(command -v "$python_cmd")
+  info "Using Python: $APME_PYTHON_BIN"
 
   _ensure_skopeo
 
@@ -833,7 +828,8 @@ prompt_apme_quay_token() {
   fi
   image_registry="${image_ref%%/*}"
 
-  if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ] && [ -f "$APME_PRELOADED_IMAGE_AUTH_FILE" ]; then
+  if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ]; then
+    [ -f "$APME_PRELOADED_IMAGE_AUTH_FILE" ] || die "Registry auth file does not exist: $APME_PRELOADED_IMAGE_AUTH_FILE"
     info "Using registry credentials from $APME_PRELOADED_IMAGE_AUTH_FILE"
     export APME_PRELOADED_IMAGE_AUTH_FILE
     return 0
@@ -883,6 +879,10 @@ prompt_apme_quay_token() {
 }
 
 apme_preloaded_image_selected_or_default() {
+  if [ "${APME_PRELOADED_IMAGE_REF+x}" = x ]; then
+    [ -n "$APME_PRELOADED_IMAGE_REF" ]
+    return
+  fi
   apme_preloaded_image_selected "$VARS_FILE" && return 0
   [ -f "$VARS_FILE" ] && return 1
   [ -n "$(sed -n 's/^apme_preloaded_image_ref:[[:space:]]*//p' "${SCRIPT_DIR}/defaults.yml" | head -1 | tr -d '"')" ]
@@ -923,10 +923,13 @@ generate_vars_file() {
   preloaded_secret=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_pull_secret '""')
   preloaded_auth=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_auth_file '""')
   preloaded_verify=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_verify true)
-  if [ -n "${APME_PRELOADED_IMAGE_REF:-}" ]; then
+  if [ "${APME_PRELOADED_IMAGE_REF+x}" = x ]; then
     preloaded_ref=$(_apme_python -c 'import json, os; print(json.dumps(os.environ["APME_PRELOADED_IMAGE_REF"]))')
   fi
-  if [ -n "${APME_PRELOADED_IMAGE_PULL_SECRET:-}" ]; then
+  if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ] && [ "$preloaded_secret" = '""' ]; then
+    preloaded_secret='"automation-portal-pull-secret"'
+  fi
+  if [ "${APME_PRELOADED_IMAGE_PULL_SECRET+x}" = x ]; then
     preloaded_secret=$(_apme_python -c 'import json, os; print(json.dumps(os.environ["APME_PRELOADED_IMAGE_PULL_SECRET"]))')
   fi
   if [ -n "${APME_PRELOADED_IMAGE_AUTH_FILE:-}" ]; then
@@ -1162,7 +1165,7 @@ show_routes() {
   warn "Re-running aap-demo enable apme-eap resets the Ansible Modernization Content"
   warn "Engine to the bundled demo config. AI providers you configured in the automation"
   warn "portal are cleared — re-add them under Git Repositories → Modernization → AI"
-  warn "providers if you use AI escalation. See docs/adr/034-apme-abbenay-bundled-config.md"
+  warn "providers if you use AI escalation. See docs/adr/047-apme-abbenay-bundled-config.md"
   info ""
   info "Verify deployment:"
   info "  kubectl get pods -n $NAMESPACE"
@@ -1233,6 +1236,10 @@ cleanup() {
 # ---------------------------------------------------------------------------
 # Main Execution
 # ---------------------------------------------------------------------------
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 
 case "$ACTION" in
   deploy | --deploy)

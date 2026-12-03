@@ -18,12 +18,9 @@ locally via `ansible-playbook`. This implementation:
 - Auto-discovers aap-demo environment (no manual configuration)
 - Maintains alignment with upstream APME deployment patterns
 
-The Python CLI runs the playbook on macOS and Linux. On Windows, run it inside
-WSL2 with a working kubeconfig. It stores its private environment and reports under
-the addon state directory. Put native overrides in `addons/apme-eap/vars.yml`
-under the CLI state directory. The CLI also reads the older
-`~/.aap-demo/apme-eap-vars.yml` when the native file is absent.
-The standalone Bash wrapper below continues to use its original paths.
+**Architecture:** Bash wrapper (`deploy.sh`) handles environment discovery and generates vars
+file, then invokes official APME playbooks via `ansible-playbook` with KUBECONFIG-based
+authentication.
 
 ## Quick Start
 
@@ -84,7 +81,8 @@ aap-demo-v1 enable apme-eap
 
 The default uses the verified preloaded portal image from Quay and requires
 read-only pull credentials. Set `APME_QUAY_USERNAME` and
-`APME_QUAY_PULL_TOKEN`, or provide `APME_PRELOADED_IMAGE_AUTH_FILE`.
+`APME_QUAY_PULL_TOKEN`, or provide `APME_PRELOADED_IMAGE_AUTH_FILE`. With an auth file, the installer creates
+`automation-portal-pull-secret` for the cluster. Set `APME_PRELOADED_IMAGE_PULL_SECRET` to choose its name.
 
 To build the portal image locally from the verified artifact instead, clear the
 image reference before running the launcher:
@@ -297,7 +295,7 @@ Then run `aap-demo enable apme-eap` again.
 [`abbenay-config.yaml.j2`](playbooks/roles/apme_gateway_helm/templates/abbenay-config.yaml.j2)
 (includes `chat: true` for [apme#755](https://github.com/ansible/apme/issues/755)).
 **Re-enable resets Ansible Modernization Content Engine AI settings** (portal-configured providers
-are cleared); see [ADR-034](../../docs/adr/034-apme-abbenay-bundled-config.md).
+are cleared); see [ADR-047](../../docs/adr/047-apme-abbenay-bundled-config.md).
 
 For detailed GitHub setup instructions, see the
 [APME EAP welcome pack documentation](https://drive.google.com/drive/folders/146Yc3TDKgX0l7k1etdJVXZ2NqhBvPuqr).
@@ -307,7 +305,7 @@ For detailed GitHub setup instructions, see the
 Edit `~/.aap-demo/apme-eap-vars.yml` to customize:
 
 - **apme_source_repo** - External GitHub repository for the verified plugin artifact (default: `ansible/ansible-rhdh-plugins`)
-- **apme_source_ref** - `latest` or a full source commit SHA; empty uses `latest`
+- **apme_source_ref** - `latest`, a packaging workflow SHA, `run:<id>`, or `plugin:<full-sha>`; empty uses `latest`
 - **apme_source_artifact_name** - Optional exact GitHub Actions artifact name
 - **apme_pack_format** - Artifact format, `oci` or `npm` (default: `oci`)
 - **apme_pah_run_setup_pah** - Run `setup-pah` when `~/.aap-demo/galaxy-token` exists (default: `true`)
@@ -326,14 +324,10 @@ archive exists only in a transient build directory; it is not checked into this 
 is never pushed to the cluster as a separate runtime plugin image. The finished portal image is
 the only image deployed by the portal chart.
 
-The archive is stored under the repository path expected by the portal's runtime installer:
-
-```text
-<registry-route-host>/apme/apme-prototype-plugins:<version>
-```
-
-This path is part of the deployment contract. If the archive is pushed to only `apme:<version>`,
-For a pinned build, set `apme_source_ref` to the full upstream source commit SHA. To select a
+For an exact replay, set `apme_source_ref` to `run:<id>` from the published build summary.
+Use `plugin:<full-sha>` to select an early-access plugin revision when exactly one run matches.
+A bare SHA selects the most recent successful dispatch at that packaging commit. To select a
+specific successful artifact from the latest run, set `apme_source_artifact_name`.
 
 When troubleshooting a failed enablement, check the APME deployment report for the first
 registry or portal error, then verify the archive and portal rollout:
@@ -605,7 +599,7 @@ Use AAP admin credentials (same as AAP web UI).
 
 ### Using a Different Plugin Build
 
-Set `apme_source_ref` to a full upstream commit SHA, or set `apme_source_artifact_name` to an
+Set `apme_source_ref` to `run:<id>` for exact replay, or set `apme_source_artifact_name` to an
 exact artifact from the selected successful GitHub Actions run, then re-enable the addon.
 
 ### Debugging Playbook Execution
