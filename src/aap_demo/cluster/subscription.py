@@ -1,7 +1,7 @@
 """Attach a subscription to AAP when the user has agreed to.
 
 Attaching uses up the subscription's capacity, so it is off by default. See
-ADRs 036 and 047. The manifest is a credential: it is read only to send it to this AAP
+ADRs 036 and 048. The manifest is a credential: it is read only to send it to this AAP
 over a verified connection, and its content never reaches logs or errors.
 """
 

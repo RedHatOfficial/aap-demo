@@ -4,7 +4,7 @@ title: Opt-in developer subscription attachment
 description: How deploy can attach an individual developer entitlement with credentials in the native OS store.
 ---
 
-# ADR-047: Opt-in Developer Subscription Attachment
+# ADR-048: Opt-in Developer Subscription Attachment
 
 **Status**: Proposed
 
