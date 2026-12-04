@@ -50,6 +50,8 @@ CLI_ONLY_OPTIONS = frozenset(
         "-V",
         # per-command verb modifiers
         "--reset",
+        "--auto-attach-subscription",
+        "--clear-credentials",
         "--all",
         "--dry-run",
         "--check",

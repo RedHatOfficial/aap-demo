@@ -260,3 +260,31 @@ def test_in_memory_store_matches_the_contract() -> None:
     assert [r.name for r in store.list()] == ["a", "addon:portal:b"]
     store.delete("a")
     assert store.get("a") is None
+
+
+def test_personal_login_rejects_file_and_null_backends(monkeypatch: pytest.MonkeyPatch) -> None:
+    import keyring
+    from keyring.backends import null
+    from keyring.backends.chainer import ChainerBackend
+
+    file_backend = _DictBackend()
+    for backend in (file_backend, null.Keyring(), ChainerBackend()):
+        monkeypatch.setattr(ChainerBackend, "backends", [file_backend])
+        monkeypatch.setattr(keyring, "get_keyring", lambda backend=backend: backend)
+        with pytest.raises(PrerequisiteError, match="native OS credential store"):
+            SecretStore().native()
+    assert not file_backend.data
+
+
+def test_personal_login_pins_safe_backend_in_mixed_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    import keyring
+    from keyring.backends.chainer import ChainerBackend
+    from keyring.backends.SecretService import Keyring
+
+    file_backend = _DictBackend()
+    native = Keyring()
+    monkeypatch.setattr(secrets_mod.sys, "platform", "linux")
+    monkeypatch.setattr(ChainerBackend, "backends", [file_backend, native])
+    monkeypatch.setattr(keyring, "get_keyring", ChainerBackend)
+    assert SecretStore().native()._resolve() is native
+    assert not file_backend.data

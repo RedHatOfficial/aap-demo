@@ -45,6 +45,8 @@ still run with [the older command](../guides/older-command.md).
 | `fleet add --os ubi9` | Add one machine. `--name` picks the name. `ubi10` is the other choice. |
 | `fleet remove NAME` | Remove that one machine. |
 | `fleet destroy` | Remove the machines and the AAP records this add-on created. |
+| `deploy --auto-attach-subscription` | Attach your individual developer subscription using the OS credential store. See [Subscription](../guides/subscription.md). |
+| `config --clear-credentials` | Remove the Red Hat subscription login from this computer. |
 | `config …` | Read and write settings. See [Settings](settings.md). |
 | `redhat-status` | Show public Red Hat service incidents. `rh-status` is the short name. |
 
