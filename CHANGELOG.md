@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `aap-demo update` runs when the configuration file has an error, so a release that does not know a
+  setting saved by a newer one can still update itself (#394). That error now suggests `aap-demo update`.
 - AO's `ollama` provider now uses Ollama running on the host instead of an in-cluster pod (ADR-046).
   `enable ao` checks that Ollama runs and the cluster reaches it, and uses a model you have pulled.
   aap-demo no longer installs Ollama or downloads a default model (`qwen2.5:3b` is gone).

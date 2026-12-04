@@ -43,6 +43,14 @@ aap-demo version
 
 That upgrades the pipx install. It does not rebuild your cluster.
 
+`aap-demo update` runs even when the configuration file has an error. The usual cause is a setting saved
+by a newer aap-demo that this release does not know, and updating fixes it.
+Releases up to 2.0.0rc3 refuse `update` in that case. Run this instead:
+
+```bash
+pipx upgrade aap-demo
+```
+
 ## If an older aap-demo is already on this computer
 
 The older installer puts a bash script on your `PATH` at `~/.local/bin/aap-demo`. pipx wants that same spot.

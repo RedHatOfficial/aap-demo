@@ -158,7 +158,11 @@ def validate(instance: Dict[str, Any], section_name: Optional[str] = None) -> No
     location = list(first.absolute_path)
     if section_name is not None:
         location.insert(0, section_name)
-    raise ConfigError(f"{path}: {first.message}", hint=_where_to_set(location))
+    raise ConfigError(
+        f"{path}: {first.message}",
+        hint=_where_to_set(location),
+        unknown_setting=first.validator == "additionalProperties",
+    )
 
 
 def _where_to_set(location: List[Any]) -> Optional[str]:
