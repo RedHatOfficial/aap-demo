@@ -452,7 +452,52 @@ def test_destroy_forgets_what_described_the_old_cluster(app_ctx, tmp_path) -> No
         "namespace": "fleet",
         "nodes": [NODE],
     }
-    assert app_ctx.config.get("addons.enabled") == ["other"]
+    assert app_ctx.config.get("addons.enabled") == []
+    assert "Cleared the addons recorded for the old cluster (fleet, other)" in (
+        app_ctx.console.stdout + app_ctx.console.stderr
+    )
+
+
+def _with_addons(app_ctx) -> None:
+    app_ctx.config.set("addons.enabled", ["mcp-server", "ao"])
+    app_ctx.config.set("addons.options", {"ao": {"ollama_model": "granite:8b"}})
+
+
+@pytest.mark.parametrize(
+    "first_status",
+    ['{"crcStatus": "Unknown"}', '{"crcStatus": "Stopped"}', "{}"],
+)
+def test_create_on_a_new_vm_clears_the_old_addon_list(app_ctx, tmp_path, first_status) -> None:
+    _prepare(app_ctx, tmp_path, first_status=first_status)
+    _with_addons(app_ctx)
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    assert app_ctx.config.get("addons.enabled") == []
+    assert app_ctx.config.get("addons.options") == {"ao": {"ollama_model": "granite:8b"}}
+    assert "Cleared the addons recorded for the old cluster (mcp-server, ao)" in (
+        app_ctx.console.stdout + app_ctx.console.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    "first_status",
+    ['{"crcStatus": "Stopped", "openshiftVersion": "4.22.0"}', '{"crcStatus": "Unknown"}'],
+)
+def test_create_starting_an_existing_vm_keeps_the_addon_list(
+    app_ctx, tmp_path, first_status
+) -> None:
+    _prepare(app_ctx, tmp_path, first_status=first_status)
+    # CRC did not answer for the second case, but its machine directory holds a VM.
+    (tmp_path / "home" / ".crc" / "machines" / "crc" / "config.json").write_text("{}")
+    _with_addons(app_ctx)
+    try:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    except AapDemoError:
+        pass  # Whether the start succeeds is not what this checks.
+    assert app_ctx.config.get("addons.enabled") == ["mcp-server", "ao"]
 
 
 def test_destroy_preserves_config_when_delete_fails(app_ctx) -> None:

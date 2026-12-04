@@ -21,6 +21,21 @@ def set_enabled_names(ctx: AppContext, names: List[str], *, save: bool) -> None:
         ctx.config.save()
 
 
+def forget_enabled(ctx: AppContext) -> None:
+    """Clear ``addons.enabled`` when the cluster it described is gone.
+
+    ``addons.options`` stays, so the next ``enable`` reuses the same choices.
+    """
+    names = enabled_names(ctx)
+    if not names:
+        return
+    set_enabled_names(ctx, [], save=True)
+    ctx.console.note(
+        f"Cleared the addons recorded for the old cluster ({', '.join(names)}). "
+        "Their settings are kept; enable them again on this cluster."
+    )
+
+
 def options_for(ctx: AppContext, name: str) -> Dict[str, Any]:
     """A copy of ``addons.options.<name>``. Empty when unset or malformed."""
     options = ctx.config.get("addons.options") or {}

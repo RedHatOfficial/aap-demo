@@ -15,7 +15,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo import data as packaged
 from aap_demo.cluster import coredns, preflight, pull_secret
@@ -657,10 +657,12 @@ def _create(
     if platform.system() == "Linux" and not (home / ".crc" / "crc-http.sock").is_socket():
         ctx.console.warn("CRC daemon socket is missing. Start it with: crc daemon")
 
+    status: Dict[str, Any] = {}
     if which("crc") is None:
         state = infra_crc.STATE_NOT_CREATED
     else:
-        state = infra_crc.get_state(ctx.runner)
+        status = infra_crc.status_json(ctx.runner)
+        state = infra_crc.state_from_status(status)
         if state == infra_crc.STATE_RUNNING:
             raise AapDemoError(
                 "CRC is already running",
@@ -688,6 +690,10 @@ def _create(
                 hint="Run 'aap-demo destroy --yes' and then 'aap-demo create'.",
             )
         state = infra_crc.STATE_NOT_CREATED
+        status = {}
+    if not infra_crc.instance_from_status(status, home):
+        # A new VM: what was recorded about the old cluster no longer holds (#387).
+        _forget_old_cluster(ctx)
     steps = [
         "MicroShift",
         "Checking host resources",
@@ -920,6 +926,19 @@ def _create(
     )
 
 
+def _forget_old_cluster(ctx: AppContext) -> None:
+    """Drop the addon state that described a VM that no longer exists.
+
+    Fleet's stored UIDs would make it refuse the next cluster, and a stale
+    ``addons.enabled`` makes commands skip installs they need (#387).
+    """
+    from aap_demo.addons.common.state import forget_enabled
+    from aap_demo.addons.fleet.state import forget_cluster_state
+
+    forget_enabled(ctx)
+    forget_cluster_state(ctx)
+
+
 def destroy(
     ctx: AppContext,
     *,
@@ -979,10 +998,7 @@ def destroy(
     if not deleted.ok:
         raise AapDemoError("CRC delete failed — config preserved")
     ctx.console.checkpoint("CRC cluster deleted")
-    # Fleet went with the VM. Its stored UIDs would make it refuse the next cluster.
-    from aap_demo.addons.fleet.state import forget_cluster_state
-
-    forget_cluster_state(ctx)
+    _forget_old_cluster(ctx)
 
     if podman:
         ctx.console.step("Removing the podman connection")

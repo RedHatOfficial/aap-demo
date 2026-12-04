@@ -151,13 +151,17 @@ def has_instance(runner: Any, *, home: Optional[Path] = None) -> bool:
     that was never created. A real VM includes ``openshiftVersion``. A status
     call that does not answer falls back to CRC's machine directory.
     """
-    data = status_json(runner)
+    return instance_from_status(status_json(runner), home if home is not None else Path.home())
+
+
+def instance_from_status(data: Dict[str, Any], home: Path) -> bool:
+    """``has_instance`` for a ``crc status -o json`` answer already read."""
     status = str(data.get("crcStatus") or "")
     if status == "Running":
         return True
     if status == "Stopped" and str(data.get("openshiftVersion") or "").strip():
         return True
-    return machine_exists(home if home is not None else Path.home())
+    return machine_exists(home)
 
 
 def get_name(preset: str) -> str:

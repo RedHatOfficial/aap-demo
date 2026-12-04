@@ -2,8 +2,10 @@
 
 - With the ``ollama`` provider, Ollama running on the host with a model, and a
   path to it from the cluster (ADR-046). Checked first, since it installs nothing.
-- The mcp-server addon, recorded in ``addons.enabled``. An MCP Server that is
-  already running is adopted instead of installed again.
+- The mcp-server addon. The cluster decides, not ``addons.enabled``: a running
+  MCP Server is adopted, and one that is listed but missing (the list outlived
+  its VM, #387) is installed again. The list is trusted only when the cluster
+  cannot be checked.
 - A note when no product demos are enabled, since AO links its workflows to
   AAP job templates when it installs.
 """
@@ -40,20 +42,25 @@ def prepare(ctx: AppContext) -> str:
     from aap_demo.addons import get
 
     for name in dependencies():
-        if name in enabled_names(ctx):
-            continue
-        if name == "mcp-server":
-            present = mcp.installed(ctx)
-            if present is None:
-                raise AddonError(
-                    "Could not determine whether MCP Server is installed",
-                    hint="Check access to the MCP server resource and deployment in "
-                    f"namespace {ctx.namespace}, then retry.",
-                )
-            if present:
+        listed = name in enabled_names(ctx)
+        present = mcp.installed(ctx) if name == "mcp-server" else listed
+        if present is None:
+            if listed:
+                continue
+            raise AddonError(
+                "Could not determine whether MCP Server is installed",
+                hint="Check access to the MCP server resource and deployment in "
+                f"namespace {ctx.namespace}, then retry.",
+            )
+        if present:
+            if not listed:
                 set_enabled_names(ctx, [*enabled_names(ctx), name], save=True)
                 ctx.console.note("Using the existing MCP Server addon.")
-                continue
+            continue
+        if listed:
+            # The list outlived the cluster it described (#387).
+            set_enabled_names(ctx, [n for n in enabled_names(ctx) if n != name], save=True)
+            ctx.console.note(f"{name} is recorded as enabled but is not on this cluster.")
         ctx.console.note(f"AO needs the {name} addon. Enabling it first.")
         get(name).enable(ctx, argparse.Namespace(addon=name, addon_args=[]))
     found = pull_secret.discover(ctx)

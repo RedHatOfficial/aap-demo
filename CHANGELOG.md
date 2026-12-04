@@ -12,6 +12,9 @@
 - The Bash (`aap-demo-v1`) and PowerShell paths also use the host's Ollama: `enable ao` runs the same
   checks and saves the model as `OLLAMA_MODEL`, their `create` sets `host-network-access`, and
   `ao-pr-testing` loads the model on the host. `portal-operator` no longer offers to scale Ollama down.
+- `aap-demo destroy`, and `aap-demo create` on a new VM, clear the list of enabled addons, which
+  described the old cluster. Addon settings are kept. `enable ao` also checks the cluster for MCP Server
+  instead of trusting that list, and installs it when it is missing (#387).
 - AO's `external` provider accepts `http://` URLs and hosts outside aap-demo's routes.
 - Fix Keycloak OIDC configuration for Automation Orchestrator login and group mapping.
 - Add audience, username, and email claims required by AAP Gateway and Automation Orchestrator.

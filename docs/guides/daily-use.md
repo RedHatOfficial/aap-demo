@@ -53,5 +53,7 @@ aap-demo clean      # remove AAP, keep the cluster
 aap-demo destroy    # delete the cluster
 ```
 
-`destroy --reset` also clears your saved settings file. `aap-demo redeploy` removes AAP and installs it again.
+`destroy`, and `create` on a new VM, forget which addons were enabled, since they went with the old
+cluster; their settings stay, so enable them again after `deploy`. `destroy --reset` also clears your saved
+settings file. `aap-demo redeploy` removes AAP and installs it again.
 `aap-demo redeploy-all` deletes the cluster, creates it again, and installs AAP.
