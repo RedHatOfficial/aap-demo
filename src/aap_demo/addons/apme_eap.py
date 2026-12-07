@@ -31,6 +31,7 @@ REGISTRY_DEPLOYMENT = "registry"
 _TOOLS = ("kubectl",)
 _OWNER_LABEL = "app.kubernetes.io/managed-by"
 _OWNER_VALUE = "aap-demo-apme-eap"
+_NAMESPACE_DELETE_TIMEOUT = 300
 
 
 def _addon_root() -> Path:
@@ -359,6 +360,28 @@ def _delete_namespace(ctx: AppContext, uid: str) -> None:
     )
     if not result.ok and not kube.is_missing(kube.output_of(result)):
         raise AddonError("could not remove apme-eap namespace", hint=kube.output_of(result))
+    # Block until the namespace is gone so an immediate re-enable does not find
+    # the old, still-terminating namespace.
+    if not is_structured(ctx.output):
+        ctx.console.info(
+            f"Waiting for namespace {NAMESPACE} to finish terminating "
+            f"(up to {_NAMESPACE_DELETE_TIMEOUT // 60} minutes)..."
+        )
+    waited = ctx.runner.run(
+        [
+            "kubectl",
+            "wait",
+            "--for=delete",
+            f"namespace/{NAMESPACE}",
+            f"--timeout={_NAMESPACE_DELETE_TIMEOUT}s",
+        ],
+        timeout=_NAMESPACE_DELETE_TIMEOUT + 30,
+    )
+    if not waited.ok and not kube.is_missing(kube.output_of(waited)):
+        raise AddonError(
+            f"namespace {NAMESPACE!r} did not finish terminating",
+            hint=kube.output_of(waited),
+        )
 
 
 def _ensure_registry(ctx: AppContext, root: Path) -> None:

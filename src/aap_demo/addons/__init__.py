@@ -39,9 +39,11 @@ _EDA_PLAYGROUND = ShellAddon(
     dependencies=(),
     state_dir_env="EDA_PLAYGROUND_STATE_DIR",
 )
+
 _AO = AoAddon()
 _OLLAMA = OllamaCleanup()
 _CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND,)}
+
 _REGISTRY: Dict[str, Addon] = {
     _APME_EAP.name: _APME_EAP,
     _FLEET.name: _FLEET,

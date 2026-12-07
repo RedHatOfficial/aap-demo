@@ -160,6 +160,7 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
+    app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
 
     with pytest.raises(AddonError, match="enable apme-eap failed"):
         get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
@@ -180,6 +181,7 @@ def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> 
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
+    app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
 
     with pytest.raises(AddonError, match="enable apme-eap failed"):
         get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
@@ -392,6 +394,7 @@ def test_disable_removes_owned_namespace_and_state(app_ctx) -> None:
         ),
     )
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
+    app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
 
     assert get("apme-eap").disable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
 
@@ -400,6 +403,7 @@ def test_disable_removes_owned_namespace_and_state(app_ctx) -> None:
     )
     delete = next(c for c in app_ctx.runner.calls if c.argv[:2] == ("kubectl", "delete"))
     assert json.loads(delete.input)["preconditions"] == {"uid": "apme-uid"}
+    assert app_ctx.runner.called(["kubectl", "wait", "--for=delete", "namespace/apme"])
     assert app_ctx.config.get("addons.enabled") == ["fleet"]
     assert (state_dir / "vars.yml").is_file()
 
