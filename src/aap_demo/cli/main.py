@@ -420,7 +420,14 @@ def _config_path(args_config: Optional[str], env: Mapping[str, str], paths: Path
     return Path(explicit).expanduser() if explicit else paths.config_file
 
 
-def _config_error_hint(path: Path) -> str:
+def _config_error_hint(path: Path, *, unknown_setting: bool = False) -> str:
+    if unknown_setting:
+        # A newer release likely wrote it; ``update`` runs past a bad config (#394).
+        return (
+            f"{path} has a setting this release does not know. If a newer aap-demo "
+            "saved it, run 'aap-demo update'. Otherwise remove or correct it with "
+            "'aap-demo config edit'."
+        )
     return (
         f"Fix {path} with 'aap-demo config edit'. "
         "Environment variables can also set configuration values."
@@ -428,9 +435,13 @@ def _config_error_hint(path: Path) -> str:
 
 
 def _runs_without_config(args: argparse.Namespace) -> bool:
-    """Commands that must keep working so a user can repair a bad configuration."""
+    """Commands that must keep working so a user can repair a bad configuration.
+
+    ``update`` reads no configuration, and a newer release may be what reads the
+    file (#394).
+    """
     command = getattr(args, "command", None)
-    if command in (None, "help", "version"):
+    if command in (None, "help", "version", "update"):
         return True
     return command == "config" and getattr(args, "config_action", None) in ("path", "edit")
 
@@ -643,7 +654,10 @@ def run(
         # command is refused below unless it can run without the configuration.
         file_data = {}
         resolved = config_mod.resolve(env={}, path=config_path)
-        config_error = ConfigError(exc.message, hint=_config_error_hint(config_path))
+        config_error = ConfigError(
+            exc.message,
+            hint=_config_error_hint(config_path, unknown_setting=exc.unknown_setting),
+        )
 
     if not raw_argv:
         if config_error is not None:
