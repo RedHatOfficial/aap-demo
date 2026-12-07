@@ -18,9 +18,12 @@ locally via `ansible-playbook`. This implementation:
 - Auto-discovers aap-demo environment (no manual configuration)
 - Maintains alignment with upstream APME deployment patterns
 
-**Architecture:** Bash wrapper (`deploy.sh`) handles environment discovery and generates vars
-file, then invokes official APME playbooks via `ansible-playbook` with KUBECONFIG-based
-authentication.
+The Python CLI runs the playbook on macOS and Linux. On Windows, run it inside
+WSL2 with a working kubeconfig. It stores its private environment and reports under
+the addon state directory. Put native overrides in `addons/apme-eap/vars.yml`
+under the CLI state directory. The CLI also reads the older
+`~/.aap-demo/apme-eap-vars.yml` when the native file is absent.
+The standalone Bash wrapper below continues to use its original paths.
 
 ## Quick Start
 
@@ -239,7 +242,7 @@ The publisher follows those redirects automatically.
 The archive is stored under the repository path expected by the portal's runtime installer:
 
 ```text
-registry.apps.127.0.0.1.nip.io/apme/apme-prototype-plugins:<version>
+<registry-route-host>/apme/apme-prototype-plugins:<version>
 ```
 
 This path is part of the deployment contract. If the archive is pushed to only `apme:<version>`,

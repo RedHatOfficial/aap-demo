@@ -13,5 +13,5 @@ openshift_apme_setup_openshift_registry_host: "image-registry.openshift-image-re
 openshift_apme_setup_internal_registry_hosts:
   - "image-registry.openshift-image-registry.svc:5000"
   - "image-registry.openshift-image-registry.svc.cluster.local:5000"
-openshift_apme_setup_registry_auth_dir: "{{ playbook_dir | dirname }}/.rendered"
+openshift_apme_setup_registry_auth_dir: "{{ apme_render_dir | default((playbook_dir | dirname) ~ '/.rendered') }}"
 openshift_apme_setup_registry_authfile: "{{ openshift_apme_setup_registry_auth_dir }}/oc-registry-auth.json"

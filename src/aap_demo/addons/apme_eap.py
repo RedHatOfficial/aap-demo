@@ -1,0 +1,560 @@
+"""Native V2 execution for the APME Early Access addon."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, Mapping
+
+import yaml
+
+import aap_demo
+from aap_demo.addons.base import AddonKind
+from aap_demo.addons.common import gateway, kube
+from aap_demo.addons.common.state import enabled_names, set_enabled_names
+from aap_demo.cluster import pull_secret
+from aap_demo.core.context import AppContext
+from aap_demo.core.errors import AddonError, PrerequisiteError
+from aap_demo.core.output import is_structured, render
+
+NAME = "apme-eap"
+NAMESPACE = "apme"
+REGISTRY_NAMESPACE = "aap-demo-registry"
+REGISTRY_DEPLOYMENT = "registry"
+_TOOLS = ("kubectl",)
+_OWNER_LABEL = "app.kubernetes.io/managed-by"
+_OWNER_VALUE = "aap-demo-apme-eap"
+_NAMESPACE_DELETE_TIMEOUT = 300
+
+
+def _addon_root() -> Path:
+    package = Path(aap_demo.__file__).resolve().parent
+    checkout = package.parents[1]
+    checkout_root = checkout / "addons" / NAME
+    if (checkout / "pyproject.toml").is_file() and (checkout_root / "defaults.yml").is_file():
+        return checkout_root
+    bundled_root = package / "bundled" / "addons" / NAME
+    if (bundled_root / "defaults.yml").is_file():
+        return bundled_root
+    raise AddonError("APME addon files are not included in this aap-demo installation")
+
+
+def _state_dir(ctx: AppContext) -> Path:
+    return ctx.paths.addon_dir(NAME)
+
+
+def _user_vars_path(ctx: AppContext) -> Path:
+    return _state_dir(ctx) / "vars.yml"
+
+
+def _venv_dir(ctx: AppContext) -> Path:
+    return _state_dir(ctx) / "venv"
+
+
+def _venv_python(ctx: AppContext) -> Path:
+    if sys.platform == "win32":
+        return _venv_dir(ctx) / "Scripts" / "python.exe"
+    return _venv_dir(ctx) / "bin" / "python"
+
+
+def _require_tools() -> None:
+    missing = [tool for tool in _TOOLS if shutil.which(tool) is None]
+    if missing:
+        raise PrerequisiteError(
+            "apme-eap requires " + ", ".join(missing),
+            hint="Install the missing tools and run aap-demo enable apme-eap again.",
+        )
+
+
+def _env_or_discover(ctx: AppContext, env_name: str, command: list[str]) -> str:
+    value = str(ctx.env.get(env_name, "") or "").strip()
+    if value:
+        return value
+    result = ctx.runner.run(command)
+    if not result.ok or not result.stdout.strip():
+        raise AddonError(
+            f"could not discover {env_name}",
+            hint=(result.stderr or result.stdout).strip() or None,
+        )
+    return result.stdout.strip()
+
+
+def _hash_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _ensure_venv(ctx: AppContext, root: Path) -> Path:
+    state_dir = _state_dir(ctx)
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    state_dir.chmod(0o700)
+    venv_dir = _venv_dir(ctx)
+    python = _venv_python(ctx)
+    if not python.is_file():
+        result = ctx.runner.run([sys.executable, "-m", "venv", str(venv_dir)])
+        if not result.ok:
+            raise AddonError(
+                "could not create the APME Python environment",
+                hint=(result.stderr or result.stdout).strip() or None,
+            )
+    if not python.is_file():
+        raise AddonError("APME Python environment was not created")
+    requirements = root / "requirements.txt"
+    requirements_hash = _hash_file(requirements)
+    requirements_stamp = venv_dir / ".requirements.sha256"
+    installed_requirements = (
+        requirements_stamp.read_text(encoding="utf-8").strip()
+        if requirements_stamp.exists()
+        else ""
+    )
+    if installed_requirements != requirements_hash:
+        result = ctx.runner.run(
+            [str(python), "-m", "pip", "install", "--quiet", "-r", str(requirements)]
+        )
+        if not result.ok:
+            raise AddonError(
+                "could not install APME Python requirements",
+                hint=(result.stderr or result.stdout).strip() or None,
+            )
+        requirements_stamp.write_text(requirements_hash + "\n", encoding="utf-8")
+    collections = root / "requirements.yml"
+    collections_hash = _hash_file(collections)
+    collections_stamp = venv_dir / ".collections.sha256"
+    installed_collections = (
+        collections_stamp.read_text(encoding="utf-8").strip() if collections_stamp.exists() else ""
+    )
+    if installed_collections != collections_hash:
+        galaxy = python.parent / (
+            "ansible-galaxy.exe" if sys.platform == "win32" else "ansible-galaxy"
+        )
+        result = ctx.runner.run(
+            [
+                str(galaxy),
+                "collection",
+                "install",
+                "-r",
+                str(collections),
+            ]
+        )
+        if not result.ok:
+            raise AddonError(
+                "could not install APME Ansible collections",
+                hint=(result.stderr or result.stdout).strip() or None,
+            )
+        collections_stamp.write_text(collections_hash + "\n", encoding="utf-8")
+    return python
+
+
+def _aap_namespace(ctx: AppContext) -> str:
+    return str(ctx.env.get("APME_EAP_AAP_NAMESPACE") or ctx.namespace)
+
+
+def _discover_vars(ctx: AppContext) -> Dict[str, Any]:
+    aap_namespace = _aap_namespace(ctx)
+    api_url = _env_or_discover(
+        ctx,
+        "APME_EAP_OPENSHIFT_API_URL",
+        ["kubectl", "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"],
+    )
+    password = str(ctx.env.get("APME_EAP_AAP_PASSWORD") or "")
+    aap_cr = str(ctx.env.get("APME_EAP_AAP_CR_NAME") or "").strip()
+    if not password and not aap_cr:
+        names = _env_or_discover(
+            ctx,
+            "APME_EAP_AAP_CR_NAME",
+            [
+                "kubectl",
+                "get",
+                "aap",
+                "-n",
+                aap_namespace,
+                "-o",
+                "jsonpath={.items[*].metadata.name}",
+            ],
+        ).split()
+        if len(names) != 1:
+            raise AddonError("select one AAP instance with APME_EAP_AAP_CR_NAME")
+        aap_cr = names[0]
+    aap_route = str(ctx.env.get("APME_EAP_AAP_HOST") or "").strip()
+    if not aap_route:
+        aap_route = gateway.gateway_url(ctx, namespace=aap_namespace, platform_name=aap_cr)
+    if not aap_route.startswith("http"):
+        aap_route = "https://" + aap_route
+    domain = str(ctx.env.get("APME_EAP_CLUSTER_DOMAIN", "") or "").strip()
+    if not domain:
+        console = ctx.runner.run(
+            [
+                "kubectl",
+                "get",
+                "route",
+                "-n",
+                "openshift-console",
+                "console",
+                "-o",
+                "jsonpath={.spec.host}",
+            ]
+        )
+        if console.ok and console.stdout.strip():
+            domain = console.stdout.strip()
+        else:
+            route_host = aap_route.removeprefix("https://").removeprefix("http://")
+            if "." not in route_host:
+                raise AddonError(
+                    "could not discover APME_EAP_CLUSTER_DOMAIN",
+                    hint=(console.stderr or console.stdout).strip() or None,
+                )
+            domain = route_host.split(".", 1)[1]
+    if domain.startswith("console-openshift-console."):
+        domain = domain.removeprefix("console-openshift-console.")
+    if not password:
+        result = ctx.runner.run(
+            [
+                "kubectl",
+                "get",
+                "secret",
+                f"{aap_cr}-admin-password",
+                "-n",
+                aap_namespace,
+                "-o",
+                "json",
+            ]
+        )
+        if not result.ok:
+            raise AddonError(
+                "could not read the AAP admin password Secret",
+                hint=(result.stderr or result.stdout).strip() or None,
+            )
+        try:
+            data = json.loads(result.stdout)["data"]
+            password = base64.b64decode(data["password"]).decode("utf-8")
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise AddonError("AAP admin password Secret has no usable password") from exc
+    return {
+        "openshift_api_url": api_url,
+        "openshift_project_name": NAMESPACE,
+        "openshift_cluster_domain": domain,
+        "openshift_validate_certs": str(ctx.env.get("APME_EAP_VALIDATE_CERTS", "true")).lower()
+        not in {"0", "false", "no"},
+        "aap_host": aap_route,
+        "aap_host_url": _portal_host_url(aap_route, domain),
+        "aap_username": "admin",
+        "aap_password": password,
+        "oci_registry": _discover_registry_host(ctx) + "/apme",
+        "oci_registry_internal": "registry.aap-demo-registry.svc.cluster.local:5000/apme",
+    }
+
+
+def _discover_registry_host(ctx: AppContext) -> str:
+    override = str(ctx.env.get("APME_EAP_REGISTRY_HOST") or "").strip()
+    if override:
+        return override
+    result = ctx.runner.run(
+        [
+            "kubectl",
+            "get",
+            "route",
+            "registry",
+            "-n",
+            REGISTRY_NAMESPACE,
+            "-o",
+            "jsonpath={.spec.host}",
+        ]
+    )
+    if result.ok and result.stdout.strip():
+        return result.stdout.strip()
+    raise AddonError(
+        "could not discover the registry Route",
+        hint="Set APME_EAP_REGISTRY_HOST or check the registry Route.",
+    )
+
+
+def _portal_host_url(aap_host: str, cluster_domain: str) -> str:
+    host = aap_host.removeprefix("https://").removeprefix("http://").rstrip("/")
+    if cluster_domain == "crc.testing" or cluster_domain.endswith(".crc.testing"):
+        return f"http://{host}"
+    return aap_host.rstrip("/")
+
+
+def _load_user_vars(ctx: AppContext) -> Dict[str, Any]:
+    path = _user_vars_path(ctx)
+    if not path.exists():
+        path = ctx.paths.legacy_dir / "apme-eap-vars.yml"
+    if not path.exists():
+        return {}
+    try:
+        value = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise AddonError("could not read the APME vars file", hint=str(exc)) from exc
+    if not isinstance(value, dict):
+        raise AddonError("the APME vars file must contain a YAML mapping")
+    return value
+
+
+# Always taken from the live cluster on every enable, never from a vars file.
+_DISCOVERED_ONLY_VARS = ("openshift_project_name", "aap_username", "aap_password")
+
+
+def _write_run_vars(ctx: AppContext, generated: Mapping[str, Any]) -> Path:
+    state_dir = _state_dir(ctx)
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    state_dir.chmod(0o700)
+    merged = dict(generated)
+    merged.update(_load_user_vars(ctx))
+    # User vars must not override the namespace ownership boundary, and must not
+    # pin AAP credentials: a legacy vars file keeps the password from when it was
+    # generated and goes stale after AAP is redeployed (401 from the gateway).
+    for key in _DISCOVERED_ONLY_VARS:
+        if key in generated:
+            merged[key] = generated[key]
+    fd, raw_path = tempfile.mkstemp(prefix=".run-vars.", suffix=".yml", dir=state_dir)
+    path = Path(raw_path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as handle:
+            handle.write(yaml.safe_dump(merged, sort_keys=False))
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def _create_namespace(ctx: AppContext, manifest: dict) -> str:
+    name = manifest["metadata"]["name"]
+    result = ctx.runner.run(
+        ["kubectl", "create", "-f", "-", "-o", "jsonpath={.metadata.uid}"],
+        input=json.dumps(manifest),
+    )
+    if not result.ok or not result.stdout.strip():
+        raise AddonError(f"could not create namespace {name}", hint=kube.output_of(result))
+    return result.stdout.strip()
+
+
+def _owned_uid(ctx: AppContext, namespace: dict) -> str:
+    meta = namespace.get("metadata", {})
+    uid = str(meta.get("uid") or "")
+    uid_file = _state_dir(ctx) / "namespace-uid"
+    if not uid or meta.get("labels", {}).get(_OWNER_LABEL) != _OWNER_VALUE:
+        raise AddonError(f"refusing to use unowned namespace {NAMESPACE!r}")
+    if uid_file.exists():
+        if uid_file.read_text(encoding="utf-8").strip() == uid:
+            return uid
+    elif NAME in enabled_names(ctx):
+        # Migrate an already enabled, labeled installation from before UID tracking.
+        uid_file.parent.mkdir(parents=True, exist_ok=True)
+        uid_file.write_text(uid, encoding="utf-8")
+        return uid
+    raise AddonError("APME namespace UID does not match this installation")
+
+
+def _delete_namespace(ctx: AppContext, uid: str) -> None:
+    result = ctx.runner.run(
+        ["kubectl", "delete", "--raw", f"/api/v1/namespaces/{NAMESPACE}", "-f", "-"],
+        input=json.dumps(
+            {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": uid}}
+        ),
+    )
+    if not result.ok and not kube.is_missing(kube.output_of(result)):
+        raise AddonError("could not remove apme-eap namespace", hint=kube.output_of(result))
+    # Block until the namespace is gone so an immediate re-enable does not find
+    # the old, still-terminating namespace.
+    if not is_structured(ctx.output):
+        ctx.console.info(
+            f"Waiting for namespace {NAMESPACE} to finish terminating "
+            f"(up to {_NAMESPACE_DELETE_TIMEOUT // 60} minutes)..."
+        )
+    waited = ctx.runner.run(
+        [
+            "kubectl",
+            "wait",
+            "--for=delete",
+            f"namespace/{NAMESPACE}",
+            f"--timeout={_NAMESPACE_DELETE_TIMEOUT}s",
+        ],
+        timeout=_NAMESPACE_DELETE_TIMEOUT + 30,
+    )
+    if not waited.ok and not kube.is_missing(kube.output_of(waited)):
+        raise AddonError(
+            f"namespace {NAMESPACE!r} did not finish terminating",
+            hint=kube.output_of(waited),
+        )
+
+
+def _ensure_registry(ctx: AppContext, root: Path) -> None:
+    namespace = kube.read_object(ctx, "namespace", REGISTRY_NAMESPACE)
+    if (
+        namespace is not None
+        and namespace.get("metadata", {}).get("labels", {}).get("app") != REGISTRY_NAMESPACE
+    ):
+        raise AddonError(f"refusing to use unowned namespace {REGISTRY_NAMESPACE!r}")
+    registry = kube.read_object(
+        ctx,
+        "deployment",
+        REGISTRY_DEPLOYMENT,
+        namespace=REGISTRY_NAMESPACE,
+    )
+    if registry is None:
+        manifest = root / "registry.yaml"
+        if not manifest.is_file():
+            raise AddonError("APME local registry manifest is not included in this installation")
+        resources = list(yaml.safe_load_all(manifest.read_text(encoding="utf-8")))
+        if namespace is None:
+            _create_namespace(ctx, resources[0])
+        kube.apply_or_raise(
+            ctx,
+            yaml.safe_dump_all(resources[1:]),
+            message="could not deploy the APME local registry",
+        )
+    kube.run_or_raise(
+        ctx,
+        [
+            "kubectl",
+            "wait",
+            "--for=condition=available",
+            f"deployment/{REGISTRY_DEPLOYMENT}",
+            "-n",
+            REGISTRY_NAMESPACE,
+            "--timeout=120s",
+        ],
+        message="APME local registry did not become ready",
+    )
+
+
+def _say(ctx: AppContext, message: str, **fields: object) -> None:
+    if is_structured(ctx.output):
+        render(ctx.console, {"message": message, **fields}, output=ctx.output)
+    else:
+        ctx.console.out(message)
+
+
+class ApmeEapAddon:
+    name = NAME
+    kind: AddonKind = "native"
+    public = True
+    needs_cluster = True
+
+    def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        del args
+        if sys.platform == "win32":
+            raise PrerequisiteError(
+                "apme-eap requires a Unix-like environment (macOS or Linux)",
+                hint="Use WSL2 or a macOS/Linux machine to deploy APME.",
+            )
+        _require_tools()
+        root = _addon_root()
+        if not (root / "playbooks" / "deploy_apme_portal.yml").is_file():
+            raise AddonError("APME addon playbooks are not included in this installation")
+        namespace = kube.read_object(ctx, "namespace", NAMESPACE)
+        if namespace is not None:
+            _owned_uid(ctx, namespace)
+        ansible_python = _ensure_venv(ctx, root)
+        _ensure_registry(ctx, root)
+        generated_vars = _discover_vars(ctx)
+        created_uid = ""
+        try:
+            if namespace is None:
+                created_uid = _create_namespace(
+                    ctx,
+                    {
+                        "apiVersion": "v1",
+                        "kind": "Namespace",
+                        "metadata": {"name": NAMESPACE, "labels": {_OWNER_LABEL: _OWNER_VALUE}},
+                    },
+                )
+                (_state_dir(ctx) / "namespace-uid").write_text(created_uid, encoding="utf-8")
+            registry_pull_secret = pull_secret.ensure(ctx, NAMESPACE)
+            generated_vars["apme_image_pull_secret"] = (
+                pull_secret.SECRET_NAME if registry_pull_secret is not None else ""
+            )
+            env = ctx.kube_env()
+            env["PATH"] = os.pathsep.join((str(ansible_python.parent), env.get("PATH", os.defpath)))
+            env["K8S_AUTH_KUBECONFIG"] = str(ctx.kubeconfig)
+            with tempfile.TemporaryDirectory(prefix="aap-demo-apme-eap-ansible-") as ansible_tmp:
+                env["ANSIBLE_LOCAL_TEMP"] = ansible_tmp
+                env["ANSIBLE_REMOTE_TEMP"] = ansible_tmp
+                vars_path = _write_run_vars(ctx, generated_vars)
+                try:
+                    result = ctx.runner.run(
+                        [
+                            str(ansible_python.parent / "ansible-playbook"),
+                            str(root / "playbooks" / "deploy_apme_portal.yml"),
+                            "-e",
+                            f"@{root / 'defaults.yml'}",
+                            "-e",
+                            f"@{vars_path}",
+                            "-e",
+                            json.dumps(
+                                {
+                                    "apme_render_dir": str(Path(ansible_tmp) / "rendered"),
+                                    "apme_report_dir": str(_state_dir(ctx)),
+                                }
+                            ),
+                        ],
+                        env=env,
+                        cwd=str(root),
+                        sink=ctx.console.log_sink(),
+                    )
+                finally:
+                    vars_path.unlink(missing_ok=True)
+            if not result.ok:
+                raise AddonError("enable apme-eap failed", hint=kube.output_of(result))
+        except (Exception, KeyboardInterrupt):
+            if created_uid:
+                _delete_namespace(ctx, created_uid)
+                (_state_dir(ctx) / "namespace-uid").unlink(missing_ok=True)
+            raise
+        names = enabled_names(ctx)
+        if NAME not in names:
+            names.append(NAME)
+        set_enabled_names(ctx, names, save=True)
+        _say(ctx, "APME enabled", namespace=NAMESPACE)
+        return 0
+
+    def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        namespace = kube.read_object(ctx, "namespace", NAMESPACE)
+        if namespace is not None:
+            _delete_namespace(ctx, _owned_uid(ctx, namespace))
+        (_state_dir(ctx) / "namespace-uid").unlink(missing_ok=True)
+        if getattr(args, "purge_creds", False) or ctx.env.get("APME_PURGE_CREDS") in {"true", "1"}:
+            legacy = ctx.paths.legacy_dir
+            (legacy / "apme-eap-github-creds.yml").unlink(missing_ok=True)
+            key = Path(ctx.env.get("GITHUB_APP_PRIVATE_KEY_PATH") or legacy / "apme-github-app.pem")
+            key.unlink(missing_ok=True)
+        names = [name for name in enabled_names(ctx) if name != NAME]
+        set_enabled_names(ctx, names, save=True)
+        _say(ctx, "APME disabled", namespace=NAMESPACE)
+        return 0
+
+    def destroy(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        return self.disable(ctx, args)
+
+    def status(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        del args
+        namespace = kube.read_object(ctx, "namespace", NAMESPACE)
+        if namespace is None:
+            _say(ctx, "APME status", namespace=NAMESPACE, readiness="absent")
+            return 1
+        overrides = _load_user_vars(ctx)
+        deployments = (
+            str(overrides.get("portal_helm_release_name", "redhat-rhaap-portal")),
+            str(overrides.get("apme_helm_release_name", "apme")) + "-gateway",
+        )
+        ready = True
+        for name in deployments:
+            deploy = kube.read_object(ctx, "deployment", name, namespace=NAMESPACE) or {}
+            status = deploy.get("status", {})
+            replicas = deploy.get("spec", {}).get("replicas", 1)
+            if not (
+                replicas > 0
+                and status.get("availableReplicas", 0) >= replicas
+                and status.get("updatedReplicas", 0) >= replicas
+                and status.get("observedGeneration") == deploy.get("metadata", {}).get("generation")
+            ):
+                ready = False
+                break
+        _say(ctx, "APME status", namespace=NAMESPACE, readiness="ready" if ready else "not-ready")
+        return 0 if ready else 1
