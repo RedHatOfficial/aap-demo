@@ -208,7 +208,10 @@ def ensure_installed(
             hint="Make sure your cluster is running: crc start",
         )
 
-    use_manifests = platform.system() == "Windows" and resolve("operator-sdk") is None
+    # operator-sdk does not provide a native Windows executable. Always use
+    # kubectl-applied manifests on Windows, even if an unrelated shim or a
+    # non-Windows copy happens to be discoverable on PATH.
+    use_manifests = platform.system() == "Windows"
     if not use_manifests:
         sdk.ensure_available(ctx, which=resolve)
 
