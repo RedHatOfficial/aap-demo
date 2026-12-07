@@ -355,6 +355,26 @@ def test_user_overrides_survive_and_run_vars_are_ephemeral(app_ctx) -> None:
     assert user_vars.read_text(encoding="utf-8") == "custom_setting: preserved\n"
 
 
+def test_stale_user_credentials_do_not_override_discovered(app_ctx) -> None:
+    _env(app_ctx)
+    user_vars = app_ctx.paths.addon_dir("apme-eap") / "vars.yml"
+    user_vars.parent.mkdir(parents=True)
+    user_vars.write_text(
+        "aap_password: stale\naap_username: old\ncustom_setting: preserved\n",
+        encoding="utf-8",
+    )
+
+    path = apme_eap._write_run_vars(
+        app_ctx,
+        {"aap_username": "admin", "aap_password": "fresh"},  # pragma: allowlist secret
+    )
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    path.unlink()
+    assert values["aap_password"] == "fresh"  # pragma: allowlist secret
+    assert values["aap_username"] == "admin"
+    assert values["custom_setting"] == "preserved"
+
+
 def test_disable_removes_owned_namespace_and_state(app_ctx) -> None:
     state_dir = app_ctx.paths.addon_dir("apme-eap")
     state_dir.mkdir(parents=True)

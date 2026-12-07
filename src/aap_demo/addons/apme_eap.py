@@ -295,15 +295,22 @@ def _load_user_vars(ctx: AppContext) -> Dict[str, Any]:
     return value
 
 
+# Always taken from the live cluster on every enable, never from a vars file.
+_DISCOVERED_ONLY_VARS = ("openshift_project_name", "aap_username", "aap_password")
+
+
 def _write_run_vars(ctx: AppContext, generated: Mapping[str, Any]) -> Path:
     state_dir = _state_dir(ctx)
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_dir.chmod(0o700)
     merged = dict(generated)
     merged.update(_load_user_vars(ctx))
-    # User vars must not override the namespace ownership boundary.
-    if "openshift_project_name" in generated:
-        merged["openshift_project_name"] = generated["openshift_project_name"]
+    # User vars must not override the namespace ownership boundary, and must not
+    # pin AAP credentials: a legacy vars file keeps the password from when it was
+    # generated and goes stale after AAP is redeployed (401 from the gateway).
+    for key in _DISCOVERED_ONLY_VARS:
+        if key in generated:
+            merged[key] = generated[key]
     fd, raw_path = tempfile.mkstemp(prefix=".run-vars.", suffix=".yml", dir=state_dir)
     path = Path(raw_path)
     try:
