@@ -161,7 +161,8 @@ def validate(instance: Dict[str, Any], section_name: Optional[str] = None) -> No
     raise ConfigError(
         f"{path}: {first.message}",
         hint=_where_to_set(location),
-        unknown_setting=first.validator == "additionalProperties",
+        # Any unknown key counts, even when another error is reported first.
+        unknown_setting=any(e.validator == "additionalProperties" for e in errors),
     )
 
 

@@ -63,10 +63,8 @@ def test_config_edit_opens_the_bad_file_without_rewriting_it(bad_config: Path) -
     assert bad_config.read_text(encoding="utf-8") == before
 
 
-def test_update_runs_past_a_bad_config(
-    bad_config: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # A newer release may be what reads the file, so updating must stay possible (#394).
+def _update(path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
+    """Run ``aap-demo update`` against ``path`` with pipx stood in."""
     pipx = "/usr/bin/pipx"
     monkeypatch.setattr(self_update.shutil, "which", lambda _name: pipx)
     monkeypatch.setattr(
@@ -78,11 +76,17 @@ def test_update_runs_past_a_bad_config(
     runner = FakeRunner()
     runner.ok([pipx, "list", "--json"], stdout=json.dumps(listing))
     runner.ok([pipx, "upgrade", "aap-demo"])
-    before = bad_config.read_text(encoding="utf-8")
-
-    assert _run(["update"], bad_config, runner) == 0
-
+    assert _run(["update"], path, runner) == 0
     assert runner.called([pipx, "upgrade", "aap-demo"])
+    return runner
+
+
+def test_update_runs_past_a_bad_config(
+    bad_config: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A newer release may be what reads the file, so updating must stay possible (#394).
+    before = bad_config.read_text(encoding="utf-8")
+    _update(bad_config, monkeypatch)
     assert str(bad_config) in capsys.readouterr().err
     assert bad_config.read_text(encoding="utf-8") == before
 
@@ -102,6 +106,27 @@ def test_an_unknown_setting_points_at_update(tmp_path: Path, text: str) -> None:
     assert "from_a_newer_release" in excinfo.value.message
     assert "aap-demo update" in str(excinfo.value.hint)
     assert "aap-demo config edit" in str(excinfo.value.hint)
+
+
+def test_update_shows_the_update_hint_for_an_unknown_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(UNKNOWN_SETTINGS["key in a section"], encoding="utf-8")
+    _update(path, monkeypatch)
+    err = " ".join(capsys.readouterr().err.split())
+    assert "from_a_newer_release" in err
+    assert "run 'aap-demo update'" in err
+
+
+def test_an_unknown_setting_counts_when_another_error_is_reported_first(tmp_path: Path) -> None:
+    # core.quiet sorts before crc, so its type error is the one named.
+    path = tmp_path / "config.yaml"
+    path.write_text("core:\n  quiet: lots\ncrc:\n  from_a_newer_release: x\n", encoding="utf-8")
+    with pytest.raises(ConfigError) as excinfo:
+        _run(["status"], path, FakeRunner())
+    assert "quiet" in excinfo.value.message
+    assert "aap-demo update" in str(excinfo.value.hint)
 
 
 def test_other_config_errors_do_not_point_at_update(bad_config: Path) -> None:

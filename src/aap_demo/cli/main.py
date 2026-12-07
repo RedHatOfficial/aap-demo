@@ -424,8 +424,9 @@ def _config_error_hint(path: Path, *, unknown_setting: bool = False) -> str:
     if unknown_setting:
         # A newer release likely wrote it; ``update`` runs past a bad config (#394).
         return (
-            "A newer aap-demo may have saved this setting. Run 'aap-demo update', "
-            f"or remove it from {path} with 'aap-demo config edit'."
+            f"{path} has a setting this release does not know. If a newer aap-demo "
+            "saved it, run 'aap-demo update'. Otherwise remove or correct it with "
+            "'aap-demo config edit'."
         )
     return (
         f"Fix {path} with 'aap-demo config edit'. "
