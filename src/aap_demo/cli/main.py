@@ -563,7 +563,7 @@ def build_context(
 def _parse(
     argv: Sequence[str], resolved: Mapping[str, Any]
 ) -> Tuple[argparse.Namespace, argparse.Namespace, argparse.ArgumentParser]:
-    _Parser.version_footer = _footer_wanted(argv, resolved)
+    _Parser.version_footer = _Parser.version_footer and _footer_wanted(argv, resolved)
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
@@ -699,7 +699,8 @@ def run(
 ) -> int:
     raw_argv: List[str] = list(sys.argv[1:] if argv is None else argv)
     environ: Dict[str, str] = dict(os.environ if env is None else env)
-    _Parser.version_footer = True
+    # QUIET counts even when a broken config leaves it out of the resolved values.
+    _Parser.version_footer = not config_mod.is_true(environ.get("QUIET"))
 
     paths = resolve_paths(environ)
     console = Console(quiet=config_mod.is_true(environ.get("QUIET")), env=environ)

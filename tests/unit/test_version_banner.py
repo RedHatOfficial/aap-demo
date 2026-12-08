@@ -77,6 +77,18 @@ def test_quiet_and_structured_errors_have_no_version_footer(
     assert "9.9.9rc9" not in captured.err + captured.out
 
 
+def test_the_quiet_environment_variable_drops_the_footer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _broken_config(tmp_path, monkeypatch)
+    monkeypatch.setenv("QUIET", "1")
+    assert main_mod.main(["--config", str(bad), "status"], runner=FakeRunner()) == 2
+    with pytest.raises(SystemExit):
+        main_mod.main(["deploy", "--no-such-option"], runner=FakeRunner())
+    captured = capsys.readouterr()
+    assert "9.9.9rc9" not in captured.err + captured.out
+
+
 def test_main_skips_the_footer_when_run_marks_the_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
