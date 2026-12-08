@@ -57,7 +57,9 @@ OLM_VERSION = "0.28.0"
 #: sha256 of the release's ``crds.yaml`` and ``olm.yaml``, uncompressed, as
 #: downloaded from github.com/operator-framework/operator-lifecycle-manager.
 OLM_MANIFEST_SHA256 = {
+    # pragma: allowlist nextline secret
     "crds.yaml": "bac6ac8812e4113675a0c5b47c2ea53250c5736179e0072fb65dcf9355a88341",
+    # pragma: allowlist nextline secret
     "olm.yaml": "08be45b5a68461e7320020d6d33db09fd17e44858db2b7422ea1b9777c2a3919",
 }
 OLM_APPLY_RETRIES = 2
