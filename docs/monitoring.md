@@ -23,8 +23,10 @@ aap-demo enable monitoring
 aap-demo status monitoring
 ```
 
-Before enabling it, provision a least-privilege Gateway credential in the AAP namespace and
-point the addon at its HTTPS endpoint:
+For an AAP deployment managed by `aap-demo`, the command automatically discovers the
+generated AAP admin credential and HTTPS Gateway route. This keeps the local demo setup
+zero-configuration. For another AAP deployment, or when you want a least-privilege
+credential, provision a Gateway credential in the AAP namespace and set its HTTPS endpoint:
 
 ```bash
 export AAP_MONITORING_CREDENTIAL_SECRET=aap-monitoring-reader
@@ -32,8 +34,10 @@ export AAP_MONITORING_GATEWAY_URL=https://aap.example.test
 aap-demo enable monitoring
 ```
 
-The Secret must contain base64-encoded `username` and `password` keys. The addon refuses to
-fall back to the AAP admin credential or an HTTP endpoint.
+The Secret must contain base64-encoded `username` and `password` keys. The explicit Secret is
+preferred over auto-discovery. HTTP endpoints are always rejected. Auto-discovery uses the
+AAP admin credential and is intended for local demos; use the explicit Secret for a
+least-privilege deployment.
 
 Open the Grafana route printed by `status monitoring`. The local Grafana password is stored
 in the credential file reported by that command. The password is not printed by status.

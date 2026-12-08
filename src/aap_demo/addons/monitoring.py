@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from aap_demo.addons.base import AddonKind
-from aap_demo.addons.common import kube
+from aap_demo.addons.common import gateway, kube
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
-from aap_demo.cluster import pull_secret
+from aap_demo.cluster import aap, pull_secret
 from aap_demo.cluster.ingress_ca import fetch_cluster_ca
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
@@ -760,15 +760,31 @@ def _remove_state(ctx: AppContext) -> None:
 
 
 def _gateway_credential(ctx: AppContext) -> tuple[str, str, str]:
-    """Read an explicitly supplied least-privilege HTTPS Gateway credential."""
+    """Read configured credentials or discover the credentials from this demo's AAP."""
     secret_name = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_SECRET") or "")
     gateway_url = str(ctx.env.get("AAP_MONITORING_GATEWAY_URL") or "")
-    if not secret_name or not gateway_url.startswith("https://"):
+    if not secret_name:
+        password = aap.admin_password(ctx, ctx.namespace)
+        if not password:
+            raise AddonError(
+                "monitoring could not discover the AAP credential",
+                hint=(
+                    "Set AAP_MONITORING_CREDENTIAL_SECRET to a Secret in the AAP namespace "
+                    "if this is not an aap-demo-managed AAP deployment."
+                ),
+            )
+        username = "admin"
+        gateway_url = gateway_url or gateway.gateway_url(ctx)
+        if not gateway_url.startswith("https://"):
+            raise AddonError("monitoring needs an HTTPS Gateway URL")
+        return password, username, gateway_url
+    if not gateway_url:
+        gateway_url = gateway.gateway_url(ctx)
+    if not gateway_url.startswith("https://"):
         raise AddonError(
             "monitoring needs a read-only HTTPS Gateway credential",
             hint=(
-                "Set AAP_MONITORING_CREDENTIAL_SECRET to a Secret in the AAP namespace "
-                "and AAP_MONITORING_GATEWAY_URL to its HTTPS Gateway URL."
+                "Set AAP_MONITORING_GATEWAY_URL to the HTTPS Gateway URL."
             ),
         )
     key = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_KEY") or "password")

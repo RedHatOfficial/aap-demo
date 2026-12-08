@@ -15,6 +15,7 @@ from aap_demo.addons.monitoring import (
     OWNERSHIP_TOKEN,
     OWNERSHIP_TOKEN_LABEL,
     _gateway_ca,
+    _gateway_credential,
 )
 from aap_demo.cli import observe
 from aap_demo.core.errors import AddonError
@@ -188,6 +189,23 @@ def test_enable_requires_an_explicit_https_read_only_credential(app_ctx) -> None
 
     with pytest.raises(AddonError, match="HTTPS Gateway credential"):
         get("monitoring").enable(app_ctx, argparse.Namespace(addon_args=[]))
+
+
+def test_gateway_credential_discovers_demo_aap_credentials(app_ctx, monkeypatch) -> None:
+    from aap_demo.addons import monitoring
+
+    monkeypatch.setattr(monitoring.aap, "admin_password", lambda ctx, namespace: "generated-admin")
+    monkeypatch.setattr(
+        monitoring.gateway,
+        "gateway_url",
+        lambda ctx: "https://aap-hub-aap-operator.apps.example.test",
+    )
+
+    password, username, gateway_url = _gateway_credential(app_ctx)
+
+    assert password == "generated-admin"  # pragma: allowlist secret
+    assert username == "admin"
+    assert gateway_url == "https://aap-hub-aap-operator.apps.example.test"
 
 
 def test_enable_uses_configured_aap_namespace(app_ctx) -> None:
