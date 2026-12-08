@@ -7,6 +7,8 @@ pod in ImagePullBackOff, and a pod failing GPG signature validation.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from aap_demo.cluster import catalog_signature as cs
@@ -260,6 +262,59 @@ def _catalog_runner(states, pod_phase="Running", waiting_text="", events_stdout=
     runner.ok("kubectl get events", stdout=events_stdout)
     runner.ok("kubectl get pod", stdout="")
     return runner
+
+
+def test_startup_probe_recovery_includes_catalog_update_pods(app_ctx) -> None:
+    update_pod = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "redhat-operators-update",
+            "namespace": NS,
+            "resourceVersion": "42",
+            "labels": {
+                "olm.catalogSource": "",
+                "catalogsource.operators.coreos.com/update": cs.CATALOG_NAME,
+            },
+            "annotations": {
+                "k8s.ovn.org/pod-networks": "{}",
+                "openshift.io/scc": "privileged",
+            },
+        },
+        "spec": {
+            "containers": [
+                {
+                    "name": "registry-server",
+                    "startupProbe": {"failureThreshold": 10},
+                }
+            ]
+        },
+        "status": {
+            "conditions": [{"type": "Ready", "status": "False"}],
+            "containerStatuses": [{"name": "registry-server", "restartCount": 2}],
+        },
+    }
+    ready_main_pod = {
+        "metadata": {"labels": {"olm.catalogSource": cs.CATALOG_NAME}},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "True"}],
+            "containerStatuses": [{"name": "registry-server", "restartCount": 0}],
+        },
+    }
+    runner = FakeRunner()
+    runner.ok("kubectl get pods", stdout=json.dumps({"items": [update_pod, ready_main_pod]}))
+    runner.ok("kubectl replace")
+    app_ctx.runner = runner
+
+    assert cs.extend_catalog_startup_probe(app_ctx, NS, catalog_name=cs.CATALOG_NAME)
+
+    replacements = [call for call in runner.calls if call.argv[:2] == ("kubectl", "replace")]
+    assert len(replacements) == 1
+    replaced = json.loads(replacements[0].input or "{}")
+    assert replaced["spec"]["containers"][0]["startupProbe"]["failureThreshold"] == 15
+    assert "status" not in replaced
+    assert "resourceVersion" not in replaced["metadata"]
+    assert "k8s.ovn.org/pod-networks" not in replaced["metadata"].get("annotations", {})
 
 
 def test_catalog_ready_immediately(app_ctx) -> None:

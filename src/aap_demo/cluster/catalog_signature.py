@@ -325,11 +325,12 @@ def report_scc_failure(
 
 
 def extend_catalog_startup_probe(ctx: AppContext, namespace: str, *, catalog_name: str) -> bool:
-    """Recreate a restarted, unready catalog pod with the upstream startup window.
+    """Recreate restarted, unready catalog pods with the upstream startup window.
 
     Some OLM releases allow only 100 seconds for the large redhat-operators
-    index to start serving. Wait until a container has restarted before
-    replacing it, so ordinary image pulls and first starts are left alone.
+    index to start serving. OLM also creates a separate update pod with a
+    different label. Wait until a container has restarted before replacing a
+    pod, so ordinary image pulls and first starts are left alone.
     """
     listed = kubectl.run(
         ctx.runner,
@@ -337,8 +338,6 @@ def extend_catalog_startup_probe(ctx: AppContext, namespace: str, *, catalog_nam
         "pods",
         "-n",
         namespace,
-        "-l",
-        selector_for(catalog_name),
         "-o",
         "json",
     )
@@ -349,7 +348,14 @@ def extend_catalog_startup_probe(ctx: AppContext, namespace: str, *, catalog_nam
     except (TypeError, ValueError):
         return False
 
+    replaced_any = False
     for pod in pods:
+        labels = (pod.get("metadata") or {}).get("labels") or {}
+        if (
+            labels.get("olm.catalogSource") != catalog_name
+            and labels.get("catalogsource.operators.coreos.com/update") != catalog_name
+        ):
+            continue
         status = pod.get("status") or {}
         ready = any(
             condition.get("type") == "Ready" and condition.get("status") == "True"
@@ -410,8 +416,8 @@ def extend_catalog_startup_probe(ctx: AppContext, namespace: str, *, catalog_nam
             ["kubectl", "replace", "--force", "--grace-period=0", "-f", "-"],
             input=json.dumps(pod),
         )
-        return bool(replaced.ok)
-    return False
+        replaced_any = bool(replaced.ok) or replaced_any
+    return replaced_any
 
 
 def is_pulling(catalog_state: str, pod_phase: str) -> bool:
@@ -601,7 +607,6 @@ def wait_for_catalog_ready(
     state: Dict[str, Any] = {
         "signature_fix": False,
         "pod_restart": False,
-        "startup_probe_fix": False,
         "outcome": TIMEOUT,
         "detail": [],
     }
@@ -615,12 +620,9 @@ def wait_for_catalog_ready(
             state["outcome"] = SCC_FAILURE
             raise waiting.Aborted("scc admission failed")
         if not has_image_pull_backoff(ctx, namespace, catalog_name=catalog_name):
-            if (
-                catalog_name == CATALOG_NAME
-                and not state["startup_probe_fix"]
-                and extend_catalog_startup_probe(ctx, namespace, catalog_name=catalog_name)
+            if catalog_name == CATALOG_NAME and extend_catalog_startup_probe(
+                ctx, namespace, catalog_name=catalog_name
             ):
-                state["startup_probe_fix"] = True
                 sleep(RECOVERY_SETTLE_SECONDS)
             return False
         if has_signature_failure(ctx, namespace, catalog_name=catalog_name):
