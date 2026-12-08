@@ -103,6 +103,29 @@ class _VersionAction(argparse.Action):
         parser.exit()
 
 
+#: Commands that change the cluster and run for minutes. Their output is what
+#: people paste when something fails, so it starts with the version.
+ANNOUNCE_VERSION = frozenset(
+    {"create", "deploy", "start", "redeploy", "redeploy-all", "destroy", "enable", "disable"}
+)
+
+
+def version_label() -> str:
+    """``2.0.0rc3``, or ``2.0.0rc3+g<sha>`` for a git or checkout install."""
+    try:
+        info = version_mod.version_info()
+    except Exception:  # noqa: BLE001 - a version lookup must never hide the real output
+        return version_mod.display_version()
+    return info.full_version or info.version
+
+
+def _announce_version(ctx: AppContext, command: str) -> None:
+    """One dim line on stderr, so --output json and yaml stay clean on stdout."""
+    if command not in ANNOUNCE_VERSION or ctx.quiet or output_mod.is_structured(ctx.output):
+        return
+    ctx.console.err(f"aap-demo {version_label()}", color="dim")
+
+
 class _Formatter(argparse.RawDescriptionHelpFormatter):
     def __init__(self, prog: str) -> None:
         super().__init__(prog, max_help_position=28, width=100)
@@ -749,7 +772,9 @@ def run(
     # KUBECONFIG/context preflight, before the command runs a single
     # subprocess — bash does the same from its dispatch block.
     try:
-        _preflight(ctx, str(getattr(args, "command", "") or ""), args)
+        command = str(getattr(args, "command", "") or "")
+        _announce_version(ctx, command)
+        _preflight(ctx, command, args)
         return int(func(ctx, args) or 0)
     finally:
         ctx.console.finish()
@@ -761,6 +786,8 @@ def main(argv: Optional[Sequence[str]] = None, *, runner: Optional[Any] = None) 
         return run(argv, runner=runner)
     except AapDemoError as exc:
         console.error(exc.message, hint=exc.hint)
+        # Pasted errors then say which release hit them.
+        console.err(f"  aap-demo {version_label()}", color="dim")
         return exc.exit_code
     except KeyboardInterrupt:  # pragma: no cover - interactive only
         console.err("Interrupted.")
