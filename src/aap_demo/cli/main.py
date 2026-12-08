@@ -11,7 +11,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Tuple
 
 from aap_demo.cli import addons as addons_cli
 from aap_demo.cli import completion as completion_cli
@@ -106,7 +106,17 @@ class _VersionAction(argparse.Action):
 #: Commands that change the cluster and run for minutes. Their output is what
 #: people paste when something fails, so it starts with the version.
 ANNOUNCE_VERSION = frozenset(
-    {"create", "deploy", "start", "redeploy", "redeploy-all", "destroy", "enable", "disable"}
+    {
+        "create",
+        "deploy",
+        "deploy-all",
+        "start",
+        "redeploy",
+        "redeploy-all",
+        "destroy",
+        "enable",
+        "disable",
+    }
 )
 
 
@@ -124,6 +134,26 @@ def _announce_version(ctx: AppContext, command: str) -> None:
     if command not in ANNOUNCE_VERSION or ctx.quiet or output_mod.is_structured(ctx.output):
         return
     ctx.console.err(f"aap-demo {version_label()}", color="dim")
+
+
+class _Parser(argparse.ArgumentParser):
+    """Usage errors end with the version too. Subcommand parsers inherit this class."""
+
+    #: Set from the command line before parsing; quiet and json/yaml skip it.
+    version_footer = True
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        footer = f"  aap-demo {version_label()}\n" if _Parser.version_footer else ""
+        self.exit(2, f"{self.prog}: error: {message}\n{footer}")
+
+
+def _footer_wanted(argv: Sequence[str], resolved: Mapping[str, Any]) -> bool:
+    """False for --quiet and --output json|yaml, read before the parser runs."""
+    if "-q" in argv or "--quiet" in argv or bool(resolved.get("core", {}).get("quiet")):
+        return False
+    presented = output_mod.normalize(_peek_global(argv, "--output") or "rich")
+    return not output_mod.is_structured(presented)
 
 
 class _Formatter(argparse.RawDescriptionHelpFormatter):
@@ -177,10 +207,10 @@ def build_parser(
 ) -> argparse.ArgumentParser:
     values: Mapping[str, Any] = resolved or schema.defaults()
 
-    globals_parser = argparse.ArgumentParser(add_help=False)
+    globals_parser = _Parser(add_help=False)
     _add_global_options(globals_parser, values, suppress)
 
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog=PROG,
         description=DESCRIPTION,
         epilog=EPILOG,
@@ -533,6 +563,7 @@ def build_context(
 def _parse(
     argv: Sequence[str], resolved: Mapping[str, Any]
 ) -> Tuple[argparse.Namespace, argparse.Namespace, argparse.ArgumentParser]:
+    _Parser.version_footer = _footer_wanted(argv, resolved)
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
@@ -668,6 +699,7 @@ def run(
 ) -> int:
     raw_argv: List[str] = list(sys.argv[1:] if argv is None else argv)
     environ: Dict[str, str] = dict(os.environ if env is None else env)
+    _Parser.version_footer = True
 
     paths = resolve_paths(environ)
     console = Console(quiet=config_mod.is_true(environ.get("QUIET")), env=environ)
@@ -776,6 +808,9 @@ def run(
         _announce_version(ctx, command)
         _preflight(ctx, command, args)
         return int(func(ctx, args) or 0)
+    except AapDemoError as exc:
+        exc.version_footer = not (ctx.quiet or output_mod.is_structured(ctx.output))
+        raise
     finally:
         ctx.console.finish()
 
@@ -787,7 +822,9 @@ def main(argv: Optional[Sequence[str]] = None, *, runner: Optional[Any] = None) 
     except AapDemoError as exc:
         console.error(exc.message, hint=exc.hint)
         # Pasted errors then say which release hit them.
-        console.err(f"  aap-demo {version_label()}", color="dim")
+        # _Parser.version_footer covers errors raised before the command runs.
+        if exc.version_footer and _Parser.version_footer:
+            console.err(f"  aap-demo {version_label()}", color="dim")
         return exc.exit_code
     except KeyboardInterrupt:  # pragma: no cover - interactive only
         console.err("Interrupted.")

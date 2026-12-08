@@ -58,6 +58,66 @@ def test_every_error_ends_with_the_version(
     assert err.rstrip().splitlines()[-1].strip() == "aap-demo 9.9.9rc9"
 
 
+def _broken_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    bad = tmp_path / "config.yaml"
+    bad.write_text("crc:\n  cpus: lots\n", encoding="utf-8")
+    monkeypatch.setenv("AAP_DEMO_DIR", str(tmp_path))
+    monkeypatch.setenv("AAP_DEMO_SKIP_MIGRATION", "1")
+    monkeypatch.setattr(main_mod, "version_label", lambda: "9.9.9rc9")
+    return bad
+
+
+@pytest.mark.parametrize("flags", [["-q"], ["--quiet"], ["--output", "json"], ["--output=yaml"]])
+def test_quiet_and_structured_errors_have_no_version_footer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flags
+) -> None:
+    bad = _broken_config(tmp_path, monkeypatch)
+    assert main_mod.main(["--config", str(bad), *flags, "status"], runner=FakeRunner()) == 2
+    captured = capsys.readouterr()
+    assert "9.9.9rc9" not in captured.err + captured.out
+
+
+def test_main_skips_the_footer_when_run_marks_the_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """run() marks errors from a quiet or json/yaml command; main honours it."""
+    monkeypatch.setattr(main_mod, "version_label", lambda: "9.9.9rc9")
+
+    def run(argv, **_kwargs):
+        error = main_mod.AapDemoError("it broke")
+        error.version_footer = False
+        raise error
+
+    monkeypatch.setattr(main_mod, "run", run)
+    assert main_mod.main(["deploy", "-q"]) == 1
+    assert "9.9.9rc9" not in capsys.readouterr().err
+
+
+def test_usage_errors_end_with_the_version(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(main_mod, "version_label", lambda: "9.9.9rc9")
+    with pytest.raises(SystemExit) as excinfo:
+        main_mod.main(["deploy", "--no-such-option"], runner=FakeRunner())
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "unrecognized arguments: --no-such-option" in err
+    assert err.rstrip().splitlines()[-1].strip() == "aap-demo 9.9.9rc9"
+
+
+def test_usage_errors_with_json_output_have_no_footer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(main_mod, "version_label", lambda: "9.9.9rc9")
+    with pytest.raises(SystemExit):
+        main_mod.main(["--output", "json", "deploy", "--no-such-option"], runner=FakeRunner())
+    assert "9.9.9rc9" not in capsys.readouterr().err
+
+
+def test_the_deploy_all_alias_is_announced_too() -> None:
+    assert "deploy-all" in main_mod.ANNOUNCE_VERSION
+
+
 def test_the_label_is_the_release_with_its_commit_when_there_is_one(monkeypatch) -> None:
     assert main_mod.version_label().startswith(__version__)
 
