@@ -73,6 +73,31 @@ def test_llm_defaults_to_the_hosts_ollama_with_no_model(app_ctx) -> None:
     assert settings.integration == "aap-demo Ollama"
 
 
+@pytest.mark.parametrize(("answer", "provider"), [("1", "ollama"), ("2", "external"), ("", "none")])
+def test_choose_provider_prompts_and_persists_selection(
+    app_ctx, monkeypatch, answer, provider
+) -> None:
+    monkeypatch.setattr(llm.prompts, "can_ask", lambda _env: True)
+
+    assert llm.choose_provider(app_ctx, read=lambda _question: answer) == provider
+    assert app_ctx.config.get("addons.options.ao.llm_provider") == provider
+
+
+def test_choose_provider_defaults_to_none_without_prompt(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(llm.prompts, "can_ask", lambda _env: False)
+
+    assert llm.choose_provider(app_ctx, read=lambda _question: pytest.fail("prompted")) == "none"
+    assert app_ctx.config.get("addons.options.ao.llm_provider") == "none"
+
+
+def test_choose_provider_does_not_override_explicit_provider(app_ctx, monkeypatch) -> None:
+    app_ctx.env = {"AO_LLM_PROVIDER": "external"}
+    monkeypatch.setattr(llm.prompts, "can_ask", lambda _env: pytest.fail("prompted"))
+
+    assert llm.choose_provider(app_ctx) == "external"
+    assert app_ctx.config.get("addons.options.ao.llm_provider") is None
+
+
 def test_ollama_model_comes_from_the_environment_then_config(app_ctx) -> None:
     app_ctx.config.set("addons.options", {"ao": {"ollama_model": "saved:1b"}})
     assert llm.settings(app_ctx).model == "saved:1b"

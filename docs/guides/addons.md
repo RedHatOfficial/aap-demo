@@ -181,9 +181,13 @@ Set `AO_LLM_PROVIDER` to choose the model AO's agentic demos use:
 
 | `AO_LLM_PROVIDER` | Model |
 |---|---|
-| `ollama` (default) | Ollama running on this machine (see below) |
+| `ollama` | Ollama running on this machine (see below) |
 | `external` | An OpenAI-compatible service (see below) |
 | `none` | No model. The agentic demos are unavailable |
+
+Python `enable ao` prompts for a provider when run interactively and defaults to
+`none`. When prompting is unavailable, it selects and saves `none` instead of
+checking for a host Ollama. Set `AO_LLM_PROVIDER` to bypass the choice.
 
 For `external`, set `AO_LLM_BASE_URL` and `AO_LLM_MODEL`, and set `AO_LLM_API_KEY` once. The key is kept in
 the new command's state directory for later runs. A key or settings the older command saved are picked up.
