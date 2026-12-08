@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import time
 from pathlib import Path
@@ -792,8 +793,8 @@ def _create(
                     "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
                     "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
                     "ports without staying root. aap-demo does not grant that "
-                    "capability. Run `crc setup` in a terminal where sudo can "
-                    "prompt, then `aap-demo create` again. To keep an older CRC "
+                    f"capability. Run `{shlex.join(setup_argv)}` in a terminal where "
+                    "sudo can prompt, then `aap-demo create` again. To keep an older CRC "
                     "that is already installed, lower the MicroShift floor for "
                     "this command: CRC_VERSION=4.21 aap-demo create. That is the "
                     "same override `aap-demo deploy` accepts."
