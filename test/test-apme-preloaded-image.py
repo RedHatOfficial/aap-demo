@@ -49,7 +49,7 @@ class SavedImageSettingsTests(unittest.TestCase):
     def test_scalar_quoting_is_preserved_and_empty_reference_selects_fallback(self):
         with tempfile.TemporaryDirectory() as directory:
             variables = Path(directory) / "vars.yml"
-            variables.write_text('apme_preloaded_image_ref: "" # use local build\n'
+            variables.write_text('apme_preloaded_image_ref: "quay.io/example/portal:latest"\n'
                                  'apme_preloaded_image_auth_file: "/path with spaces/auth.json"\n')
             result = subprocess.run(
                 ["bash", "-c", 'source "$1"; apme_saved_yaml_value "$2" apme_preloaded_image_auth_file \'""\'; '

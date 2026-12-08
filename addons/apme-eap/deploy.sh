@@ -817,6 +817,9 @@ prompt_apme_quay_token() {
 
   apme_preloaded_image_selected_or_default || return 0
 
+  APME_PRELOADED_IMAGE_PULL_SECRET="${APME_PRELOADED_IMAGE_PULL_SECRET:-automation-portal-pull-secret}"
+  export APME_PRELOADED_IMAGE_PULL_SECRET
+
   image_ref="${APME_PRELOADED_IMAGE_REF:-}"
   if [ -z "$image_ref" ] && [ -f "$VARS_FILE" ]; then
     image_ref=$(apme_saved_yaml_value "$VARS_FILE" apme_preloaded_image_ref '""')
@@ -873,7 +876,6 @@ prompt_apme_quay_token() {
   apme_write_registry_auth_file "$QUAY_AUTH_FILE" "$username" "$token" \
     || die "Could not create the local Quay auth file."
   APME_PRELOADED_IMAGE_AUTH_FILE="$QUAY_AUTH_FILE"
-  APME_PRELOADED_IMAGE_PULL_SECRET="${APME_PRELOADED_IMAGE_PULL_SECRET:-automation-portal-pull-secret}"
   export APME_PRELOADED_IMAGE_AUTH_FILE APME_PRELOADED_IMAGE_PULL_SECRET
   info "Quay pull credentials configured for the portal deployment."
 }

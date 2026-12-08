@@ -11,6 +11,10 @@ apme_saved_yaml_value() {
 }
 
 apme_preloaded_image_selected() {
+  if [ "${APME_PRELOADED_IMAGE_REF+x}" = x ]; then
+    [ -n "$APME_PRELOADED_IMAGE_REF" ]
+    return
+  fi
   if [ -n "${APME_PRELOADED_IMAGE_REF:-}" ]; then
     return 0
   fi
