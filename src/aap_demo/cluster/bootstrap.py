@@ -14,7 +14,6 @@ import platform
 import re
 import shlex
 import shutil
-import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -603,11 +602,19 @@ def host_network_access(ctx: AppContext) -> bool:
     return value not in {"0", "false", "no", "off"}
 
 
+_PLAIN_ARG = re.compile(r"[A-Za-z0-9_.:\\/=+-]+")
+
+
 def _shell_command(argv: List[str], *, windows: Optional[bool] = None) -> str:
-    """argv as the user's shell would take it: cmd.exe quoting on Windows."""
-    if os.name == "nt" if windows is None else windows:
-        return subprocess.list2cmdline(argv)
-    return shlex.join(argv)
+    """argv to paste into the user's shell.
+
+    On Windows anything but plain path characters is double-quoted: ``&``,
+    ``^`` and spaces are literal inside quotes in both cmd.exe and
+    PowerShell, and a Windows path cannot contain ``"``.
+    """
+    if not (os.name == "nt" if windows is None else windows):
+        return shlex.join(argv)
+    return " ".join(arg if _PLAIN_ARG.fullmatch(arg) else f'"{arg}"' for arg in argv)
 
 
 def create(

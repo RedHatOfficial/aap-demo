@@ -587,14 +587,19 @@ def test_a_failed_setup_names_the_bundle_in_its_hint(app_ctx, tmp_path, monkeypa
     )
 
 
-def test_the_setup_hint_quotes_paths_for_the_hosts_shell() -> None:
-    argv = ["crc", "setup", "-b", r"C:\Users\A B\x.crcbundle"]
-    assert (
-        bootstrap._shell_command(argv, windows=True) == r'crc setup -b "C:\Users\A B\x.crcbundle"'
-    )
-    assert bootstrap._shell_command(argv, windows=False) == (
-        r"crc setup -b 'C:\Users\A B\x.crcbundle'"
-    )
+@pytest.mark.parametrize(
+    ("path", "windows", "posix"),
+    [
+        (r"C:\Users\a\x.crcbundle", r"C:\Users\a\x.crcbundle", r"'C:\Users\a\x.crcbundle'"),
+        (r"C:\Users\A B\x.crcbundle", r'"C:\Users\A B\x.crcbundle"', r"'C:\Users\A B\x.crcbundle'"),
+        (r"C:\R&D\x.crcbundle", r'"C:\R&D\x.crcbundle"', r"'C:\R&D\x.crcbundle'"),
+        ("/Users/a/x.crcbundle", "/Users/a/x.crcbundle", "/Users/a/x.crcbundle"),
+    ],
+)
+def test_the_setup_hint_quotes_paths_for_the_hosts_shell(path, windows, posix) -> None:
+    argv = ["crc", "setup", "-b", path]
+    assert bootstrap._shell_command(argv, windows=True) == f"crc setup -b {windows}"
+    assert bootstrap._shell_command(argv, windows=False) == f"crc setup -b {posix}"
 
 
 def test_create_keeps_an_older_bundle_when_config_lowers_the_floor(app_ctx, tmp_path) -> None:
