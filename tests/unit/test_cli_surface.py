@@ -280,9 +280,10 @@ def test_unported_commands_fail_cleanly(command: str, tmp_path, capsys) -> None:
     assert "not yet implemented" in capsys.readouterr().err
 
 
-def test_set_requires_key_value(tmp_path, capsys) -> None:
+def test_set_requires_key_value(tmp_path, capsys, monkeypatch) -> None:
     from aap_demo.cli.main import main
 
+    monkeypatch.setenv("AAP_DEMO_DIR", str(tmp_path))
     rc = main(["--set", "BROKEN", "version"])
     assert rc == 2
     assert "KEY=VALUE" in capsys.readouterr().err

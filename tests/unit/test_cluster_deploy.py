@@ -44,6 +44,9 @@ def _which(*present: str):
 @pytest.fixture
 def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     """A runner that answers every call a successful deploy makes."""
+    # These orchestration tests exercise the operator-sdk path. The separate
+    # OLM unit tests cover Windows' kubectl-manifest installation path.
+    monkeypatch.setattr("aap_demo.cluster.olm.platform.system", lambda: "Linux")
     secret = tmp_path / "pull-secret.json"
     secret.write_text("{}")
     app_ctx.config.set("deploy.pull_secret_path", str(secret))

@@ -97,3 +97,18 @@ def symlinks(_can_symlink: bool) -> None:
     """
     if not _can_symlink:
         pytest.skip("this account cannot create symlinks (Windows: enable Developer Mode)")
+
+
+@pytest.fixture
+def create_symlink():
+    """Create a symlink, skipping only when Windows withholds the privilege."""
+
+    def create(link: Path, target: Path) -> None:
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows symlink privilege is unavailable for this test run")
+            raise
+
+    return create

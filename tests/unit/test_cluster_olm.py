@@ -38,8 +38,9 @@ class Clock:
 # ---------------------------------------------------------------------------
 
 
-def test_already_installed_short_circuits_on_the_subscription_crd(app_ctx) -> None:
+def test_already_installed_short_circuits_on_the_subscription_crd(app_ctx, monkeypatch) -> None:
     """Bash's idempotency check is the CRD, not a namespace or a pod."""
+    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
@@ -51,8 +52,9 @@ def test_already_installed_short_circuits_on_the_subscription_crd(app_ctx) -> No
     assert "already installed" in app_ctx.console.stdout
 
 
-def test_fresh_install_removes_the_operatorhubio_catalog(app_ctx) -> None:
+def test_fresh_install_removes_the_operatorhubio_catalog(app_ctx, monkeypatch) -> None:
     """That CatalogSource cannot start on MicroShift, so bash deletes it every time."""
+    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
@@ -64,8 +66,11 @@ def test_fresh_install_removes_the_operatorhubio_catalog(app_ctx) -> None:
     assert runner.called("kubectl delete catsrc operatorhubio-catalog -n olm")
 
 
-def test_install_reporting_failure_but_leaving_the_crds_is_treated_as_success(app_ctx) -> None:
+def test_install_reporting_failure_but_leaving_the_crds_is_treated_as_success(
+    app_ctx, monkeypatch
+) -> None:
     """``operator-sdk olm install`` times out aggressively on installs that worked."""
+    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
     crd_checks = iter([1, 0])
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
@@ -81,7 +86,8 @@ def test_install_reporting_failure_but_leaving_the_crds_is_treated_as_success(ap
     assert "likely succeeded despite timeout" in app_ctx.console.stdout
 
 
-def test_partial_install_is_cleaned_up_and_fatal(app_ctx) -> None:
+def test_partial_install_is_cleaned_up_and_fatal(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
@@ -102,7 +108,8 @@ def test_partial_install_is_cleaned_up_and_fatal(app_ctx) -> None:
     assert len(installs) == 1 + olm.OLM_INSTALL_RETRIES
 
 
-def test_a_brief_install_failure_is_retried(app_ctx) -> None:
+def test_a_brief_install_failure_is_retried(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
     results = iter([1, 0])
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
@@ -139,6 +146,7 @@ def test_windows_installs_olm_from_manifests_without_operator_sdk(app_ctx) -> No
         [
             "kubectl",
             "apply",
+            "--server-side",
             "-f",
             "https://github.com/operator-framework/operator-lifecycle-manager/releases/latest/download/crds.yaml",
         ]
@@ -156,6 +164,7 @@ def test_windows_installs_olm_from_manifests_without_operator_sdk(app_ctx) -> No
         [
             "kubectl",
             "apply",
+            "--server-side",
             "-f",
             "https://github.com/operator-framework/operator-lifecycle-manager/releases/latest/download/olm.yaml",
         ]
@@ -164,7 +173,7 @@ def test_windows_installs_olm_from_manifests_without_operator_sdk(app_ctx) -> No
     runner.ok("kubectl delete catsrc")
     app_ctx.runner = runner
 
-    assert olm.ensure_installed(app_ctx, which=_which("kubectl")) is True
+    assert olm.ensure_installed(app_ctx, which=_which("operator-sdk", "kubectl")) is True
     assert not runner.called("operator-sdk")
 
 
@@ -188,7 +197,7 @@ def test_windows_existing_crd_with_missing_controller_retries_manifests(
         lambda _argv: next(catalog_statuses),
     )
     runner.ok("kubectl rollout status deployment/olm-operator")
-    runner.ok(["kubectl", "apply", "-f", crds_url])
+    runner.ok(["kubectl", "apply", "--server-side", "-f", crds_url])
     runner.ok(
         [
             "kubectl",
@@ -198,13 +207,13 @@ def test_windows_existing_crd_with_missing_controller_retries_manifests(
             f"crd/{olm.SUBSCRIPTION_CRD}",
         ]
     )
-    runner.ok(["kubectl", "apply", "-f", olm_url])
+    runner.ok(["kubectl", "apply", "--server-side", "-f", olm_url])
     runner.ok("kubectl delete catsrc")
     app_ctx.runner = runner
 
     assert olm.ensure_installed(app_ctx, which=_which("kubectl")) is True
-    assert runner.called(["kubectl", "apply", "-f", crds_url])
-    assert runner.called(["kubectl", "apply", "-f", olm_url])
+    assert runner.called(["kubectl", "apply", "--server-side", "-f", crds_url])
+    assert runner.called(["kubectl", "apply", "--server-side", "-f", olm_url])
 
 
 def test_windows_manifest_failure_after_crd_does_not_report_success(app_ctx, monkeypatch) -> None:
@@ -214,7 +223,7 @@ def test_windows_manifest_failure_after_crd_does_not_report_success(app_ctx, mon
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok(["kubectl", "apply", "-f", crds_url])
+    runner.ok(["kubectl", "apply", "--server-side", "-f", crds_url])
     runner.ok(
         [
             "kubectl",
@@ -224,15 +233,18 @@ def test_windows_manifest_failure_after_crd_does_not_report_success(app_ctx, mon
             f"crd/{olm.SUBSCRIPTION_CRD}",
         ]
     )
-    runner.fail(["kubectl", "apply", "-f", olm_url], stderr="controller manifest rejected")
+    runner.fail(
+        ["kubectl", "apply", "--server-side", "-f", olm_url],
+        stderr="controller manifest rejected",
+    )
     app_ctx.runner = runner
 
     with pytest.raises(AapDemoError, match="OLM installation failed"):
         olm.ensure_installed(app_ctx, which=_which("kubectl"), sleep=lambda _seconds: None)
 
-    assert len([call for call in runner.calls if call.argv[:3] == ("kubectl", "apply", "-f")]) == (
-        2 * (olm.OLM_INSTALL_RETRIES + 1)
-    )
+    assert len(
+        [call for call in runner.calls if call.argv[:3] == ("kubectl", "apply", "--server-side")]
+    ) == (2 * (olm.OLM_INSTALL_RETRIES + 1))
     assert not runner.called(["kubectl", "delete", "namespace", olm.OLM_NAMESPACE])
     assert not runner.called(["kubectl", "delete", "namespace", olm.OPERATORS_NAMESPACE])
     assert "Leaving OLM namespaces intact" in app_ctx.console.stdout

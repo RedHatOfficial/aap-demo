@@ -37,13 +37,15 @@ def test_windows_installer_only_bootstraps_python_and_invokes_setup() -> None:
     assert "function Install-AapDemo" not in installer
 
 
-def test_bash_v1_launcher_collides_and_renames_to_aap_demo_v1(tmp_path: Path) -> None:
+def test_bash_v1_launcher_collides_and_renames_to_aap_demo_v1(
+    tmp_path: Path, create_symlink
+) -> None:
     script = tmp_path / "aap-demo.sh"
     script.write_text("#!/usr/bin/env bash\n# aap-demo v1\n", encoding="utf-8")
     bindir = tmp_path / ".local" / "bin"
     bindir.mkdir(parents=True)
     launcher = bindir / "aap-demo"
-    launcher.symlink_to(script)
+    create_symlink(launcher, script)
     python_entry = tmp_path / "pipx" / "aap-demo"
     python_entry.parent.mkdir()
     python_entry.write_text("#!/usr/bin/env python3\nimport aap_demo\n", encoding="utf-8")

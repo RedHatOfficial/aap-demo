@@ -159,11 +159,13 @@ def _install_from_manifests(ctx: AppContext) -> Any:
     """Install OLM through kubectl when operator-sdk has no Windows binary.
 
     ``apply`` keeps retries safe after the CRD manifest has succeeded but the
-    controller manifest failed.
+    controller manifest failed. Server-side apply avoids storing each large
+    CRD document in the last-applied annotation, which can exceed Kubernetes'
+    annotation size limit.
     """
     crds_url = f"{OLM_RELEASE_URL}/crds.yaml"
     olm_url = f"{OLM_RELEASE_URL}/olm.yaml"
-    installed_crds = ctx.runner.run(["kubectl", "apply", "-f", crds_url])
+    installed_crds = ctx.runner.run(["kubectl", "apply", "--server-side", "-f", crds_url])
     if not installed_crds.ok:
         return installed_crds
     established = ctx.runner.run(
@@ -177,7 +179,7 @@ def _install_from_manifests(ctx: AppContext) -> Any:
     )
     if not established.ok:
         return established
-    applied_olm = ctx.runner.run(["kubectl", "apply", "-f", olm_url])
+    applied_olm = ctx.runner.run(["kubectl", "apply", "--server-side", "-f", olm_url])
     if not applied_olm.ok:
         return applied_olm
     return _wait_for_manifest_controllers(ctx)

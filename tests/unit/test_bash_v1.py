@@ -19,13 +19,13 @@ def _bash_script(path: Path) -> None:
 
 
 @pytest.mark.usefixtures("symlinks")
-def test_symlink_to_aap_demo_sh_is_v1(tmp_path: Path) -> None:
+def test_symlink_to_aap_demo_sh_is_v1(tmp_path: Path, create_symlink) -> None:
     script = tmp_path / "repo" / "aap-demo.sh"
     script.parent.mkdir()
     script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     launcher = tmp_path / "bin" / "aap-demo"
     launcher.parent.mkdir()
-    launcher.symlink_to(script)
+    create_symlink(launcher, script)
 
     found = bash_v1.bash_launchers({"PATH": str(launcher.parent)})
 
@@ -41,23 +41,23 @@ def test_python_entry_point_is_not_v1(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("symlinks")
-def test_the_command_now_running_is_skipped(tmp_path: Path) -> None:
+def test_the_command_now_running_is_skipped(tmp_path: Path, create_symlink) -> None:
     script = tmp_path / "aap-demo.sh"
     _bash_script(script)
     launcher = tmp_path / "bin" / "aap-demo"
     launcher.parent.mkdir()
-    launcher.symlink_to(script)
+    create_symlink(launcher, script)
 
     assert bash_v1.bash_launchers({"PATH": str(launcher.parent)}, our=launcher) == []
 
 
 @pytest.mark.usefixtures("symlinks")
-def test_rename_keeps_the_symlink_target(tmp_path: Path) -> None:
+def test_rename_keeps_the_symlink_target(tmp_path: Path, create_symlink) -> None:
     script = tmp_path / "aap-demo.sh"
     _bash_script(script)
     launcher = tmp_path / "bin" / "aap-demo"
     launcher.parent.mkdir()
-    launcher.symlink_to(script)
+    create_symlink(launcher, script)
 
     destination = bash_v1.rename_launcher(launcher)
 
