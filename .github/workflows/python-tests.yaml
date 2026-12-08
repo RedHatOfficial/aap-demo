@@ -33,7 +33,9 @@ jobs:
       fail-fast: false
       matrix:
         # RHEL 9's system python3 is the floor, so 3.9 runs on Ubuntu and
-        # Windows. macOS is covered by the current runner with Python 3.13.
+        # Windows. macOS native Keychain coverage stays on Python 3.13 or
+        # earlier because the current keyring backend can return Security -50
+        # under Python 3.15.
         include:
           - os: ubuntu-latest
             # Python 3.9 is not available for the current ubuntu-latest image.
@@ -67,6 +69,24 @@ jobs:
         # The default marker selection excludes `integration` and `slow`, so no
         # cluster and no network are required.
         run: python -m pytest tests/unit -q
+
+      - name: Test the native subscription credential store
+        if: runner.os != 'Linux'
+        env:
+          AAP_DEMO_TEST_NATIVE_KEYRING: '1'
+        run: python -m pytest tests/system/test_subscription_keyring.py -q
+
+      - name: Test Linux Secret Service in an isolated D-Bus session
+        if: runner.os == 'Linux'
+        env:
+          AAP_DEMO_TEST_NATIVE_KEYRING: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gnome-keyring
+          dbus-run-session -- bash -ec '
+            printf "%s" ci-only | gnome-keyring-daemon --unlock --components=secrets
+            python -m pytest tests/system/test_subscription_keyring.py -q
+          '
 
       - name: Verify the CLI entry point starts
         run: python -m aap_demo --help

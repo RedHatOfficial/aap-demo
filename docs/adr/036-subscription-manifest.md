@@ -69,4 +69,6 @@ Could use up capacity the user meant for something else.
 
 ## References
 
+- [ADR-048: Opt-in Developer Subscription Attachment](048-developer-subscription.md) proposes a second opt-in method.
+
 - [ADR-032: Fleet v2 Addon](032-fleet-v2-addon.md)

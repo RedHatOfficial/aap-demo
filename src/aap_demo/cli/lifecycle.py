@@ -43,7 +43,11 @@ def deploy(ctx: AppContext, args: argparse.Namespace) -> int:
     already-exists short-circuit is a success.
     """
     deploy_mod.ensure_cluster_running(ctx)
-    result = deploy_mod.run(ctx, cr_name=getattr(args, "deploy__cr", None) or None)
+    result = deploy_mod.run(
+        ctx,
+        cr_name=getattr(args, "deploy__cr", None) or None,
+        auto_attach_subscription=getattr(args, "auto_attach_subscription", False),
+    )
     if is_structured(ctx.output):
         render(ctx.console, result.as_dict(), output=ctx.output)
     return 0 if (result.ready or result.skipped_existing) else 1

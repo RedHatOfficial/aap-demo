@@ -1,7 +1,7 @@
 ---
 type: Guide
 title: Subscription
-description: What AAP does without a subscription, how to get a manifest, and how to apply it.
+description: How to apply a developer subscription, sign in through AAP, or use a manifest.
 tags: [subscription, license, manifest]
 status: draft
 stale_after: 2027-01-28
@@ -20,12 +20,73 @@ Nothing is applied unless you choose to, because applying a subscription uses it
 | Option | Best when |
 | --- | --- |
 | [Sign in through the AAP web page](#apply-it-in-the-aap-web-page) | You want to do it once, by hand |
+| [Use your developer subscription](#use-your-developer-subscription) | You rebuild your personal demo and have an individual developer subscription |
 | [Give `aap-demo` a manifest file](#apply-a-manifest-with-aap-demo) | You rebuild clusters often |
 
 ## Apply it in the AAP web page
 
 Run `aap-demo status` for the address and admin password, and sign in. Go to **Settings** > **Subscription**, and
 sign in with your Red Hat account, or upload a manifest. You can do this at any time.
+
+## Use your developer subscription
+
+For a local demo covered by your individual Red Hat developer subscription, run:
+
+```bash
+aap-demo deploy --auto-attach-subscription
+```
+
+The first time an unlicensed AAP is ready, enter your Red Hat username and password in the terminal.
+The password prompt hides your input. AAP uses the login to find your subscriptions and keeps it for renewals.
+When AAP returns one eligible developer subscription, the command saves your login in macOS Keychain,
+Windows Credential Manager, or Linux Secret Service and asks AAP to attach that subscription.
+
+Use the same flag after rebuilding the cluster. A saved login works without a terminal. With no saved login,
+run the first deploy interactively. An already licensed AAP keeps its subscription.
+
+If the credential store is locked or unavailable, unlock it or use a manifest. If AAP finds no eligible
+developer subscription or several different ones, open **Settings** > **Subscription** to choose one yourself.
+The deployment can still finish. Use the developer flag on its own, including when a manifest is already saved.
+
+### Unlock a Linux keyring
+
+Linux Secret Service must be running with its default collection unlocked before `aap-demo` can read a saved login.
+If you have a desktop, open **Passwords and Keys** (Seahorse), select the **Login** keyring, and unlock it. Then
+rerun the deployment.
+
+For a CLI-only or headless session, use the terminal procedure below. Run it as the same user that runs `aap-demo`,
+without `sudo`, in the shell where you will run the deployment:
+
+```bash
+read -rsp "Login keyring password: " AAP_KEYRING_PASSWORD
+echo
+printf '%s' "$AAP_KEYRING_PASSWORD" |
+  gnome-keyring-daemon --daemonize --replace --unlock --components=secrets
+unset AAP_KEYRING_PASSWORD
+```
+
+Check that the collection is unlocked:
+
+```bash
+busctl --user get-property \
+  org.freedesktop.secrets \
+  /org/freedesktop/secrets/collection/login \
+  org.freedesktop.Secret.Collection Locked
+```
+
+The expected result is `b false`. If `gnome-keyring-daemon` is not installed, install the `gnome-keyring` and
+`libsecret` packages using your distribution's package manager. The `--replace` option replaces the user keyring
+daemon it discovers, which can briefly affect other applications using that daemon.
+
+To remove your Red Hat login from this computer, run:
+
+```bash
+aap-demo config --clear-credentials
+```
+
+This clears the local copy. AAP manages its own stored login and the attached subscription under
+**Settings** > **Subscription**. If you previously used the older Bash command, its plaintext
+`~/.aap-demo/redhat-subscription-credentials` file is separate. You can remove it yourself when you stop using it.
 
 ## Get a manifest
 

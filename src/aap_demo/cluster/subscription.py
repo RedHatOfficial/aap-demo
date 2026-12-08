@@ -1,20 +1,23 @@
-"""Attach a subscription manifest to AAP, when the user has agreed to.
+"""Attach a subscription to AAP when the user has agreed to.
 
 Attaching uses up the subscription's capacity, so it is off by default. See
-ADR-036. The manifest is a credential: it is read only to send it to this AAP
+ADRs 036 and 048. The manifest is a credential: it is read only to send it to this AAP
 over a verified connection, and its content never reaches logs or errors.
 """
 
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import ssl
 import urllib.error
 import urllib.request
+from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Optional, Tuple
 
+from aap_demo.cluster import developer_subscription
 from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.paths import Paths, display_path
@@ -51,7 +54,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _open(request: urllib.request.Request, *, timeout: float, context: ssl.SSLContext) -> Any:
-    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirect,
+        urllib.request.HTTPSHandler(context=context),
+    )
     return opener.open(request, timeout=timeout)
 
 
@@ -60,12 +67,13 @@ def _call(
     password: str,
     cafile: Path,
     *,
+    endpoint: str = "",
     body: Optional[bytes] = None,
     opener: Callable[..., Any] = _open,
-) -> Tuple[int, Dict[str, Any]]:
+) -> Tuple[int, Any]:
     token = base64.b64encode(f"admin:{password}".encode()).decode()
     request = urllib.request.Request(
-        f"https://{route}{CONFIG_PATH}",
+        f"https://{route}{CONFIG_PATH}{endpoint}",
         data=body,
         headers={"Authorization": f"Basic {token}", "Content-Type": "application/json"},
     )
@@ -74,12 +82,13 @@ def _call(
         with opener(request, timeout=REQUEST_TIMEOUT, context=context) as response:
             status, raw = response.status, response.read()
     except urllib.error.HTTPError as exc:
-        status, raw = exc.code, exc.read()
+        with exc:
+            status, raw = exc.code, exc.read()
     try:
         parsed = json.loads(raw or b"{}")
     except ValueError:
         parsed = {}
-    return status, parsed if isinstance(parsed, dict) else {}
+    return status, parsed
 
 
 def _agreed(ctx: AppContext, manifest: Path, shown: str, read: Callable[[str], str]) -> bool:
@@ -101,20 +110,34 @@ def ensure(
     *,
     route: str,
     password: str,
+    auto_attach_subscription: bool = False,
     read: Callable[[str], str] = input,
     opener: Callable[..., Any] = _open,
 ) -> None:
     """Never fails the deploy: AAP works without a subscription."""
     cafile = ctx.paths.ingress_ca
     if not route or not password or not cafile.is_file():
+        if auto_attach_subscription:
+            ctx.console.warn("Developer subscription skipped. A verified AAP gateway is required.")
         return
     try:
-        status, current = _call(route, password, cafile, opener=opener)
+        call = partial(_call, route, password, cafile, opener=opener)
+        status, current = call()
         if status != 200:
             ctx.console.warn(f"Could not read the AAP subscription: HTTP {status}")
             return
-        info = current.get("license_info")
+        info = current.get("license_info") if isinstance(current, dict) else None
         if isinstance(info, dict) and info.get("valid_key"):
+            return
+
+        if auto_attach_subscription:
+            # The controller returns an empty license_info object when unlicensed.
+            if not isinstance(info, dict) or (info and info.get("valid_key") is not False):
+                ctx.console.warn(
+                    "Developer subscription skipped. AAP did not confirm license status."
+                )
+                return
+            developer_subscription.attach(ctx, call=call, read=read)
             return
 
         configured = str(ctx.config.get("deploy.manifest_path", "") or "")
@@ -140,8 +163,10 @@ def ensure(
         ctx.console.progress(f"Applying the subscription manifest {shown}")
         encoded = base64.b64encode(manifest.read_bytes()).decode()
         body = json.dumps({"manifest": encoded, "eula_accepted": True}).encode()
-        status, result = _call(route, password, cafile, body=body, opener=opener)
-    except (OSError, ssl.SSLError) as exc:
+        status, result = call(body=body)
+        if not isinstance(result, dict):
+            result = {}
+    except (OSError, http.client.HTTPException) as exc:
         # The reason only: nothing here holds the manifest or the password.
         ctx.console.warn(f"Could not apply a subscription: {type(exc).__name__}")
         return

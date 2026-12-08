@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from aap_demo.addons.common import gateway
 from aap_demo.cluster import aap as aap_mod
 from aap_demo.cluster import bootstrap, catalog_signature, coredns, olm, runtime, subscription
 from aap_demo.cluster import namespace as namespace_mod
@@ -204,6 +205,7 @@ def run(
     ctx: AppContext,
     *,
     cr_name: Optional[str] = None,
+    auto_attach_subscription: bool = False,
     wait: bool = True,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
@@ -276,7 +278,7 @@ def run(
                     readiness.csv,
                 )
                 _finish_wait(ctx, readiness)
-                _ensure_subscription(ctx, readiness)
+                _ensure_subscription(ctx, readiness, auto_attach_subscription)
                 _report_times(ctx, None, aap_elapsed, readiness.component_times)
             return result
 
@@ -359,7 +361,7 @@ def run(
             readiness.csv or result.csv,
         )
         _finish_wait(ctx, readiness)
-        _ensure_subscription(ctx, readiness)
+        _ensure_subscription(ctx, readiness, auto_attach_subscription)
         _report_readiness(ctx, readiness, ns, operator_elapsed, aap_elapsed)
 
     return result
@@ -407,9 +409,26 @@ def _finish_wait(ctx: AppContext, readiness: aap_mod.AapReadiness) -> None:
         ctx.console.fail_step("AAP did not become ready")
 
 
-def _ensure_subscription(ctx: AppContext, readiness: aap_mod.AapReadiness) -> None:
-    if readiness.ready:
-        subscription.ensure(ctx, route=readiness.route, password=readiness.password)
+def _ensure_subscription(
+    ctx: AppContext, readiness: aap_mod.AapReadiness, auto_attach_subscription: bool
+) -> None:
+    if not readiness.ready:
+        return
+    route = readiness.route
+    if auto_attach_subscription:
+        # A namespace can have multiple routes signed by the same ingress CA.
+        # Resolve the one serving the operator's gateway before sending a login.
+        try:
+            route = gateway.gateway_url(ctx).removeprefix("https://")
+        except Exception:  # noqa: BLE001 - subscription handling must not fail deploy
+            ctx.console.warn("Developer subscription skipped. Could not identify the AAP gateway.")
+            return
+    subscription.ensure(
+        ctx,
+        route=route,
+        password=readiness.password,
+        auto_attach_subscription=auto_attach_subscription,
+    )
 
 
 def _report_times(
