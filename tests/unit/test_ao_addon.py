@@ -133,6 +133,7 @@ def test_ollama_is_a_hidden_cleanup_addon() -> None:
 def test_prepare_checks_the_hosts_ollama_then_enables_mcp_server(
     app_ctx, tmp_path, host_checks
 ) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "ollama"
     secret = tmp_path / "pull-secret.json"
     secret.write_text("{}", encoding="utf-8")
     app_ctx.config.set("deploy.pull_secret_path", str(secret))
@@ -147,6 +148,8 @@ def test_prepare_checks_the_hosts_ollama_then_enables_mcp_server(
 
 
 def test_a_host_ollama_failure_stops_before_any_install(app_ctx, monkeypatch) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "ollama"
+
     def fail(*_a, **_k):
         raise AddonError("Ollama is not running at http://127.0.0.1:11434")
 

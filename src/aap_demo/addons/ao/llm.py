@@ -15,15 +15,17 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 from aap_demo.addons.ao import host_ollama
-from aap_demo.addons.common.state import options_for
+from aap_demo.addons.common.state import options_for, save_options_for
+from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, UsageError
 
 PROVIDERS = ("ollama", "external", "none")
 DEFAULT_PROVIDER = "ollama"
+PROMPT_DEFAULT_PROVIDER = "none"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_EXTERNAL_MODEL = "gpt-6-luna"
 KEY_FILE = "llm-api-key"
@@ -66,6 +68,35 @@ def _value(ctx: AppContext, option: str, legacy: Dict[str, str]) -> str:
 def configured_provider(ctx: AppContext) -> str:
     """The provider set in the environment, config.yaml or the Bash config, or ""."""
     return _value(ctx, "llm_provider", _legacy(ctx))
+
+
+def choose_provider(ctx: AppContext, *, read: Callable[[str], str] = input) -> str:
+    """Resolve and persist the provider, prompting only when none is configured."""
+    configured = configured_provider(ctx)
+    if configured:
+        return configured
+
+    provider = PROMPT_DEFAULT_PROVIDER
+    if prompts.can_ask(ctx.env):
+        ctx.console.out("Choose an AO LLM provider:")
+        ctx.console.out("  1) Ollama running on this machine")
+        ctx.console.out("  2) An external OpenAI-compatible provider")
+        ctx.console.out("  3) No LLM (agentic demos unavailable)")
+        try:
+            choice = read("Choice [3]: ").strip()
+        except EOFError:
+            choice = ""
+        provider = {"1": "ollama", "2": "external", "3": "none", "": PROMPT_DEFAULT_PROVIDER}.get(
+            choice, ""
+        )
+        if not provider:
+            raise UsageError(
+                "Invalid AO LLM provider choice",
+                hint="Choose 1 for Ollama, 2 for an external provider, or 3 for no LLM.",
+            )
+
+    save_options_for(ctx, "ao", {**options_for(ctx, "ao"), "llm_provider": provider})
+    return provider
 
 
 def settings(ctx: AppContext) -> Settings:
