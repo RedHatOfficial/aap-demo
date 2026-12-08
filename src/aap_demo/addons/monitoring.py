@@ -14,13 +14,12 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any, Dict, List
-from urllib.parse import urlsplit
 
-from aap_demo.addons.ao.api import Http, aap_token, tls_context
+from aap_demo.addons import monitoring_credential
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common import gateway, kube
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
-from aap_demo.cluster import aap, pull_secret
+from aap_demo.cluster import pull_secret
 from aap_demo.cluster.ingress_ca import fetch_cluster_ca
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
@@ -29,8 +28,12 @@ from aap_demo.exec import kubectl
 NAME = "monitoring"
 NAMESPACE = "aap-monitoring"
 STATE_PASSWORD = "grafana-admin-password"  # pragma: allowlist secret
+GRAFANA_USER = "admin"
 OWNERSHIP_TOKEN = "namespace-ownership-token"
 NAMESPACE_UID = "namespace-uid"
+NAMESPACE_DELETE_POLLS = 100
+NAMESPACE_DELETE_INTERVAL = 3
+NAMESPACE_DELETE_NOTICE_POLLS = 5
 MANAGED_BY = "aap-demo-monitoring"
 OWNERSHIP_LABEL = "app.kubernetes.io/managed-by"
 OWNERSHIP_TOKEN_LABEL = "aap-demo-monitoring-token"
@@ -125,7 +128,7 @@ def _documents(
         ],
     }
     if gateway_token:
-        http_client_config = {
+        http_client_config: Dict[str, Any] = {
             "authorization": {
                 "type": "Bearer",
                 "credentials_file": "/etc/aap-monitoring/aap-token",
@@ -165,7 +168,7 @@ def _documents(
             "Secret",
             "grafana-admin",
             type="Opaque",
-            stringData={"admin-user": "admin", "admin-password": password},
+            stringData={"admin-user": GRAFANA_USER, "admin-password": password},
         ),
         _doc(
             "Secret",
@@ -526,6 +529,30 @@ def _route_host(route: Dict[str, Any] | None) -> str:
     return ""
 
 
+def _wait_for_namespace_gone(ctx: AppContext, uid: str) -> None:
+    """Block until the deleted namespace is gone.
+
+    The ownership token is the only proof the namespace is ours. It must outlive a
+    ``Terminating`` namespace, so a timeout keeps the local state and a retry still works.
+    """
+    _progress(ctx, f"Removing the {NAMESPACE} namespace; this can take a few minutes...")
+    for poll in range(NAMESPACE_DELETE_POLLS):
+        current = kube.read_object(ctx, "namespace", NAMESPACE)
+        if current is None or (uid and current.get("metadata", {}).get("uid") != uid):
+            return
+        if poll and poll % NAMESPACE_DELETE_NOTICE_POLLS == 0:
+            elapsed = poll * NAMESPACE_DELETE_INTERVAL
+            _progress(ctx, f"Still waiting for {NAMESPACE} to terminate ({elapsed}s)...")
+        time.sleep(NAMESPACE_DELETE_INTERVAL)
+    raise AddonError(
+        f"the {NAMESPACE!r} namespace is still terminating",
+        hint=(
+            "Local state was kept so 'aap-demo disable monitoring' can be retried. "
+            f"Check 'kubectl get all -n {NAMESPACE}' for pods stuck terminating."
+        ),
+    )
+
+
 def _wait_for_route(ctx: AppContext) -> str:
     for _ in range(60):
         route = kube.read_object(ctx, "route", "grafana", namespace=NAMESPACE)
@@ -660,18 +687,26 @@ class MonitoringAddon:
                     hint=(result.stderr or result.stdout or "").strip() or None,
                 )
         _wait_for_readiness(ctx)
-        _wait_for_route(ctx)
+        route = _wait_for_route(ctx)
         names = enabled_names(ctx)
         if NAME not in names:
             names.append(NAME)
         set_enabled_names(ctx, names, save=True)
-        _say(ctx, "Monitoring enabled", namespace=NAMESPACE)
+        _say(
+            ctx,
+            "Monitoring enabled",
+            namespace=NAMESPACE,
+            grafana_route=f"https://{route}",
+            grafana_user=GRAFANA_USER,
+            **_password_fields(ctx, password),
+        )
         return 0
 
     def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
         del args
         namespace = kube.read_object(ctx, "namespace", NAMESPACE)
         if namespace is None:
+            _remove_reader(ctx)
             _remove_state(ctx)
             set_enabled_names(ctx, [name for name in enabled_names(ctx) if name != NAME], save=True)
             _say(ctx, "Monitoring disabled", namespace=NAMESPACE)
@@ -696,6 +731,8 @@ class MonitoringAddon:
                 "could not remove monitoring addon",
                 hint=(result.stderr or result.stdout or "").strip(),
             )
+        _wait_for_namespace_gone(ctx, str(uid or ""))
+        _remove_reader(ctx)
         set_enabled_names(ctx, [name for name in enabled_names(ctx) if name != NAME], save=True)
         _remove_state(ctx)
         _say(ctx, "Monitoring disabled", namespace=NAMESPACE)
@@ -713,16 +750,50 @@ class MonitoringAddon:
                 )
         route = _route_host(kube.read_object(ctx, "route", "grafana", namespace=NAMESPACE))
         ready = bool(namespace) and all(deployment_states.values()) and bool(route)
+        credentials = grafana_credentials(ctx)
         _say(
             ctx,
             "Monitoring status",
             namespace=NAMESPACE,
             readiness="ready" if ready else "not-ready",
-            grafana_route=route or None,
-            prometheus_endpoint=f"http://prometheus.{NAMESPACE}.svc.cluster.local:9090",
-            credential_file=str(ctx.paths.addon_dir(NAME) / STATE_PASSWORD),
+            grafana_route=f"https://{route}" if route else None,
+            grafana_user=credentials[0] if credentials else None,
+            **_password_fields(ctx, credentials[1] if credentials else None),
         )
         return 0 if ready else 1
+
+
+SHOW_PASSWORD_ENV = "AAP_MONITORING_SHOW_PASSWORD"  # pragma: allowlist secret
+
+
+def show_password(ctx: AppContext) -> bool:
+    """Printing the Grafana password is opt-in so it stays out of logs and shell history."""
+    return str(ctx.env.get(SHOW_PASSWORD_ENV) or "").lower() in ("1", "true", "yes")
+
+
+def _password_fields(ctx: AppContext, password: str | None) -> dict[str, str | None]:
+    fields: dict[str, str | None] = {
+        "credential_file": str(ctx.paths.addon_dir(NAME) / STATE_PASSWORD)
+    }
+    if show_password(ctx) and password:
+        fields["grafana_password"] = password
+    return fields
+
+
+def grafana_credentials(ctx: AppContext) -> tuple[str, str] | None:
+    """The local Grafana login saved by ``enable``, or None when it was never enabled."""
+    path = ctx.paths.addon_dir(NAME) / STATE_PASSWORD
+    try:
+        password = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return (GRAFANA_USER, password) if password else None
+
+
+def _progress(ctx: AppContext, message: str) -> None:
+    """A progress line so a slow step is not mistaken for a hang; not for json or yaml output."""
+    if ctx.output not in ("json", "yaml"):
+        ctx.console.info(message)
 
 
 def _say(ctx: AppContext, message: str, **fields: object) -> None:
@@ -766,6 +837,14 @@ def _verify_namespace_ownership(
         )
 
 
+def _remove_reader(ctx: AppContext) -> None:
+    """Best-effort removal of the auto-provisioned reader; never blocks disable."""
+    try:
+        monitoring_credential.remove_reader(ctx, ctx.namespace)
+    except AddonError:
+        pass
+
+
 def _remove_state(ctx: AppContext) -> None:
     state_dir = ctx.paths.addon_dir(NAME)
     if state_dir.exists():
@@ -776,48 +855,20 @@ def _remove_state(ctx: AppContext) -> None:
 
 
 def _gateway_credential(ctx: AppContext) -> tuple[str, str, str, str]:
-    """Read configured credentials or discover the credentials from this demo's AAP."""
+    """A read-only HTTPS Gateway credential: supplied by the user or provisioned for aap-demo."""
     secret_name = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_SECRET") or "")
     gateway_url = str(ctx.env.get("AAP_MONITORING_GATEWAY_URL") or "")
     if not secret_name:
-        password = aap.admin_password(ctx, ctx.namespace)
-        if not password:
-            raise AddonError(
-                "monitoring could not discover the AAP credential",
-                hint=(
-                    "Set AAP_MONITORING_CREDENTIAL_SECRET to a Secret in the AAP namespace "
-                    "if this is not an aap-demo-managed AAP deployment."
-                ),
-            )
-        gateway_url = gateway_url or gateway.gateway_url(ctx)
+        gateway_url = gateway_url or gateway.gateway_url(ctx, namespace=ctx.namespace)
         if not gateway_url.startswith("https://"):
             raise AddonError("monitoring needs an HTTPS Gateway URL")
-        existing = kube.read_object(ctx, "secret", "aap-gateway-credentials", namespace=NAMESPACE)
-        existing_token = str((existing or {}).get("data", {}).get("token") or "")
-        if existing_token:
-            try:
-                token = base64.b64decode(existing_token, validate=True).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
-                token = ""
-            if token:
-                return "", "", gateway_url, token
-        route = urlsplit(gateway_url).netloc
-        token = aap_token(
-            Http(context=tls_context(ctx)),
-            route,
-            password,
-            description="aap-demo monitoring",
-            scope="read",
-        )
-        if not token:
-            raise AddonError("could not mint the read-only monitoring Gateway token")
+        token = monitoring_credential.ensure_reader(ctx, ctx.namespace, gateway_url)
         return "", "", gateway_url, token
-    if not gateway_url:
-        gateway_url = gateway.gateway_url(ctx)
+    gateway_url = gateway_url or gateway.gateway_url(ctx, namespace=ctx.namespace)
     if not gateway_url.startswith("https://"):
         raise AddonError(
             "monitoring needs a read-only HTTPS Gateway credential",
-            hint=("Set AAP_MONITORING_GATEWAY_URL to the HTTPS Gateway URL."),
+            hint="AAP_MONITORING_GATEWAY_URL must be an HTTPS Gateway URL.",
         )
     key = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_KEY") or "password")
     username_key = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_USERNAME_KEY") or "username")

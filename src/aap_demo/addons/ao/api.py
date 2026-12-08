@@ -109,10 +109,16 @@ class Http:
 
 
 def aap_token(
-    http: Http, route: str, password: str, *, description: str, scope: str = "write"
+    http: Http,
+    route: str,
+    password: str,
+    *,
+    description: str,
+    scope: str = "write",
+    username: str = "admin",
 ) -> str:
-    """Mint an AAP Gateway token for one integration."""
-    basic = base64.b64encode(f"admin:{password}".encode()).decode()
+    """Mint an AAP Gateway token for one integration, as ``username`` (default admin)."""
+    basic = base64.b64encode(f"{username}:{password}".encode()).decode()
     response = http.call(
         "POST",
         f"https://{route}/api/gateway/v1/tokens/",
