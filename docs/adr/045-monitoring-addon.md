@@ -36,10 +36,15 @@ route is a JSON API rather than Prometheus text exposition, and its metrics API 
 accept a Gateway token as a Prometheus scrape credential. A direct ServiceMonitor against
 that route would therefore produce no useful AAP time series.
 
-The monitoring addon accepts a pre-provisioned least-privilege Gateway credential and an
-HTTPS Gateway endpoint. It does not copy or expose the AAP admin credential. TLS verification
-is provided by the normal cluster trust store; an HTTP endpoint or a missing credential is a
-configuration error.
+The monitoring addon supports two credential paths. For an AAP deployment managed by
+`aap-demo`, it automatically discovers the generated AAP admin password and HTTPS Gateway
+route so a local demo can enable monitoring without additional configuration. For external
+AAP deployments, or when least privilege is required, the operator supplies a
+pre-provisioned Gateway credential Secret and HTTPS Gateway endpoint through the documented
+environment variables. The explicit credential path is preferred whenever it is available.
+TLS verification is provided by the normal cluster trust store; an HTTP endpoint is always a
+configuration error. Auto-discovery is limited to the local demo convenience path and does
+not create a new scoped AAP user.
 
 ## Decision
 
@@ -154,9 +159,9 @@ ready or the Gateway API contract differs from the validated version.
 - Metrics endpoints and labels can vary across AAP versions, so dashboards require live
   validation and may need version-specific guards.
 - The adapter adds a second authentication and API-compatibility boundary that must be
-  monitored. The first Python slice reuses the existing local AAP admin credential because
-  that is the validated demo secret available in this repository; a scoped read-only
-  Gateway credential is a follow-up security improvement.
+  monitored. Local `aap-demo` deployments use the generated AAP admin credential through
+  auto-discovery for zero-configuration demos; deployments requiring least privilege must
+  provide a scoped read-only Gateway credential explicitly.
 - The operator path adds CRDs and reconciliation behavior that must be cleaned up carefully.
 - Demo-data population uses AAP write operations and therefore needs strict ownership,
   idempotency, and cleanup tests.
