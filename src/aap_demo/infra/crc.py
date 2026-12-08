@@ -511,7 +511,8 @@ def node_blocker(runner: Any, kubeconfig: Path) -> Optional[str]:
 
     After create restarts MicroShift for the nip.io domain, the API answers
     minutes before the node is Ready. Until then the node carries the
-    ``node.kubernetes.io/not-ready`` taint and nothing schedules.
+    ``node.kubernetes.io/not-ready`` taint and nothing schedules. A cordoned
+    node is checked directly, since its ``unschedulable`` taint can lag.
     """
     try:
         result = runner.run(
@@ -542,6 +543,8 @@ def node_blocker(runner: Any, kubeconfig: Path) -> Optional[str]:
         conditions = (node.get("status") or {}).get("conditions") or []
         if not any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions):
             return f"{name} is not Ready"
+        if (node.get("spec") or {}).get("unschedulable"):
+            return f"{name} is cordoned"
         taints = [
             str(t.get("key"))
             for t in (node.get("spec") or {}).get("taints") or []

@@ -809,9 +809,23 @@ def test_create_stops_when_the_node_never_takes_pods(app_ctx, tmp_path, monkeypa
             ),
             None,
         ),
+        (
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "metadata": {"name": "n1"},
+                            "spec": {"unschedulable": True},
+                            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+                        }
+                    ]
+                }
+            ),
+            "n1 is cordoned",
+        ),
         (_READY, None),
     ],
-    ids=["none", "garbage", "not-ready", "no-schedule", "prefer-no-schedule", "ready"],
+    ids=["none", "garbage", "not-ready", "no-schedule", "prefer-no-schedule", "cordoned", "ready"],
 )
 def test_node_blocker(tmp_path, body, expected) -> None:
     from aap_demo.infra import crc as infra_crc
