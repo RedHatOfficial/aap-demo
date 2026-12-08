@@ -783,9 +783,7 @@ def _gateway_credential(ctx: AppContext) -> tuple[str, str, str]:
     if not gateway_url.startswith("https://"):
         raise AddonError(
             "monitoring needs a read-only HTTPS Gateway credential",
-            hint=(
-                "Set AAP_MONITORING_GATEWAY_URL to the HTTPS Gateway URL."
-            ),
+            hint=("Set AAP_MONITORING_GATEWAY_URL to the HTTPS Gateway URL."),
         )
     key = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_KEY") or "password")
     username_key = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_USERNAME_KEY") or "username")
