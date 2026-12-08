@@ -406,6 +406,7 @@ def test_disable_deletes_only_owned_namespace(app_ctx, monkeypatch) -> None:
     assert '"uid": "monitoring-uid"' in delete_call.input
     assert app_ctx.config.get("addons.enabled") == []
     assert not state_dir.exists()
+    assert "Removing the aap-monitoring namespace" in app_ctx.console.stdout
 
 
 def test_disable_waits_and_keeps_state_while_namespace_terminates(app_ctx, monkeypatch) -> None:
@@ -420,8 +421,13 @@ def test_disable_waits_and_keeps_state_while_namespace_terminates(app_ctx, monke
     _register_namespace_reads(app_ctx, terminating_polls=None)
     app_ctx.runner.ok(["kubectl", "delete", "--raw"])
 
+    monkeypatch.setattr("aap_demo.addons.monitoring.NAMESPACE_DELETE_NOTICE_POLLS", 1)
+    monkeypatch.setattr("aap_demo.addons.monitoring.NAMESPACE_DELETE_POLLS", 4)
+
     with pytest.raises(AddonError, match="still terminating"):
         get("monitoring").disable(app_ctx, argparse.Namespace())
+
+    assert "Still waiting for aap-monitoring to terminate" in app_ctx.console.stdout
 
     assert (state_dir / OWNERSHIP_TOKEN).exists()
     assert app_ctx.config.get("addons.enabled") == ["monitoring"]

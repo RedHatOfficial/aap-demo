@@ -33,6 +33,7 @@ OWNERSHIP_TOKEN = "namespace-ownership-token"
 NAMESPACE_UID = "namespace-uid"
 NAMESPACE_DELETE_POLLS = 100
 NAMESPACE_DELETE_INTERVAL = 3
+NAMESPACE_DELETE_NOTICE_POLLS = 5
 MANAGED_BY = "aap-demo-monitoring"
 OWNERSHIP_LABEL = "app.kubernetes.io/managed-by"
 OWNERSHIP_TOKEN_LABEL = "aap-demo-monitoring-token"
@@ -534,10 +535,14 @@ def _wait_for_namespace_gone(ctx: AppContext, uid: str) -> None:
     The ownership token is the only proof the namespace is ours. It must outlive a
     ``Terminating`` namespace, so a timeout keeps the local state and a retry still works.
     """
-    for _ in range(NAMESPACE_DELETE_POLLS):
+    _progress(ctx, f"Removing the {NAMESPACE} namespace; this can take a few minutes...")
+    for poll in range(NAMESPACE_DELETE_POLLS):
         current = kube.read_object(ctx, "namespace", NAMESPACE)
         if current is None or (uid and current.get("metadata", {}).get("uid") != uid):
             return
+        if poll and poll % NAMESPACE_DELETE_NOTICE_POLLS == 0:
+            elapsed = poll * NAMESPACE_DELETE_INTERVAL
+            _progress(ctx, f"Still waiting for {NAMESPACE} to terminate ({elapsed}s)...")
         time.sleep(NAMESPACE_DELETE_INTERVAL)
     raise AddonError(
         f"the {NAMESPACE!r} namespace is still terminating",
@@ -767,6 +772,12 @@ def grafana_credentials(ctx: AppContext) -> tuple[str, str] | None:
     except OSError:
         return None
     return (GRAFANA_USER, password) if password else None
+
+
+def _progress(ctx: AppContext, message: str) -> None:
+    """A progress line so a slow step is not mistaken for a hang; not for json or yaml output."""
+    if ctx.output not in ("json", "yaml"):
+        ctx.console.info(message)
 
 
 def _say(ctx: AppContext, message: str, **fields: object) -> None:
