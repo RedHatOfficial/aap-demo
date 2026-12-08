@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `create`, `deploy`, `start`, `redeploy`, `redeploy-all`, `destroy`, `enable` and `disable` start
-  with the aap-demo version, and every error ends with it, so a pasted failure says which release
+  with the aap-demo version, and every error aap-demo reports ends with it, so a pasted failure says which release
   hit it. The line goes to stderr and is skipped with `--quiet` and `--output json|yaml`.
 - `aap-demo update` runs when the configuration file has an error, so a release that does not know a
   setting saved by a newer one can still update itself (#394). That error now suggests `aap-demo update`.
