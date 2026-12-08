@@ -1,8 +1,4 @@
-<<<<<<<< HEAD:docs/adr/034-apme-abbenay-bundled-config.md
-# ADR-034: APME Abbenay Bundled Config on Redeploy
-========
 # ADR-047: APME Abbenay Bundled Config on Redeploy
->>>>>>>> df3c2d8a (fix(apme): honor install choices and verify image provenance):docs/adr/047-apme-abbenay-bundled-config.md
 
 **Status**: Accepted
 
