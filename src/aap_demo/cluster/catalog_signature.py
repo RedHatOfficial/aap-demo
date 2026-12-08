@@ -367,9 +367,10 @@ def extend_catalog_startup_probe(ctx: AppContext, namespace: str, *, catalog_nam
         changed = False
         for container in (pod.get("spec") or {}).get("containers", []):
             probe = container.get("startupProbe") or {}
-            if container.get("name") in restarted and int(
-                probe.get("failureThreshold") or 0
-            ) < CATALOG_STARTUP_FAILURE_THRESHOLD:
+            if (
+                container.get("name") in restarted
+                and int(probe.get("failureThreshold") or 0) < CATALOG_STARTUP_FAILURE_THRESHOLD
+            ):
                 probe["failureThreshold"] = CATALOG_STARTUP_FAILURE_THRESHOLD
                 container["startupProbe"] = probe
                 changed = True
