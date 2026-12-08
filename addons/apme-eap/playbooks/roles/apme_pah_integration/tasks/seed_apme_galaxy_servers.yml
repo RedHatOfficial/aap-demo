@@ -79,6 +79,11 @@
     - (apme_pah_seed_apme_galaxy_servers | bool) is true
     - apme_pah_gateway_pod_name is not defined
 
+- name: Set APME gateway exec target (deployment survives engine rollouts)  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_gateway_exec_target: "{{ apme_engine_deploy }}"
+  when: (apme_pah_seed_apme_galaxy_servers | bool) is true
+
 - name: Verify kubectl is available for gateway seeding  # noqa: var-naming[no-role-prefix]
   ansible.builtin.command:
     argv:
@@ -109,7 +114,7 @@
       - exec
       - -n
       - "{{ openshift_project_name }}"
-      - "{{ apme_pah_gateway_pod_name }}"
+      - "{{ apme_pah_gateway_exec_target }}"
       - -c
       - gateway
       - --
@@ -168,7 +173,7 @@
       - exec
       - -n
       - "{{ openshift_project_name }}"
-      - "{{ apme_pah_gateway_pod_name }}"
+      - "{{ apme_pah_gateway_exec_target }}"
       - -c
       - gateway
       - --
@@ -194,7 +199,7 @@
       - exec
       - -n
       - "{{ openshift_project_name }}"
-      - "{{ apme_pah_gateway_pod_name }}"
+      - "{{ apme_pah_gateway_exec_target }}"
       - -c
       - gateway
       - --
