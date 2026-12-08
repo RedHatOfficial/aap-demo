@@ -581,7 +581,20 @@ def test_a_failed_setup_names_the_bundle_in_its_hint(app_ctx, tmp_path, monkeypa
         bootstrap.create(
             app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
         )
-    assert f"Run `crc setup -b {bundle}` in a terminal" in (excinfo.value.hint or "")
+    assert (
+        f"Run `{bootstrap._shell_command(['crc', 'setup', '-b', str(bundle)])}` in a terminal"
+        in (excinfo.value.hint or "")
+    )
+
+
+def test_the_setup_hint_quotes_paths_for_the_hosts_shell() -> None:
+    argv = ["crc", "setup", "-b", r"C:\Users\A B\x.crcbundle"]
+    assert (
+        bootstrap._shell_command(argv, windows=True) == r'crc setup -b "C:\Users\A B\x.crcbundle"'
+    )
+    assert bootstrap._shell_command(argv, windows=False) == (
+        r"crc setup -b 'C:\Users\A B\x.crcbundle'"
+    )
 
 
 def test_create_keeps_an_older_bundle_when_config_lowers_the_floor(app_ctx, tmp_path) -> None:

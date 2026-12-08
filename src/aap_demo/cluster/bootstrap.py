@@ -14,6 +14,7 @@ import platform
 import re
 import shlex
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -602,6 +603,13 @@ def host_network_access(ctx: AppContext) -> bool:
     return value not in {"0", "false", "no", "off"}
 
 
+def _shell_command(argv: List[str], *, windows: Optional[bool] = None) -> str:
+    """argv as the user's shell would take it: cmd.exe quoting on Windows."""
+    if os.name == "nt" if windows is None else windows:
+        return subprocess.list2cmdline(argv)
+    return shlex.join(argv)
+
+
 def create(
     ctx: AppContext,
     *,
@@ -793,7 +801,7 @@ def _create(
                     "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
                     "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
                     "ports without staying root. aap-demo does not grant that "
-                    f"capability. Run `{shlex.join(setup_argv)}` in a terminal where "
+                    f"capability. Run `{_shell_command(setup_argv)}` in a terminal where "
                     "sudo can prompt, then `aap-demo create` again. To keep an older CRC "
                     "that is already installed, lower the MicroShift floor for "
                     "this command: CRC_VERSION=4.21 aap-demo create. That is the "
