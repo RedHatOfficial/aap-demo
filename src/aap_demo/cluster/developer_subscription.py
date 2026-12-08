@@ -22,6 +22,11 @@ INDIVIDUAL = "Red Hat Developer Subscription for Individuals"
 
 
 def _login_store_hint(error: Exception) -> str:
+    if sys.platform == "darwin" and "(-50" in str(error):
+        return (
+            "macOS Keychain returned Security error -50. Use Python 3.13 or earlier for native "
+            "credential-store access; see docs/adr/048-developer-subscription.md for details."
+        )
     if type(error).__name__ != "KeyringLocked":
         return "Unlock the credential store and try again."
     if sys.platform.startswith("linux"):

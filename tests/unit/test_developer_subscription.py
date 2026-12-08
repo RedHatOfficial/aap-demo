@@ -274,6 +274,15 @@ def test_locked_keyring_uses_cli_guidance_without_seahorse(monkeypatch):
     assert "Subscription guide for CLI instructions" in hint
 
 
+def test_macos_keychain_parameter_error_recommends_older_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(dev.sys, "platform", "darwin")
+    error = Exception("Can't get password on keychain: (-50, 'Unknown Error')")
+    hint = dev._login_store_hint(error)
+    assert "Python 3.13 or earlier" in hint
+
+
 @pytest.mark.parametrize("command", ["deploy", "deploy-all"])
 def test_deploy_dispatch_and_manifest_conflicts(app_ctx, monkeypatch, command):
     args, _, _ = main._parse([command, "--auto-attach-subscription"], {})

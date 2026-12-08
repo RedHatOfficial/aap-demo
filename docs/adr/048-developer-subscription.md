@@ -44,6 +44,11 @@ action in AAP. The Python flow neither imports nor creates the Bash plaintext cr
 If the store is unavailable, lookup fails, or the entitlement is ambiguous, report the problem and finish deploying
 AAP. Users can choose an entitlement in the web UI or use the manifest workflow from ADR-036.
 
+The general Python support floor remains 3.9. For the opt-in macOS Keychain test, use a Python 3.13-or-earlier
+virtual environment. The current `keyring` macOS backend can return Security error `-50` under Python 3.15;
+the native credential-store test therefore stays on the known-good interpreter until that dependency boundary is
+resolved. Python 3.15 may still run the unit suite as a compatibility check.
+
 ## Alternatives considered
 
 - Reusing the Bash addon would bring its plaintext login and fallback to other subscriptions into the Python command.

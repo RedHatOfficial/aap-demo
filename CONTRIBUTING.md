@@ -50,6 +50,10 @@ python -m aap_demo --help
 The usual pytest run is the unit tests. Tests marked `integration` need a real
 cluster, and the pull request workflow leaves them out.
 
+On macOS, run the opt-in native credential-store test from a Python 3.13-or-earlier
+virtual environment. The current keyring backend can return Security error `-50`
+under Python 3.15; this does not change the package's general Python 3.9+ floor.
+
 For a documentation change, lint the Markdown files you edited:
 
 ```bash

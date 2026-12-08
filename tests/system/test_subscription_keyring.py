@@ -1,4 +1,9 @@
-"""Exercise the real OS credential store on a disposable host with synthetic data."""
+"""Exercise the real OS credential store on a disposable host with synthetic data.
+
+On macOS, run this opt-in test with Python 3.13 or earlier. The current keyring
+backend can return Security error -50 under Python 3.15; the regular unit suite
+remains valid on newer Python versions.
+"""
 
 from __future__ import annotations
 

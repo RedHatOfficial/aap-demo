@@ -33,7 +33,9 @@ jobs:
       fail-fast: false
       matrix:
         # RHEL 9's system python3 is the floor, so 3.9 runs on Ubuntu and
-        # Windows. macOS is covered by the current runner with Python 3.13.
+        # Windows. macOS native Keychain coverage stays on Python 3.13 or
+        # earlier because the current keyring backend can return Security -50
+        # under Python 3.15.
         include:
           - os: ubuntu-latest
             # Python 3.9 is not available for the current ubuntu-latest image.
