@@ -44,8 +44,12 @@ During an interactive `enable ao`, choose one of these LLM provider paths:
 
 When no provider is configured, interactive runs show these choices with **None**
 preselected. Non-interactive Python runs select and save **None** without
-prompting, so they do not fail because a host Ollama is unavailable. Set
-`AO_LLM_PROVIDER` or save a provider in the config to bypass selection.
+prompting, so they do not fail because a host Ollama is unavailable. The choice
+is saved in `~/.config/aap-demo/config.yaml`; to change it, set
+`AO_LLM_PROVIDER` for one run or edit/remove `addons.options.ao.llm_provider`
+and run `aap-demo enable ao` again. A saved `ollama` choice remains intentional:
+if the host Ollama is unavailable, the command stops and explains how to switch
+providers instead of silently changing the saved configuration.
 
 Override the external provider defaults when enabling AO:
 

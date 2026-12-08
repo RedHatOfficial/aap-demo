@@ -187,7 +187,14 @@ Set `AO_LLM_PROVIDER` to choose the model AO's agentic demos use:
 
 Python `enable ao` prompts for a provider when run interactively and defaults to
 `none`. When prompting is unavailable, it selects and saves `none` instead of
-checking for a host Ollama. Set `AO_LLM_PROVIDER` to bypass the choice.
+checking for a host Ollama. The selection is saved in
+`~/.config/aap-demo/config.yaml`; set `AO_LLM_PROVIDER` for one run, or edit or
+remove `addons.options.ao.llm_provider` to change it. A saved `ollama` choice
+still checks the host and fails if Ollama is unavailable; it does not silently
+fall back to another provider.
+
+When no LLM is selected, the command prints the environment-variable form of
+the change and can be rerun immediately after setting it.
 
 For `external`, set `AO_LLM_BASE_URL` and `AO_LLM_MODEL`, and set `AO_LLM_API_KEY` once. The key is kept in
 the new command's state directory for later runs. A key or settings the older command saved are picked up.

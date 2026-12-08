@@ -98,6 +98,14 @@ def test_choose_provider_does_not_override_explicit_provider(app_ctx, monkeypatc
     assert app_ctx.config.get("addons.options.ao.llm_provider") is None
 
 
+def test_none_provider_explains_how_to_enable_ai(app_ctx) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "none"
+
+    wiring.wire_llm(app_ctx, _client({})[0])
+
+    assert "AO_LLM_PROVIDER=ollama or external" in app_ctx.console.stdout
+
+
 def test_ollama_model_comes_from_the_environment_then_config(app_ctx) -> None:
     app_ctx.config.set("addons.options", {"ao": {"ollama_model": "saved:1b"}})
     assert llm.settings(app_ctx).model == "saved:1b"
