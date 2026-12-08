@@ -1,0 +1,41 @@
+name: Retry Unplaced Jobs
+
+# GitHub sometimes cancels a hosted job it could not place on a runner, most
+# often macOS arm64: "The job was not acquired by Runner of type hosted even
+# after multiple attempts". When those are a run's only failures, re-run them,
+# at most twice. Any other failure is left for a person
+# (see .github/scripts/retry_unplaced_jobs.py).
+#
+# workflow_run uses this file from the default branch and checks out the
+# default branch, never the code of the run it reacts to.
+on:
+  workflow_run:
+    workflows: ["Python Unit Tests", "Test"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    # A run cancelled by a newer push ends "cancelled", not "failure", so it is skipped.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 .github/scripts/retry_unplaced_jobs.py "$REPO" "$RUN_ID" "$ATTEMPT"
