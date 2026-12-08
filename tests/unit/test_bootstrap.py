@@ -711,6 +711,124 @@ def test_an_unreachable_mirror_is_a_retry_message(app_ctx, tmp_path, monkeypatch
     assert not any(c.startswith(("crc start", "crc config set")) for c in runner.commands)
 
 
+# --- waiting for the node before scheduling anything ---------------------------
+
+_TAINTED = json.dumps(
+    {
+        "items": [
+            {
+                "metadata": {"name": "api.crc.testing"},
+                "spec": {
+                    "taints": [{"key": "node.kubernetes.io/not-ready", "effect": "NoSchedule"}]
+                },
+                "status": {"conditions": [{"type": "Ready", "status": "False"}]},
+            }
+        ]
+    }
+)
+_READY = '{"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}'
+
+
+def _nodes(*bodies: str):
+    """``kubectl --kubeconfig ... get nodes`` answers in order, then the last one."""
+    seen = {"n": 0}
+
+    def answer(argv):
+        body = bodies[min(seen["n"], len(bodies) - 1)]
+        seen["n"] += 1
+        return CompletedCommand(argv=tuple(argv), returncode=0, stdout=body)
+
+    return answer
+
+
+def test_create_waits_for_the_node_before_nfs(app_ctx, tmp_path) -> None:
+    # On a fresh VM the API answered ~10 minutes before the node took pods,
+    # and NFS's 240s wait failed (2026-12-08).
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    runner._rules.insert(0, (("kubectl", "--kubeconfig"), _nodes(_TAINTED, _TAINTED, _READY)))
+    slept: list = []
+
+    bootstrap.create(
+        app_ctx, sleep=slept.append, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+
+    assert slept.count(bootstrap.NODE_READY_PAUSE_SECONDS) == 2
+    out = app_ctx.console.stdout
+    assert "api.crc.testing is not Ready" in out
+    assert "Node is ready for pods" in out
+    commands = runner.commands
+    first_ready = [i for i, c in enumerate(commands) if c.startswith("kubectl --kubeconfig")][2]
+    nfs = next(i for i, c in enumerate(commands) if "deployment/nfs-server" in c)
+    assert first_ready < nfs
+
+
+def test_create_stops_when_the_node_never_takes_pods(app_ctx, tmp_path, monkeypatch) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    runner._rules.insert(0, (("kubectl", "--kubeconfig"), _nodes(_TAINTED)))
+    monkeypatch.setattr(bootstrap, "NODE_READY_ATTEMPTS", 3)
+
+    with pytest.raises(AapDemoError, match="not ready for pods after 0 minutes") as excinfo:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    assert "api.crc.testing is not Ready" in excinfo.value.message
+    assert "kubectl describe nodes" in excinfo.value.hint
+    assert not any("metrics-server" in c or "nfs-server" in c for c in runner.commands)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ('{"items": []}', "no node has registered yet"),
+        ("not json", "the API did not list the nodes"),
+        (_TAINTED, "api.crc.testing is not Ready"),
+        (
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "metadata": {"name": "n1"},
+                            "spec": {"taints": [{"key": "k", "effect": "NoSchedule"}]},
+                            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+                        }
+                    ]
+                }
+            ),
+            "n1 has the taint k",
+        ),
+        (
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "spec": {"taints": [{"key": "k", "effect": "PreferNoSchedule"}]},
+                            "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+                        }
+                    ]
+                }
+            ),
+            None,
+        ),
+        (_READY, None),
+    ],
+    ids=["none", "garbage", "not-ready", "no-schedule", "prefer-no-schedule", "ready"],
+)
+def test_node_blocker(tmp_path, body, expected) -> None:
+    from aap_demo.infra import crc as infra_crc
+
+    runner = FakeRunner().ok("kubectl", stdout=body)
+    assert infra_crc.node_blocker(runner, tmp_path / "kubeconfig") == expected
+
+
+def test_node_blocker_when_the_api_does_not_answer(tmp_path) -> None:
+    from aap_demo.infra import crc as infra_crc
+
+    runner = FakeRunner().fail("kubectl", stderr="connection refused")
+    assert infra_crc.node_blocker(runner, tmp_path / "kubeconfig") == (
+        "the API did not list the nodes"
+    )
+
+
 def test_create_default_downloads_nothing(app_ctx, tmp_path, monkeypatch) -> None:
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
 

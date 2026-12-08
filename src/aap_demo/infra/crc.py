@@ -506,6 +506,52 @@ def _api_healthy(data: Dict[str, Any], runner: Any, kubeconfig: Path) -> bool:
         return False
 
 
+def node_blocker(runner: Any, kubeconfig: Path) -> Optional[str]:
+    """Why the node cannot take pods yet, or None when it can.
+
+    After create restarts MicroShift for the nip.io domain, the API answers
+    minutes before the node is Ready. Until then the node carries the
+    ``node.kubernetes.io/not-ready`` taint and nothing schedules.
+    """
+    try:
+        result = runner.run(
+            [
+                "kubectl",
+                "--kubeconfig",
+                str(kubeconfig),
+                "get",
+                "nodes",
+                "-o",
+                "json",
+                "--request-timeout=5s",
+            ],
+            timeout=7,
+        )
+    except (AapDemoError, OSError) as exc:
+        return f"the API did not answer ({exc})"
+    if not result.ok:
+        return "the API did not list the nodes"
+    try:
+        nodes = json.loads(result.stdout)["items"]
+    except (ValueError, KeyError, TypeError):
+        return "the API did not list the nodes"
+    if not nodes:
+        return "no node has registered yet"
+    for node in nodes:
+        name = str((node.get("metadata") or {}).get("name") or "the node")
+        conditions = (node.get("status") or {}).get("conditions") or []
+        if not any(c.get("type") == "Ready" and c.get("status") == "True" for c in conditions):
+            return f"{name} is not Ready"
+        taints = [
+            str(t.get("key"))
+            for t in (node.get("spec") or {}).get("taints") or []
+            if t.get("effect") in ("NoSchedule", "NoExecute")
+        ]
+        if taints:
+            return f"{name} has the taint {', '.join(taints)}"
+    return None
+
+
 def wait_until_stable(
     runner: Any,
     *,
