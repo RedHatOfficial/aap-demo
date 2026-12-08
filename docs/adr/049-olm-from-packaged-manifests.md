@@ -50,17 +50,19 @@ Windows:
 1. The release's `crds.yaml` and `olm.yaml` ship in the package, gzipped, under
    `src/aap_demo/data/olm/upstream/`. `cluster/olm.py` pins their SHA-256 values
    (`OLM_MANIFEST_SHA256`) and refuses a file that does not match.
-2. `kubectl apply --server-side` applies the CRDs, waits for the Subscription CRD to be established,
-   then applies the controllers. Server-side apply is needed because the CRDs are too large for
-   the client-side annotation.
+2. `kubectl apply --server-side` applies the `olm` and `operators` namespaces, labelled
+   `app.kubernetes.io/managed-by=aap-demo`, then the CRDs. It waits for the Subscription CRD to be
+   established, then applies the controllers. Server-side apply is needed because the CRDs are too
+   large for the client-side annotation.
 3. The `operatorhubio-catalog` CatalogSource is left out of the applied manifest. It pulls
    `catalog:latest` and cannot start on MicroShift. The old delete stays, with `--ignore-not-found`,
    for clusters set up by earlier releases.
 4. Install finishes when `olm-operator` and `catalog-operator` are Available and the `packageserver`
    CSV has Succeeded, within about 20 minutes.
-5. A cluster with the Subscription CRD is left alone, unless the `olm` namespace exists and
-   `packageserver` never succeeded. That is an earlier install of ours that stopped part way, and
-   it is applied again.
+5. A cluster with the Subscription CRD is left alone, unless the `olm` namespace carries our label
+   and `packageserver` never succeeded. That is an earlier install of ours that stopped part way,
+   and it is applied again. The namespaces go first so the label is there even when the install
+   stopped after the CRDs. An OLM without the label is never overwritten.
 6. `clean` deletes the operator's OLM objects (Subscription, CSV, InstallPlans, OperatorGroup and
    CatalogSource) with kubectl, after the AAP instance, so the operator still runs to act on the
    owner-reference patch and its finalizers. The operator's CRDs stay.

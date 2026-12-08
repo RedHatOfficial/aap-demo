@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-import yaml
 
 from aap_demo.cluster import olm
 from aap_demo.core.errors import AapDemoError
@@ -57,9 +56,8 @@ def test_a_changed_manifest_is_refused(monkeypatch) -> None:
 
 def test_operatorhub_catalog_is_left_out_of_the_applied_manifest() -> None:
     """It pulls catalog:latest and cannot start on MicroShift."""
-    manifest = olm.upstream_manifest("olm.yaml")
-    assert olm.OPERATORHUB_CATALOG in manifest
-    kept = list(yaml.safe_load_all(olm._without_operatorhub_catalog(manifest)))
+    assert olm.OPERATORHUB_CATALOG in olm.upstream_manifest("olm.yaml")
+    kept = olm.controller_documents()
     assert not any(doc["kind"] == "CatalogSource" for doc in kept)
     assert any(
         doc["kind"] == "ClusterServiceVersion" and doc["metadata"]["name"] == "packageserver"
@@ -67,17 +65,37 @@ def test_operatorhub_catalog_is_left_out_of_the_applied_manifest() -> None:
     )
 
 
+def test_the_namespaces_we_create_carry_our_label() -> None:
+    namespaces = [doc for doc in olm.controller_documents() if doc["kind"] == "Namespace"]
+    assert sorted(doc["metadata"]["name"] for doc in namespaces) == ["olm", "operators"]
+    for doc in namespaces:
+        assert doc["metadata"]["labels"][olm.MANAGED_BY_LABEL] == "aap-demo"
+
+
 def test_already_installed_short_circuits_on_the_subscription_crd(app_ctx) -> None:
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE])
+    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE], stdout="aap-demo")
     runner.ok(["kubectl", "get", "csv", "packageserver"], stdout="Succeeded")
     app_ctx.runner = runner
 
     assert olm.ensure_installed(app_ctx) is True
     assert not _applied(runner)
     assert "already installed" in app_ctx.console.stdout
+
+
+def test_an_unready_olm_that_is_not_ours_is_left_alone(app_ctx) -> None:
+    """No label: another tool's OLM, which aap-demo must not overwrite."""
+    runner = FakeRunner()
+    runner.ok("kubectl cluster-info")
+    runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
+    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE], stdout="")
+    runner.ok(["kubectl", "get", "csv", "packageserver"], stdout="Installing")
+    app_ctx.runner = runner
+
+    assert olm.ensure_installed(app_ctx) is True
+    assert not _applied(runner)
 
 
 def test_openshifts_own_olm_is_left_alone(app_ctx) -> None:
@@ -97,7 +115,9 @@ def test_fresh_install_applies_crds_then_controllers_server_side(app_ctx) -> Non
     app_ctx.runner = runner
 
     assert olm.ensure_installed(app_ctx, sleep=lambda _s: None) is True
-    crds, controllers = _applied(runner)
+    namespaces, crds, controllers = _applied(runner)
+    assert "kind: Namespace" in namespaces.input
+    assert "CustomResourceDefinition" not in namespaces.input
     assert "--server-side" in crds.argv
     assert "CustomResourceDefinition" in crds.input
     assert "olm-operator" in controllers.input
@@ -113,7 +133,7 @@ def test_an_install_that_stopped_part_way_is_applied_again(app_ctx) -> None:
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE])
+    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE], stdout="aap-demo")
     runner.register(
         ["kubectl", "get", "csv", "packageserver"],
         lambda argv, **_: CompletedCommand(argv=tuple(argv), returncode=0, stdout=next(phases)),
@@ -124,11 +144,11 @@ def test_an_install_that_stopped_part_way_is_applied_again(app_ctx) -> None:
     app_ctx.runner = runner
 
     assert olm.ensure_installed(app_ctx, sleep=lambda _s: None) is True
-    assert len(_applied(runner)) == 2
+    assert len(_applied(runner)) == 3
 
 
 def test_a_brief_apply_failure_is_retried(app_ctx) -> None:
-    results = iter([1, 0, 0])
+    results = iter([1, 0, 0, 0])
     runner = _fresh_cluster(FakeRunner())
     runner._rules.insert(
         0,
@@ -152,7 +172,7 @@ def test_an_apply_that_keeps_failing_is_fatal_with_kubectls_error(app_ctx) -> No
 
     with pytest.raises(AapDemoError) as excinfo:
         olm.ensure_installed(app_ctx, sleep=lambda _s: None)
-    assert excinfo.value.message == "Could not apply OLM CRDs"
+    assert excinfo.value.message == "Could not apply OLM namespaces"
     assert "the server rejected our request" in (excinfo.value.hint or "")
     assert len(_applied(runner)) == 1 + olm.OLM_APPLY_RETRIES
 

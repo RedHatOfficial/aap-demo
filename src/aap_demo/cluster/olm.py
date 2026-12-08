@@ -72,6 +72,10 @@ OPERATORS_NAMESPACE = "operators"
 #: Ships with upstream OLM, pulls ``catalog:latest`` and cannot start on
 #: MicroShift, so it is left out of the applied manifest.
 OPERATORHUB_CATALOG = "operatorhubio-catalog"
+#: Set on the ``olm`` and ``operators`` namespaces aap-demo creates, so an
+#: install of ours that stopped part way is told apart from anyone else's OLM.
+MANAGED_BY_LABEL = "app.kubernetes.io/managed-by"
+MANAGED_BY = "aap-demo"
 
 CSV_PREFIX = "aap-operator."
 #: ``for i in $(seq 1 60)`` at 10s — ten minutes.
@@ -151,22 +155,38 @@ def upstream_manifest(name: str) -> str:
     return raw.decode("utf-8")
 
 
-def _without_operatorhub_catalog(manifest: str) -> str:
-    documents = [
-        doc
-        for doc in yaml.safe_load_all(manifest)
-        if doc
-        and not (
-            doc.get("kind") == "CatalogSource"
-            and (doc.get("metadata") or {}).get("name") == OPERATORHUB_CATALOG
-        )
-    ]
+def controller_documents() -> List[Dict[str, Any]]:
+    """``olm.yaml`` without ``operatorhubio-catalog``, its namespaces labelled as ours."""
+    documents = []
+    for doc in yaml.safe_load_all(upstream_manifest("olm.yaml")):
+        if not doc:
+            continue
+        metadata = doc.setdefault("metadata", {})
+        if doc.get("kind") == "CatalogSource" and metadata.get("name") == OPERATORHUB_CATALOG:
+            continue
+        if doc.get("kind") == "Namespace":
+            metadata.setdefault("labels", {})[MANAGED_BY_LABEL] = MANAGED_BY
+        documents.append(doc)
+    return documents
+
+
+def _dump_all(documents: List[Dict[str, Any]]) -> str:
     return yaml.safe_dump_all(documents, sort_keys=False)
 
 
 def _ours_incomplete(ctx: AppContext) -> bool:
-    """An earlier install of ours stopped before OLM was ready."""
-    if not kubectl.exists(ctx.runner, "namespace", OLM_NAMESPACE):
+    """An earlier install of ours stopped before OLM was ready.
+
+    Only a labelled ``olm`` namespace is ours. It is applied first, so an
+    install that stopped after the CRDs is found too.
+    """
+    owner = kubectl.jsonpath(
+        ctx.runner,
+        "namespace",
+        OLM_NAMESPACE,
+        path="{.metadata.labels.app\\.kubernetes\\.io/managed-by}",
+    )
+    if owner != MANAGED_BY:
         return False
     return _packageserver_phase(ctx) != "Succeeded"
 
@@ -226,8 +246,8 @@ def ensure_installed(ctx: AppContext, *, sleep: Callable[[float], None] = time.s
 
     A cluster whose Subscription CRD exists already has an OLM, possibly
     OpenShift's own, and is left alone. The one exception is an install of
-    ours that stopped part way: the ``olm`` namespace exists but the
-    packageserver CSV never succeeded. Applying again is safe, since
+    ours that stopped part way: the ``olm`` namespace carries our label but
+    the packageserver CSV never succeeded. Applying again is safe, since
     server-side apply only changes what differs.
     """
     if not kubectl.cluster_reachable(ctx.runner):
@@ -241,6 +261,9 @@ def ensure_installed(ctx: AppContext, *, sleep: Callable[[float], None] = time.s
         return True
 
     ctx.console.progress(f"Installing OLM {OLM_VERSION}")
+    controllers = controller_documents()
+    namespaces = [doc for doc in controllers if doc["kind"] == "Namespace"]
+    _apply_olm(ctx, _dump_all(namespaces), "namespaces", sleep)
     _apply_olm(ctx, upstream_manifest("crds.yaml"), "CRDs", sleep)
     kubectl.run(
         ctx.runner,
@@ -250,9 +273,7 @@ def ensure_installed(ctx: AppContext, *, sleep: Callable[[float], None] = time.s
         SUBSCRIPTION_CRD,
         "--timeout=120s",
     )
-    _apply_olm(
-        ctx, _without_operatorhub_catalog(upstream_manifest("olm.yaml")), "controllers", sleep
-    )
+    _apply_olm(ctx, _dump_all(controllers), "controllers", sleep)
     _wait_ready(ctx, sleep)
     # Releases before this one installed OLM with operator-sdk, which created it.
     _delete_operatorhub_catalog(ctx)
