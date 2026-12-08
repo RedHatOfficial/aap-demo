@@ -38,13 +38,15 @@ that route would therefore produce no useful AAP time series.
 
 The monitoring addon supports two credential paths. For an AAP deployment managed by
 `aap-demo`, it automatically discovers the generated AAP admin password and HTTPS Gateway
-route so a local demo can enable monitoring without additional configuration. For external
+route, then mints a read-scoped Gateway token, so a local demo can enable monitoring without
+additional configuration. For external
 AAP deployments, or when least privilege is required, the operator supplies a
 pre-provisioned Gateway credential Secret and HTTPS Gateway endpoint through the documented
 environment variables. The explicit credential path is preferred whenever it is available.
 TLS verification is provided by the normal cluster trust store; an HTTP endpoint is always a
 configuration error. Auto-discovery is limited to the local demo convenience path and does
-not create a new scoped AAP user.
+not create a new scoped AAP user; the admin password is used only to mint the read-scoped
+token, which is what the exporter stores and uses.
 
 ## Decision
 
@@ -159,8 +161,9 @@ ready or the Gateway API contract differs from the validated version.
 - Metrics endpoints and labels can vary across AAP versions, so dashboards require live
   validation and may need version-specific guards.
 - The adapter adds a second authentication and API-compatibility boundary that must be
-  monitored. Local `aap-demo` deployments use the generated AAP admin credential through
-  auto-discovery for zero-configuration demos; deployments requiring least privilege must
+  monitored. Local `aap-demo` deployments use the generated AAP admin credential only to
+  mint a read-scoped Gateway token through auto-discovery; the exporter uses that token for
+  zero-configuration demos. Deployments requiring an externally managed credential must
   provide a scoped read-only Gateway credential explicitly.
 - The operator path adds CRDs and reconciliation behavior that must be cleaned up carefully.
 - Demo-data population uses AAP write operations and therefore needs strict ownership,

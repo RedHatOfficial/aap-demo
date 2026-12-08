@@ -36,7 +36,8 @@ aap-demo enable monitoring
 
 The Secret must contain base64-encoded `username` and `password` keys. The explicit Secret is
 preferred over auto-discovery. HTTP endpoints are always rejected. Auto-discovery uses the
-AAP admin credential and is intended for local demos; use the explicit Secret for a
+AAP admin credential only to mint a read-scoped Gateway token; the exporter uses that token
+instead of the admin password. It is intended for local demos; use the explicit Secret for a
 least-privilege deployment.
 
 Open the Grafana route printed by `status monitoring`. The local Grafana password is stored

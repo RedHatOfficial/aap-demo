@@ -14,6 +14,7 @@ from aap_demo.addons.monitoring import (
     NAMESPACE_UID,
     OWNERSHIP_TOKEN,
     OWNERSHIP_TOKEN_LABEL,
+    _documents,
     _gateway_ca,
     _gateway_credential,
 )
@@ -195,17 +196,67 @@ def test_gateway_credential_discovers_demo_aap_credentials(app_ctx, monkeypatch)
     from aap_demo.addons import monitoring
 
     monkeypatch.setattr(monitoring.aap, "admin_password", lambda ctx, namespace: "generated-admin")
+    monkeypatch.setattr(monitoring.kube, "read_object", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         monitoring.gateway,
         "gateway_url",
         lambda ctx: "https://aap-hub-aap-operator.apps.example.test",
     )
+    monkeypatch.setattr(monitoring, "tls_context", lambda ctx: None)
 
-    password, username, gateway_url = _gateway_credential(app_ctx)
+    token_request = {}
 
-    assert password == "generated-admin"  # pragma: allowlist secret
-    assert username == "admin"
+    def mint_token(http, route, password, *, description, scope):
+        token_request.update(route=route, password=password, description=description, scope=scope)
+        return "read-token"
+
+    monkeypatch.setattr(
+        monitoring,
+        "aap_token",
+        mint_token,
+    )
+
+    password, username, gateway_url, token = _gateway_credential(app_ctx)
+
+    assert password == ""
+    assert username == ""
     assert gateway_url == "https://aap-hub-aap-operator.apps.example.test"
+    assert token == "read-token"
+    assert token_request == {
+        "route": "aap-hub-aap-operator.apps.example.test",
+        "password": "generated-admin",  # pragma: allowlist secret
+        "description": "aap-demo monitoring",
+        "scope": "read",
+    }
+
+
+def test_documents_configure_a_read_only_gateway_token() -> None:
+    documents = _documents(
+        "grafana-password",
+        "",
+        "",
+        "https://aap.example.test",
+        "aap-operator",
+        "owner",
+        "",
+        gateway_token="read-token",
+    )
+
+    config = next(
+        item for item in documents if item.get("metadata", {}).get("name") == "json-exporter-config"
+    )
+    exporter = json.loads(config["data"]["config.yml"])
+    client_config = exporter["modules"]["aap_jobs"]["http_client_config"]
+    assert client_config["authorization"] == {
+        "type": "Bearer",
+        "credentials_file": "/etc/aap-monitoring/aap-token",
+    }
+    secret = next(
+        item
+        for item in documents
+        if item.get("metadata", {}).get("name") == "aap-gateway-credentials"
+    )
+    assert secret["stringData"] == {"password": "", "token": "read-token"}
 
 
 def test_enable_uses_configured_aap_namespace(app_ctx) -> None:

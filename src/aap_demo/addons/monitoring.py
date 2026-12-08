@@ -14,7 +14,9 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any, Dict, List
+from urllib.parse import urlsplit
 
+from aap_demo.addons.ao.api import Http, aap_token, tls_context
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common import gateway, kube
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
@@ -101,6 +103,8 @@ def _documents(
     aap_namespace: str,
     ownership_token: str,
     gateway_ca: str,
+    *,
+    gateway_token: str = "",
 ) -> List[dict]:
     ownership = {OWNERSHIP_LABEL: MANAGED_BY, OWNERSHIP_TOKEN_LABEL: ownership_token}
     prometheus_config = {
@@ -120,12 +124,20 @@ def _documents(
             {"job_name": "prometheus", "static_configs": [{"targets": ["localhost:9090"]}]},
         ],
     }
-    http_client_config = {
-        "basic_auth": {
-            "username": aap_username,
-            "password_file": "/etc/aap-monitoring/aap-password",
+    if gateway_token:
+        http_client_config = {
+            "authorization": {
+                "type": "Bearer",
+                "credentials_file": "/etc/aap-monitoring/aap-token",
+            }
         }
-    }
+    else:
+        http_client_config = {
+            "basic_auth": {
+                "username": aap_username,
+                "password_file": "/etc/aap-monitoring/aap-password",
+            }
+        }
     if gateway_ca:
         http_client_config["tls_config"] = {"ca_file": "/etc/aap-monitoring-ca/ca.crt"}
     exporter_config = {
@@ -159,7 +171,7 @@ def _documents(
             "Secret",
             "aap-gateway-credentials",
             type="Opaque",
-            stringData={"password": aap_password},
+            stringData={"password": aap_password, "token": gateway_token},
         ),
         _doc(
             "ConfigMap",
@@ -355,7 +367,10 @@ def _deployment(name: str, image: str, command: List[str], *, gateway_ca: bool =
                 "name": "password",
                 "secret": {
                     "secretName": "aap-gateway-credentials",  # pragma: allowlist secret
-                    "items": [{"key": "password", "path": "aap-password"}],
+                    "items": [
+                        {"key": "password", "path": "aap-password"},
+                        {"key": "token", "path": "aap-token"},
+                    ],
                 },
             },
         ]
@@ -591,7 +606,7 @@ class MonitoringAddon:
         if not password_path.exists():
             password_path.write_text(password + "\n", encoding="utf-8")
             password_path.chmod(0o600)
-        aap_password, aap_username, gateway_url = _gateway_credential(ctx)
+        aap_password, aap_username, gateway_url, gateway_token = _gateway_credential(ctx)
         gateway_ca = _gateway_ca(ctx)
         documents = _documents(
             password,
@@ -601,6 +616,7 @@ class MonitoringAddon:
             ctx.namespace,
             ownership_token,
             gateway_ca,
+            gateway_token=gateway_token,
         )
         if namespace is None:
             created = kubectl.run(
@@ -759,7 +775,7 @@ def _remove_state(ctx: AppContext) -> None:
         state_dir.rmdir()
 
 
-def _gateway_credential(ctx: AppContext) -> tuple[str, str, str]:
+def _gateway_credential(ctx: AppContext) -> tuple[str, str, str, str]:
     """Read configured credentials or discover the credentials from this demo's AAP."""
     secret_name = str(ctx.env.get("AAP_MONITORING_CREDENTIAL_SECRET") or "")
     gateway_url = str(ctx.env.get("AAP_MONITORING_GATEWAY_URL") or "")
@@ -773,11 +789,29 @@ def _gateway_credential(ctx: AppContext) -> tuple[str, str, str]:
                     "if this is not an aap-demo-managed AAP deployment."
                 ),
             )
-        username = "admin"
         gateway_url = gateway_url or gateway.gateway_url(ctx)
         if not gateway_url.startswith("https://"):
             raise AddonError("monitoring needs an HTTPS Gateway URL")
-        return password, username, gateway_url
+        existing = kube.read_object(ctx, "secret", "aap-gateway-credentials", namespace=NAMESPACE)
+        existing_token = str((existing or {}).get("data", {}).get("token") or "")
+        if existing_token:
+            try:
+                token = base64.b64decode(existing_token, validate=True).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                token = ""
+            if token:
+                return "", "", gateway_url, token
+        route = urlsplit(gateway_url).netloc
+        token = aap_token(
+            Http(context=tls_context(ctx)),
+            route,
+            password,
+            description="aap-demo monitoring",
+            scope="read",
+        )
+        if not token:
+            raise AddonError("could not mint the read-only monitoring Gateway token")
+        return "", "", gateway_url, token
     if not gateway_url:
         gateway_url = gateway.gateway_url(ctx)
     if not gateway_url.startswith("https://"):
@@ -794,7 +828,7 @@ def _gateway_credential(ctx: AppContext) -> tuple[str, str, str]:
         data = secret["data"]
         password = base64.b64decode(data[key]).decode("utf-8")
         username = base64.b64decode(data[username_key]).decode("utf-8")
-        return password, username, gateway_url
+        return password, username, gateway_url, ""
     except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
         raise AddonError(
             f"monitoring credential Secret has no usable {key!r} and {username_key!r} data"
