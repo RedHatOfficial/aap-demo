@@ -48,6 +48,36 @@ If the credential store is locked or unavailable, unlock it or use a manifest. I
 developer subscription or several different ones, open **Settings** > **Subscription** to choose one yourself.
 The deployment can still finish. Use the developer flag on its own, including when a manifest is already saved.
 
+### Unlock a Linux keyring
+
+Linux Secret Service must be running with its default collection unlocked before `aap-demo` can read a saved login.
+If you have a desktop, open **Passwords and Keys** (Seahorse), select the **Login** keyring, and unlock it. Then
+rerun the deployment.
+
+For a CLI-only or headless session, use the terminal procedure below. Run it as the same user that runs `aap-demo`,
+without `sudo`, in the shell where you will run the deployment:
+
+```bash
+read -rsp "Login keyring password: " AAP_KEYRING_PASSWORD
+echo
+printf '%s' "$AAP_KEYRING_PASSWORD" |
+  gnome-keyring-daemon --daemonize --replace --unlock --components=secrets
+unset AAP_KEYRING_PASSWORD
+```
+
+Check that the collection is unlocked:
+
+```bash
+busctl --user get-property \
+  org.freedesktop.secrets \
+  /org/freedesktop/secrets/collection/login \
+  org.freedesktop.Secret.Collection Locked
+```
+
+The expected result is `b false`. If `gnome-keyring-daemon` is not installed, install the `gnome-keyring` and
+`libsecret` packages using your distribution's package manager. The `--replace` option replaces the user keyring
+daemon it discovers, which can briefly affect other applications using that daemon.
+
 To remove your Red Hat login from this computer, run:
 
 ```bash

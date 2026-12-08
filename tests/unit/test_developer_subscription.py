@@ -213,9 +213,13 @@ def test_failures_are_nonfatal_and_private(app_ctx, gateway, monkeypatch, failur
         monkeypatch.setattr(app_ctx.secrets, "get" if failure == "read" else "set", locked)
     run(app_ctx, gateway, lambda _: LOGIN["subscriptions_username"])
     text = app_ctx.console.stdout + app_ctx.console.stderr
-    assert secret not in text and "Developer subscription attached" not in text
+    assert secret not in text
+    if failure == "write":
+        assert "Developer subscription attached" in text
+    else:
+        assert "Developer subscription attached" not in text
     assert app_ctx.console.stderr or "WARN" in text.upper()
-    if failure in ("lookup", "read", "write", "corrupt"):
+    if failure in ("lookup", "read", "corrupt"):
         assert all(path != "attach/" for path, _ in gateway.requests)
 
 
@@ -240,6 +244,34 @@ def test_failed_clear_is_reported_without_backend_text(app_ctx, monkeypatch):
         ops.config(app_ctx, args)
     assert LOGIN["subscriptions_password"] not in str(exc.value)
     assert exc.value.__suppress_context__
+
+
+def test_locked_keyring_explains_how_to_unlock(app_ctx, monkeypatch):
+    class KeyringLocked(Exception):
+        pass
+
+    class LockedStore:
+        def get(self, _name):
+            raise KeyringLocked()
+
+    monkeypatch.setattr(dev.sys, "platform", "linux")
+    monkeypatch.setattr(dev.shutil, "which", lambda name: "/usr/bin/seahorse")
+    monkeypatch.setattr(app_ctx.secrets, "native", lambda: LockedStore())
+    dev.attach(app_ctx, call=lambda **_: pytest.fail("must not call AAP"), read=input)
+    output = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Passwords and Keys (Seahorse)" in output
+    assert "Subscription guide for CLI instructions" in output
+
+
+def test_locked_keyring_uses_cli_guidance_without_seahorse(monkeypatch):
+    class KeyringLocked(Exception):
+        pass
+
+    monkeypatch.setattr(dev.sys, "platform", "linux")
+    monkeypatch.setattr(dev.shutil, "which", lambda _name: None)
+    hint = dev._login_store_hint(KeyringLocked())
+    assert "Passwords and Keys (Seahorse)" not in hint
+    assert "Subscription guide for CLI instructions" in hint
 
 
 @pytest.mark.parametrize("command", ["deploy", "deploy-all"])
@@ -277,3 +309,14 @@ def test_deploy_uses_only_the_operator_gateway_for_a_login(app_ctx, monkeypatch,
     ready = aap.AapReadiness(ready=True, elapsed=1, route="a-different-service.test")
     deploy._ensure_subscription(app_ctx, ready, auto_attach_subscription=True)
     assert [call["route"] for call in calls] == (["operator-gateway.test"] if identified else [])
+
+
+def test_unexpected_gateway_error_does_not_fail_deploy(app_ctx, monkeypatch):
+    monkeypatch.setattr(
+        deploy.gateway, "gateway_url", lambda _: (_ for _ in ()).throw(RuntimeError())
+    )
+    calls = []
+    monkeypatch.setattr(subscription, "ensure", lambda ctx, **kwargs: calls.append(kwargs))
+    ready = aap.AapReadiness(ready=True, elapsed=1, route="a-different-service.test")
+    deploy._ensure_subscription(app_ctx, ready, auto_attach_subscription=True)
+    assert calls == []

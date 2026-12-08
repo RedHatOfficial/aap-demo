@@ -420,7 +420,7 @@ def _ensure_subscription(
         # Resolve the one serving the operator's gateway before sending a login.
         try:
             route = gateway.gateway_url(ctx).removeprefix("https://")
-        except AapDemoError:
+        except Exception:  # noqa: BLE001 - subscription handling must not fail deploy
             ctx.console.warn("Developer subscription skipped. Could not identify the AAP gateway.")
             return
     subscription.ensure(

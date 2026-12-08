@@ -502,6 +502,7 @@ def _parse(
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
+    # These names mirror the deploy schema destinations in _schema_args.py.
     if getattr(args, "auto_attach_subscription", False) and (
         hasattr(supplied, "deploy__manifest_path") or hasattr(supplied, "deploy__auto_license")
     ):

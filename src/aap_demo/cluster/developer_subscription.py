@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import getpass
+import http.client
 import json
+import shutil
 import sys
 import warnings
 from contextlib import contextmanager
@@ -19,6 +21,26 @@ CLEAR = "aap-demo config --clear-credentials"
 INDIVIDUAL = "Red Hat Developer Subscription for Individuals"
 
 
+def _login_store_hint(error: Exception) -> str:
+    if type(error).__name__ != "KeyringLocked":
+        return "Unlock the credential store and try again."
+    if sys.platform.startswith("linux"):
+        if shutil.which("seahorse"):
+            return (
+                "Unlock the Linux Secret Service keyring with Passwords and Keys (Seahorse), "
+                "or see the Subscription guide for CLI instructions."
+            )
+        return (
+            "Unlock the Linux Secret Service keyring, or see the Subscription guide "
+            "for CLI instructions."
+        )
+    if sys.platform == "darwin":
+        return "Unlock your login keychain in Keychain Access, then try again."
+    if sys.platform.startswith("win"):
+        return "Sign in to Windows and unlock Credential Manager, then try again."
+    return "Unlock the native credential store and try again."
+
+
 @contextmanager
 def _login_store(ctx: AppContext) -> Iterator[SecretStore]:
     # Backends can echo input in exception messages. Report only our own guidance.
@@ -26,10 +48,10 @@ def _login_store(ctx: AppContext) -> Iterator[SecretStore]:
         yield ctx.secrets.native()
     except PrerequisiteError:
         raise
-    except Exception:
+    except Exception as exc:
         raise AapDemoError(
             "Could not access the Red Hat subscription login in the OS credential store.",
-            hint="Unlock the credential store and try again.",
+            hint=_login_store_hint(exc),
         ) from None
 
 
@@ -104,7 +126,11 @@ def attach(ctx: AppContext, *, call: Callable[..., Any], read: Callable[[str], s
         login = _saved_login(raw) if raw is not None else _read_login(ctx, read)
         if login is None:
             return
-        status, options = call(endpoint="subscriptions/", body=json.dumps(login).encode())
+        try:
+            status, options = call(endpoint="subscriptions/", body=json.dumps(login).encode())
+        except (OSError, http.client.HTTPException):
+            ctx.console.warn("Developer subscription lookup failed due to a network error.")
+            return
         if status != 200 or not isinstance(options, list):
             ctx.console.warn(f"AAP subscription lookup failed (HTTP {status}).")
             if raw is not None:
@@ -118,14 +144,28 @@ def attach(ctx: AppContext, *, call: Callable[..., Any], read: Callable[[str], s
             )
             return
         if raw is None:
-            with _login_store(ctx) as store:
-                store.set(LOGIN, json.dumps(login))
+            try:
+                with _login_store(ctx) as store:
+                    store.set(LOGIN, json.dumps(login))
+            except AapDemoError:
+                # A successful lookup already gave AAP the credentials. A local
+                # keyring outage must not prevent attaching the selected license.
+                ctx.console.warn("Could not save the Red Hat login locally.")
+                ctx.console.note(
+                    "Use config --clear-credentials after the credential store is available."
+                )
     except AapDemoError as exc:
         ctx.console.warn(" ".join(filter(None, (exc.message, exc.hint))))
         return
 
     (sub_id,) = ids
-    status, result = call(endpoint="attach/", body=json.dumps({"subscription_id": sub_id}).encode())
+    try:
+        status, result = call(
+            endpoint="attach/", body=json.dumps({"subscription_id": sub_id}).encode()
+        )
+    except (OSError, http.client.HTTPException):
+        ctx.console.warn("Developer subscription attachment failed due to a network error.")
+        return
     if status == 200 and _developer_id(result) == sub_id:
         ctx.console.checkpoint("Developer subscription attached.")
     else:
