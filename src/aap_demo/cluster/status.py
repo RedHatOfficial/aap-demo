@@ -451,7 +451,7 @@ def gather(ctx: AppContext) -> StatusReport:
         from aap_demo.addons import monitoring
 
         grafana = monitoring.grafana_credentials(ctx)
-        if grafana:
+        if grafana and monitoring.show_password(ctx):
             report.credentials.append(
                 CredentialInfo(
                     namespace=monitoring.NAMESPACE, username=grafana[0], password=grafana[1]

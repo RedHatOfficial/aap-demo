@@ -64,6 +64,7 @@ def ensure_reader(ctx: AppContext, namespace: str, url: str, *, http: Optional[H
     """Return a working read-scoped Gateway token for the reader user, creating it if needed."""
     http = http or Http(context=tls_context(ctx))
     existing = _managed_secret(ctx, namespace)
+    owned = existing is not None
     if existing is not None:
         token = _decode(existing, "token")
         if token:
@@ -86,6 +87,12 @@ def ensure_reader(ctx: AppContext, namespace: str, url: str, *, http: Optional[H
     user = _first(
         _require(http.call("GET", f"{url}{API}/users/?{query}", headers=admin), "look up user")
     )
+    if user and not owned:
+        raise AddonError(
+            f"AAP user {READER_USERNAME!r} already exists and was not created by aap-demo",
+            hint="Rename or delete that user, or set AAP_MONITORING_CREDENTIAL_SECRET "
+            "to use an existing read-only credential.",
+        )
     if user:
         _require(
             http.call(
@@ -171,17 +178,24 @@ def remove_reader(ctx: AppContext, namespace: str, *, http: Optional[Http] = Non
         return
     try:
         url = gateway.gateway_url(ctx, namespace=namespace)
-        if url:
-            admin_password = aap.admin_password(ctx, namespace)
-            if admin_password:
-                http = http or Http(context=tls_context(ctx))
-                admin = _basic("admin", admin_password)
-                query = urllib.parse.urlencode({"username": READER_USERNAME})
-                user = _first(http.call("GET", f"{url}{API}/users/?{query}", headers=admin))
-                if user:
-                    http.call("DELETE", f"{url}{API}/users/{user['id']}/", headers=admin)
+        admin_password = aap.admin_password(ctx, namespace) if url else ""
     except AddonError:
-        pass  # AAP may already be down; the Secret is still removed
+        url, admin_password = "", ""  # AAP may already be down; the Secret is still removed
+    if url and admin_password:
+        http = http or Http(context=tls_context(ctx))
+        admin = _basic("admin", admin_password)
+        query = urllib.parse.urlencode({"username": READER_USERNAME})
+        # A failed lookup or delete keeps the Secret so a retry can still find the AAP user.
+        user = _first(
+            _require(
+                http.call("GET", f"{url}{API}/users/?{query}", headers=admin),
+                "look up the monitoring reader",
+            )
+        )
+        if user:
+            deleted = http.call("DELETE", f"{url}{API}/users/{user['id']}/", headers=admin)
+            if not deleted.ok and deleted.status != 404:
+                _require(deleted, "delete the monitoring reader")
     ctx.runner.run(
         ["kubectl", "delete", "secret", READER_SECRET, "-n", namespace, "--ignore-not-found"]
     )

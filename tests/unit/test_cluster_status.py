@@ -220,6 +220,7 @@ def test_gather_lists_grafana_credentials_when_monitoring_enabled(
 ) -> None:
     _register_running_cluster(fake_runner)
     app_ctx.env = {"HOME": str(tmp_path)}
+    app_ctx.env["AAP_MONITORING_SHOW_PASSWORD"] = "1"
     app_ctx.config.data.setdefault("addons", {})["enabled"] = ["monitoring"]
     state_dir = app_ctx.paths.addon_dir("monitoring")
     state_dir.mkdir(parents=True)

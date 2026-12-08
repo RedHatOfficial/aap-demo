@@ -91,16 +91,14 @@ def test_ensure_reuses_working_managed_secret(app_ctx) -> None:
     assert [m for m, _, _ in http.calls] == ["GET"]
 
 
-def test_ensure_resets_password_of_existing_user_when_secret_is_gone(app_ctx) -> None:
+def test_ensure_rejects_unmanaged_existing_user(app_ctx) -> None:
     app_ctx.runner.fail(["kubectl", "get", "secret", "aap-monitoring-reader"], stderr="NotFound")
-    app_ctx.runner.ok(["kubectl", "apply"])
     http = FakeHttp(users=[{"id": 7}], assigned=True)
 
-    cred.ensure_reader(app_ctx, "aap-operator", URL, http=http)
+    with pytest.raises(AddonError, match="not created by aap-demo"):
+        cred.ensure_reader(app_ctx, "aap-operator", URL, http=http)
 
-    posts = [u.removeprefix(URL) for m, u, _ in http.calls if m == "POST"]
-    assert "PATCH" in [m for m, _, _ in http.calls]
-    assert posts == ["/api/gateway/v1/tokens/"]
+    assert [m for m, _, _ in http.calls] == ["GET"]
 
 
 def test_ensure_fails_without_admin_password(app_ctx, monkeypatch) -> None:
@@ -135,6 +133,23 @@ def test_remove_deletes_managed_user_and_secret(app_ctx, monkeypatch) -> None:
 
     assert ("DELETE", f"{URL}/api/gateway/v1/users/7/", None) in http.calls
     assert app_ctx.runner.called(["kubectl", "delete", "secret", "aap-monitoring-reader"])
+
+
+def test_remove_keeps_secret_when_aap_delete_fails(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(cred.gateway, "gateway_url", lambda ctx, namespace="": URL)
+    app_ctx.runner.ok(
+        ["kubectl", "get", "secret", "aap-monitoring-reader"],
+        stdout=json.dumps({"metadata": {"labels": {cred.MANAGED_LABEL: cred.MANAGED_VALUE}}}),
+    )
+    http = FakeHttp(users=[{"id": 7}])
+    http.call = lambda method, url, **_: (  # type: ignore[method-assign]
+        Response(200, {"results": [{"id": 7}]}) if method == "GET" else Response(500, {})
+    )
+
+    with pytest.raises(AddonError, match="delete the monitoring reader"):
+        cred.remove_reader(app_ctx, "aap-operator", http=http)
+
+    assert not app_ctx.runner.called(["kubectl", "delete", "secret"])
 
 
 def test_default_credential_is_provisioned_without_env(app_ctx, monkeypatch) -> None:

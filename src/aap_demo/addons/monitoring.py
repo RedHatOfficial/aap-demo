@@ -698,7 +698,7 @@ class MonitoringAddon:
             namespace=NAMESPACE,
             grafana_route=f"https://{route}",
             grafana_user=GRAFANA_USER,
-            grafana_password=password,
+            **_password_fields(ctx, password),
         )
         return 0
 
@@ -758,10 +758,26 @@ class MonitoringAddon:
             readiness="ready" if ready else "not-ready",
             grafana_route=f"https://{route}" if route else None,
             grafana_user=credentials[0] if credentials else None,
-            grafana_password=credentials[1] if credentials else None,
-            credential_file=str(ctx.paths.addon_dir(NAME) / STATE_PASSWORD),
+            **_password_fields(ctx, credentials[1] if credentials else None),
         )
         return 0 if ready else 1
+
+
+SHOW_PASSWORD_ENV = "AAP_MONITORING_SHOW_PASSWORD"  # pragma: allowlist secret
+
+
+def show_password(ctx: AppContext) -> bool:
+    """Printing the Grafana password is opt-in so it stays out of logs and shell history."""
+    return str(ctx.env.get(SHOW_PASSWORD_ENV) or "").lower() in ("1", "true", "yes")
+
+
+def _password_fields(ctx: AppContext, password: str | None) -> dict[str, str | None]:
+    fields: dict[str, str | None] = {
+        "credential_file": str(ctx.paths.addon_dir(NAME) / STATE_PASSWORD)
+    }
+    if show_password(ctx) and password:
+        fields["grafana_password"] = password
+    return fields
 
 
 def grafana_credentials(ctx: AppContext) -> tuple[str, str] | None:

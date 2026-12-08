@@ -213,7 +213,8 @@ def test_enable_applies_owned_monitoring_resources_and_saves_password(app_ctx) -
     assert app_ctx.config.get("addons.enabled") == ["monitoring"]
     assert "grafana_route: https://grafana.example.test" in app_ctx.console.stdout
     assert "grafana_user: admin" in app_ctx.console.stdout
-    assert f"grafana_password: {password.read_text().strip()}" in app_ctx.console.stdout
+    assert "grafana_password" not in app_ctx.console.stdout
+    assert str(password) in app_ctx.console.stdout
     assert "prometheus" not in app_ctx.console.stdout
 
 
@@ -514,7 +515,8 @@ def test_status_command_can_target_monitoring(app_ctx) -> None:
     assert "Monitoring status" in app_ctx.console.stdout
     assert "grafana_route: https://grafana.example.test" in app_ctx.console.stdout
     assert "grafana_user: admin" in app_ctx.console.stdout
-    assert "grafana_password: grafana-pw" in app_ctx.console.stdout
+    assert "grafana-pw" not in app_ctx.console.stdout
+    assert "grafana-admin-password" in app_ctx.console.stdout
     assert "prometheus" not in app_ctx.console.stdout
     assert "readiness: ready" in app_ctx.console.stdout
 
