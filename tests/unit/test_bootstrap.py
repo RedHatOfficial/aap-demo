@@ -689,6 +689,8 @@ def test_create_ocp_5_starts_the_verified_bundle(app_ctx, tmp_path, monkeypatch)
     )
 
     assert fetched == ["5.0.0"]
+    # setup gets the same file, so CRC does not download the bundle it ships.
+    assert f"crc setup -b {bundle}" in runner.commands
     start = next(c for c in runner.commands if c.startswith("crc start -p"))
     assert start.endswith(f"-b {bundle}")
     assert "MicroShift: 5.0.0" in app_ctx.console.stdout
@@ -723,6 +725,7 @@ def test_create_default_downloads_nothing(app_ctx, tmp_path, monkeypatch) -> Non
     )
     start = next(c for c in runner.commands if c.startswith("crc start -p"))
     assert " -b " not in start
+    assert "crc setup" in runner.commands
 
 
 def test_create_refuses_an_existing_vm_of_another_version(app_ctx, tmp_path) -> None:

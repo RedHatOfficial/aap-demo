@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `aap-demo create --ocp-version` with a version CRC does not ship passes the downloaded bundle to
+  `crc setup` too, so CRC no longer also downloads its own bundle (1.8 GB for 4.22.13).
 - `aap-demo update` runs when the configuration file has an error, so a release that does not know a
   setting saved by a newer one can still update itself (#394). That error now suggests `aap-demo update`.
 - AO's `ollama` provider now uses Ollama running on the host instead of an in-cluster pod (ADR-046).

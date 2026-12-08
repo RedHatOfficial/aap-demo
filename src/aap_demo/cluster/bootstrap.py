@@ -778,7 +778,12 @@ def _create(
 
     if state == infra_crc.STATE_NOT_CREATED:
         ctx.console.progress("Running CRC setup...")
-        setup = ctx.runner.run(["crc", "setup"], sink=ctx.console.log_sink(verbose=ctx.verbose))
+        # Without -b, setup downloads the bundle this CRC ships even when create
+        # starts another one. A local file is extracted, not downloaded.
+        setup_argv = ["crc", "setup"]
+        if bundle_path is not None:
+            setup_argv += ["-b", str(bundle_path)]
+        setup = ctx.runner.run(setup_argv, sink=ctx.console.log_sink(verbose=ctx.verbose))
         if not setup.ok:
             release = infra_crc.managed_crc_release()
             raise AapDemoError(
