@@ -1,6 +1,7 @@
 # ADR-005: OLM Installation on MicroShift
 
-**Status**: Accepted
+**Status**: Accepted. The Python command installs OLM as in
+[ADR-049](049-olm-from-packaged-manifests.md); the bash command still follows this ADR.
 
 **Date**: 2026-06-16
 

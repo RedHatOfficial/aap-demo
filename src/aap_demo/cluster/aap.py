@@ -924,13 +924,20 @@ def wait_ready(
 # ---------------------------------------------------------------------------
 
 OPERATOR_PACKAGE = "ansible-automation-platform-operator"
+#: What OLM created for the operator in its namespace, removed by ``clean``.
+OLM_KINDS = (
+    "subscriptions.operators.coreos.com",
+    "clusterserviceversions.operators.coreos.com",
+    "installplans.operators.coreos.com",
+    "operatorgroups.operators.coreos.com",
+    "catalogsources.operators.coreos.com",
+)
 
 
 def teardown(
     ctx: AppContext,
     *,
     namespace: Optional[str] = None,
-    which: Optional[Callable[[str], Optional[str]]] = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> bool:
     """Ports ``_clean_operator``'s deletion half.
@@ -941,37 +948,13 @@ def teardown(
     namespace termination. Bash waits 3 seconds for the operator to reconcile
     that patch before deleting the CR, and so does this.
     """
-    import shutil
-
     from aap_demo.exec import kubectl
-    from aap_demo.exec import operator_sdk as sdk_mod
 
-    resolve = which if which is not None else shutil.which
     ns = namespace or ctx.namespace
 
     if not kubectl.exists(ctx.runner, "namespace", ns):
         ctx.console.out(f"Namespace {ns} not found - nothing to clean")
         return False
-
-    if resolve("operator-sdk") is not None:
-        ctx.console.step("Cleaning up OLM")
-        ctx.console.progress("Cleaning up OLM resources")
-        sdk_mod.cleanup(ctx, OPERATOR_PACKAGE, ns)
-        # `operator-sdk cleanup` scales OLM's own deployments down on some
-        # versions; bash scales them straight back up.
-        ctx.runner.run(
-            [
-                "kubectl",
-                "scale",
-                "deploy",
-                "catalog-operator",
-                "olm-operator",
-                "-n",
-                "olm",
-                "--replicas=1",
-            ]
-        )
-        ctx.console.checkpoint("OLM resources cleaned up")
 
     listing = ctx.runner.run(["kubectl", "get", "aap", "-n", ns, "--no-headers", "-o", "name"])
     started_delete = False
@@ -1001,6 +984,15 @@ def teardown(
         kubectl.delete(ctx.runner, resource, "-n", ns, timeout="30s")
     if started_delete:
         ctx.console.checkpoint("AAP instance deleted")
+
+    # After the instance, so the operator is still running to act on the
+    # patch above and on its finalizers. The operator's CRDs stay; the CSV
+    # updates them on the next deploy. The same on every platform (ADR-049).
+    ctx.console.step("Cleaning up OLM")
+    ctx.console.progress("Cleaning up OLM resources")
+    for kind in OLM_KINDS:
+        kubectl.delete(ctx.runner, kind, "--all", "-n", ns, "--ignore-not-found")
+    ctx.console.checkpoint("OLM resources cleaned up")
 
     ctx.console.step("Deleting the namespace")
     ctx.console.progress(f"Deleting namespace {ns}")

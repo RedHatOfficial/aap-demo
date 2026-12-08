@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-from typing import Optional
 
 import pytest
 import yaml
@@ -25,13 +24,6 @@ class Clock:
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
-
-
-def _which(*present: str):
-    def which(name: str) -> Optional[str]:
-        return f"/usr/bin/{name}" if name in present else None
-
-    return which
 
 
 # ---------------------------------------------------------------------------
@@ -740,17 +732,12 @@ def test_teardown_strips_owner_references_before_deleting(app_ctx) -> None:
     """``blockOwnerDeletion: true`` deadlocks namespace termination otherwise."""
     runner = FakeRunner()
     runner.ok("kubectl get namespace")
-    runner.ok("operator-sdk cleanup")
-    runner.ok("kubectl scale deploy")
     runner.ok("kubectl get aap", stdout="ansibleautomationplatform.aap.ansible.com/aap\n")
     runner.ok("kubectl patch")
     runner.ok("kubectl delete")
     app_ctx.runner = runner
 
-    assert (
-        aap_mod.teardown(app_ctx, namespace=NS, which=_which("operator-sdk"), sleep=lambda _s: None)
-        is True
-    )
+    assert aap_mod.teardown(app_ctx, namespace=NS, sleep=lambda _s: None) is True
 
     patch = runner.index_of("kubectl patch")
     delete_cr = runner.index_of(
@@ -761,34 +748,32 @@ def test_teardown_strips_owner_references_before_deleting(app_ctx) -> None:
     assert "remove_owner_references_from_children" in runner.calls[patch].argv[-1]
 
 
-def test_teardown_scales_olm_back_up_after_the_sdk_cleanup(app_ctx) -> None:
+def test_teardown_removes_the_olm_objects_after_the_instance(app_ctx) -> None:
+    """The operator must still run to act on the patch and its finalizers (ADR-049)."""
     runner = FakeRunner()
     runner.ok("kubectl get namespace")
-    runner.ok("operator-sdk cleanup")
-    runner.ok("kubectl scale deploy")
-    runner.ok("kubectl get aap", stdout="")
-    runner.ok("kubectl delete namespace")
+    runner.ok("kubectl get aap", stdout="ansibleautomationplatform.aap.ansible.com/aap\n")
+    runner.ok("kubectl patch")
+    runner.ok("kubectl delete")
     app_ctx.runner = runner
 
-    aap_mod.teardown(app_ctx, namespace=NS, which=_which("operator-sdk"), sleep=lambda _s: None)
-    assert runner.called("kubectl scale deploy catalog-operator olm-operator -n olm --replicas=1")
+    aap_mod.teardown(app_ctx, namespace=NS, sleep=lambda _s: None)
 
-
-def test_teardown_without_operator_sdk_skips_the_olm_cleanup(app_ctx) -> None:
-    runner = FakeRunner()
-    runner.ok("kubectl get namespace")
-    runner.ok("kubectl get aap", stdout="")
-    runner.ok("kubectl delete namespace")
-    app_ctx.runner = runner
-
-    aap_mod.teardown(app_ctx, namespace=NS, which=_which(), sleep=lambda _s: None)
+    delete_cr = runner.index_of(
+        ["kubectl", "delete", "ansibleautomationplatform.aap.ansible.com/aap"]
+    )
+    delete_ns = runner.index_of("kubectl delete namespace")
+    for kind in aap_mod.OLM_KINDS:
+        index = runner.index_of(["kubectl", "delete", kind, "--all", "-n", NS])
+        assert delete_cr < index < delete_ns
     assert not runner.called("operator-sdk")
+    assert not runner.called("kubectl delete crd")
 
 
 def test_teardown_on_a_missing_namespace_is_a_no_op(app_ctx) -> None:
     runner = FakeRunner().fail("kubectl get namespace")
     app_ctx.runner = runner
-    assert aap_mod.teardown(app_ctx, namespace=NS, which=_which()) is False
+    assert aap_mod.teardown(app_ctx, namespace=NS) is False
     assert "nothing to clean" in app_ctx.console.stdout
     assert not runner.called("kubectl delete")
 

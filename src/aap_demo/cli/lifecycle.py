@@ -157,11 +157,12 @@ def _clean(ctx: AppContext, *, wait: Callable[[float], None] = None) -> None:  #
     ctx.console.out("")
     prompts.timed_continue(ctx.console, seconds=CLEAN_CONFIRM_SECONDS, quiet=ctx.quiet, wait=wait)
 
-    import shutil
-
-    steps = ["Deleting the AAP instance", "Deleting the namespace", "Pruning unused images"]
-    if shutil.which("operator-sdk") is not None:
-        steps.insert(0, "Cleaning up OLM")
+    steps = [
+        "Deleting the AAP instance",
+        "Cleaning up OLM",
+        "Deleting the namespace",
+        "Pruning unused images",
+    ]
     ctx.console.tasks(steps)
     if not aap_mod.teardown(ctx, namespace=ns):
         return

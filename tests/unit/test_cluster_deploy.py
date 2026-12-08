@@ -48,7 +48,7 @@ def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     secret.write_text("{}")
     app_ctx.config.set("deploy.pull_secret_path", str(secret))
     app_ctx.env = {"HOME": str(tmp_path), "AAP_OCP_VERSION": "4.20"}
-    monkeypatch.setattr("shutil.which", _which("kubectl", "oc", "operator-sdk"))
+    monkeypatch.setattr("shutil.which", _which("kubectl", "oc"))
 
     runner = FakeRunner()
     # Specific rules first: FakeRunner matches in registration order, so the
@@ -90,7 +90,8 @@ def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     # Real kubectl writes "No resources found" to *stderr*; stdout is empty.
     runner.ok("kubectl get aap", stdout="")
     runner.ok(["kubectl", "get", "crd"])
-    runner.ok("operator-sdk olm status")
+    # OLM is present and not ours to finish, so the install step is skipped.
+    runner.fail(["kubectl", "get", "namespace", "olm"])
     runner.ok("crc status")
     runner.ok("kubectl get namespace")
     runner.ok("kubectl get daemonset", stdout="1")
@@ -697,6 +698,8 @@ def test_clean_confirms_then_tears_down(app_ctx, monkeypatch, tmp_path) -> None:
     assert "DESTRUCTIVE OPERATION" in app_ctx.console.stdout
     assert "    - aap" in app_ctx.console.stdout
     assert runner.called("kubectl delete namespace")
+    # Without operator-sdk on PATH too (ADR-049).
+    assert runner.called("kubectl delete subscriptions.operators.coreos.com --all -n aap-operator")
 
 
 def test_clean_skips_the_confirmation_when_quiet(app_ctx, monkeypatch, tmp_path) -> None:
