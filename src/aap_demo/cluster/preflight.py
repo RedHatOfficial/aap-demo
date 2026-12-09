@@ -74,9 +74,7 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
   install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
   export PATH="$HOME/.local/bin:$PATH"""
     else:
-        commands = (
-            f"  Unsupported platform: {name}. Use the official installation options below."
-        )
+        commands = f"  Unsupported platform: {name}. Use the official installation options below."
 
     return (
         "Install kubectl, then run aap-demo again.\n"

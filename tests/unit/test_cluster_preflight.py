@@ -42,9 +42,7 @@ def test_missing_kubectl_is_a_prerequisite_error(app_ctx: AppContext) -> None:
         ("Windows", "winget install --id Kubernetes.kubectl -e"),
     ],
 )
-def test_missing_kubectl_hint_has_platform_install_instructions(
-    system: str, expected: str
-) -> None:
+def test_missing_kubectl_hint_has_platform_install_instructions(system: str, expected: str) -> None:
     hint = preflight.kubectl_install_hint(system)
 
     assert expected in hint
