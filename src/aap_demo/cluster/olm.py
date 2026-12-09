@@ -56,7 +56,7 @@ SUBSCRIPTION_CRD = "subscriptions.operators.coreos.com"
 OLM_NAMESPACE = "olm"
 OPERATORS_NAMESPACE = "operators"
 OLM_RELEASE_URL = (
-    "https://github.com/operator-framework/operator-lifecycle-manager/releases/latest/download"
+    "https://github.com/operator-framework/operator-lifecycle-manager/releases/download/v0.28.0"
 )
 #: Ships with upstream OLM and cannot start on MicroShift, so bash removes it.
 OPERATORHUB_CATALOG = "operatorhubio-catalog"

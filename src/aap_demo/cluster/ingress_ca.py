@@ -57,7 +57,7 @@ def fingerprint(pem: str) -> str:
 
 
 def _enabled(ctx: AppContext) -> bool:
-    return bool(ctx.config.get("trust.install_ca", True))
+    return bool(ctx.config.get("trust.install_ca", False))
 
 
 def fetch_cluster_ca(ctx: AppContext) -> Optional[str]:
@@ -310,7 +310,7 @@ def _linux_trust_complete(ctx: AppContext, path: Path, *, system: str) -> bool:
     return not _nss_databases(ctx)
 
 
-def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
+def install(ctx: AppContext, *, system: Optional[str] = None, force: bool = True) -> bool:
     """Import the cluster ingress CA into the OS trust store.
 
     The CA is the one CRC already issued for the router. Bash deploy trusts
@@ -320,7 +320,7 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
     Returns True when that CA is trusted. A missing router secret is quiet:
     create can run this before ingress exists, and deploy will try again.
     """
-    if not _enabled(ctx):
+    if not force and not _enabled(ctx):
         return False
     pem = fetch_cluster_ca(ctx)
     if pem is None:

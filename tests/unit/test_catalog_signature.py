@@ -317,6 +317,25 @@ def test_startup_probe_recovery_includes_catalog_update_pods(app_ctx) -> None:
     assert "k8s.ovn.org/pod-networks" not in replaced["metadata"].get("annotations", {})
 
 
+def test_startup_probe_recovery_skips_containers_without_a_probe(app_ctx) -> None:
+    pod = {
+        "metadata": {
+            "name": "redhat-operators",
+            "labels": {"olm.catalogSource": cs.CATALOG_NAME},
+        },
+        "spec": {"containers": [{"name": "registry-server"}]},
+        "status": {
+            "conditions": [{"type": "Ready", "status": "False"}],
+            "containerStatuses": [{"name": "registry-server", "restartCount": 2}],
+        },
+    }
+    runner = FakeRunner().ok("kubectl get pods", stdout=json.dumps({"items": [pod]}))
+    app_ctx.runner = runner
+
+    assert cs.extend_catalog_startup_probe(app_ctx, NS, catalog_name=cs.CATALOG_NAME) is False
+    assert not runner.called("kubectl replace")
+
+
 def test_catalog_ready_immediately(app_ctx) -> None:
     clock = Clock()
     app_ctx.runner = _catalog_runner(["READY"])

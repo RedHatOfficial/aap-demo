@@ -177,6 +177,11 @@ def test_windows_installs_olm_from_manifests_without_operator_sdk(app_ctx) -> No
     assert not runner.called("operator-sdk")
 
 
+def test_olm_manifest_source_is_version_pinned() -> None:
+    assert "/latest/" not in olm.OLM_RELEASE_URL
+    assert "/download/v" in olm.OLM_RELEASE_URL
+
+
 def test_windows_existing_crd_with_missing_controller_retries_manifests(
     app_ctx, monkeypatch
 ) -> None:

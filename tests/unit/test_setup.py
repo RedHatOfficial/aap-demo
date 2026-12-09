@@ -17,6 +17,12 @@ def test_python_setup_module_is_available() -> None:
     assert importlib.util.find_spec("aap_demo.setup") is not None
 
 
+def test_bootstrap_uses_pinned_package_specs() -> None:
+    setup = pytest.importorskip("aap_demo.setup")
+    assert setup.PIPX_SPEC == "pipx==1.7.1"
+    assert setup.PACKAGE_SPEC == "aap-demo==2.0.0rc3"
+
+
 def _manager(
     tmp_path: Path,
     *,
@@ -65,7 +71,15 @@ def test_install_uses_pipx_for_aap_demo_and_registers_v1(tmp_path: Path) -> None
     manager.install()
 
     assert calls == [
-        ["python.exe", "-m", "pip", "install", "--user", "pipx", "--disable-pip-version-check"],
+        [
+            "python.exe",
+            "-m",
+            "pip",
+            "install",
+            "--user",
+            "pipx==1.7.1",
+            "--disable-pip-version-check",
+        ],
         ["python.exe", "-m", "pipx", "environment", "--value", "PIPX_BIN_DIR"],
         ["python.exe", "-m", "pipx", "list", "--json"],
         [
@@ -75,7 +89,7 @@ def test_install_uses_pipx_for_aap_demo_and_registers_v1(tmp_path: Path) -> None
             "install",
             "--python",
             "python.exe",
-            "aap-demo",
+            "aap-demo==2.0.0rc3",
         ],
     ]
     assert (manager.bin_dir / "aap-demo-v1.cmd").is_file()
@@ -135,7 +149,7 @@ def test_install_upgrades_existing_python_package_through_pipx(tmp_path: Path) -
     assert calls == [
         ["C:/pipx.exe", "environment", "--value", "PIPX_BIN_DIR"],
         ["C:/pipx.exe", "list", "--json"],
-        ["C:/pipx.exe", "upgrade", "aap-demo"],
+        ["C:/pipx.exe", "upgrade", "aap-demo==2.0.0rc3"],
     ]
 
 
@@ -192,7 +206,7 @@ def test_install_refreshes_path_after_winget_installs_oc(tmp_path: Path) -> None
         "install",
         "--python",
         "python.exe",
-        "aap-demo",
+        "aap-demo==2.0.0rc3",
     ]
 
 
@@ -277,6 +291,7 @@ def test_uninstall_preserves_pull_secret_and_removes_only_owned_path(tmp_path: P
     )
     manager.bin_dir.mkdir(parents=True)
     manager.config_dir.mkdir(parents=True)
+    manager.pipx_owned_marker.write_text("aap-demo", encoding="ascii")
     pull_secret = manager.config_dir / "pull-secret.txt"
     pull_secret.write_text("preserve", encoding="utf-8")
     (manager.config_dir / "local-bin-path-added").write_text("added", encoding="ascii")
@@ -316,6 +331,43 @@ def test_uninstall_is_idempotent_when_pipx_has_no_app(tmp_path: Path) -> None:
         ["C:/pipx.exe", "environment", "--value", "PIPX_BIN_DIR"],
         ["C:/pipx.exe", "list", "--json"],
     ]
+
+
+def test_uninstall_preserves_user_managed_pipx_app(tmp_path: Path) -> None:
+    calls = []
+
+    def run(argv, **_kwargs):
+        calls.append(list(argv))
+        output = (
+            '{"venvs":{"aap-demo":{"metadata":{"main_package":{"package":"aap-demo"}}}}}'
+            if argv[-2:] == ["list", "--json"]
+            else ""
+        )
+        return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+    manager = _manager(
+        tmp_path,
+        run=run,
+        which=lambda name: "C:/pipx.exe" if name == "pipx" else None,
+    )
+
+    manager._uninstall_python_cli()
+
+    assert calls == [
+        ["C:/pipx.exe", "environment", "--value", "PIPX_BIN_DIR"],
+        ["C:/pipx.exe", "list", "--json"],
+    ]
+
+
+def test_windows_oc_satisfies_kubectl_prerequisite(tmp_path: Path) -> None:
+    setup = pytest.importorskip("aap_demo.setup")
+    manager = _manager(
+        tmp_path,
+        which=lambda name: "C:/oc.exe" if name == "oc" else None,
+    )
+
+    with patch.object(setup.os, "name", "nt"):
+        assert manager._has_kubectl_client() is True
 
 
 def test_uninstall_removes_the_path_entry_owned_by_the_previous_pipx_location(
@@ -360,6 +412,7 @@ def test_rollback_installs_v1_default_before_uninstalling_python(tmp_path: Path)
     )
     manager.bin_dir.mkdir(parents=True)
     manager.config_dir.mkdir(parents=True)
+    manager.pipx_owned_marker.write_text("aap-demo", encoding="ascii")
     (manager.config_dir / "repo-path").write_text(str(manager.repo_root), encoding="utf-8")
     (manager.bin_dir / "aap-demo.exe").write_text("pipx shim", encoding="utf-8")
 

@@ -1062,6 +1062,7 @@ def test_create_checks_health_after_ingress_trust(app_ctx, tmp_path, monkeypatch
     from aap_demo.infra import crc
 
     _prepare(app_ctx, tmp_path, first_status='{"crcStatus":"Unknown"}')
+    app_ctx.config.set("trust.install_ca", True)
     events = []
     monkeypatch.setattr(ingress_ca, "install", lambda ctx, **_kw: events.append("trust") or True)
 
@@ -1118,6 +1119,8 @@ def test_create_bounds_setup_timeouts_with_diagnostics(app_ctx, tmp_path, monkey
     from aap_demo.cluster import ingress_ca
 
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus":"Unknown"}')
+    if step == "trust":
+        app_ctx.config.set("trust.install_ca", True)
 
     def stalled(ctx, **kwargs):
         ctx.runner.run(["kubectl", "get", "stalled"])

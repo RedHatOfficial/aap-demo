@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Callable, List, Optional, Sequence, cast
 
 PACKAGE = "aap-demo"
+PIPX_SPEC = "pipx==1.7.1"
+PACKAGE_SPEC = "aap-demo==2.0.0rc3"
 OC_PACKAGE_ID = "RedHat.OpenShift-Client"
 KUBECTL_PACKAGE_ID = "Kubernetes.kubectl"
 SETUP_COMMAND_TIMEOUT_SECONDS = 900
@@ -66,6 +68,7 @@ class SetupManager:
             self.pipx_scripts_dir = Path(scripts) if scripts else None
         self.repo_marker = self.config_dir / "repo-path"
         self.path_entry_marker = self.config_dir / "local-bin-path-added"
+        self.pipx_owned_marker = self.config_dir / "pipx-owned"
         self._pipx_command: Optional[List[str]] = None
         self._pipx_installed_for_user = False
 
@@ -81,20 +84,24 @@ class SetupManager:
 
         self._install_winget_tool_if_available("oc", OC_PACKAGE_ID)
         self._install_winget_tool_if_available("kubectl", KUBECTL_PACKAGE_ID)
-        missing = [name for name in ("crc", "oc", "kubectl") if not self.which(name)]
+        missing = [name for name in ("crc", "oc") if not self.which(name)]
+        if not self._has_kubectl_client():
+            missing.append("kubectl")
         if missing:
             joined = ", ".join(missing)
             raise SetupError(
                 f"Missing required tools: {joined}. "
-                "Install OpenShift Local (crc), oc, and kubectl, then retry."
+                "Install OpenShift Local (crc), oc, and kubectl (or use oc on Windows), then retry."
             )
 
         self._ensure_pipx()
         self._refresh_pipx_bin_dir()
         if self._pipx_has_aap_demo():
-            self._run([*self._pipx(), "upgrade", PACKAGE])
+            self._run([*self._pipx(), "upgrade", PACKAGE_SPEC])
         else:
-            self._run([*self._pipx(), "install", "--python", self.python, PACKAGE])
+            self._run([*self._pipx(), "install", "--python", self.python, PACKAGE_SPEC])
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            self.pipx_owned_marker.write_text(PACKAGE, encoding="ascii")
 
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self.bin_dir.mkdir(parents=True, exist_ok=True)
@@ -168,6 +175,9 @@ class SetupManager:
         )
         self._refresh_path()
 
+    def _has_kubectl_client(self) -> bool:
+        return bool(self.which("kubectl")) or (os.name == "nt" and bool(self.which("oc")))
+
     def _refresh_path(self) -> None:
         """Expose PATH entries added by winget to this Python process."""
         if os.name != "nt":
@@ -217,7 +227,7 @@ class SetupManager:
                 "pip",
                 "install",
                 "--user",
-                "pipx",
+                PIPX_SPEC,
                 "--disable-pip-version-check",
             ]
         )
@@ -272,7 +282,10 @@ class SetupManager:
                 raise
         if not self._pipx_has_aap_demo():
             return
+        if not self.pipx_owned_marker.is_file():
+            return
         self._run([*self._pipx(), "uninstall", PACKAGE])
+        self.pipx_owned_marker.unlink(missing_ok=True)
         if self.python_shim.exists():
             raise SetupError("pipx did not remove the aap-demo launcher")
 

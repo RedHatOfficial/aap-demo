@@ -19,6 +19,10 @@ PEM_LEAF = ""
 PEM_CA = ""
 
 
+def test_automatic_ca_trust_is_opt_in(app_ctx: AppContext) -> None:
+    assert ingress_ca._enabled(app_ctx) is False
+
+
 def _cert(tmp_path: Path, name: str) -> str:
     cert = tmp_path / f"{name}.crt"
     key = tmp_path / f"{name}.key"
