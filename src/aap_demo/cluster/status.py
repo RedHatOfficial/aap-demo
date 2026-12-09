@@ -447,6 +447,17 @@ def gather(ctx: AppContext) -> StatusReport:
     if ao_credential:
         report.credentials.append(ao_credential)
 
+    if "monitoring" in addons_enabled:
+        from aap_demo.addons import monitoring
+
+        grafana = monitoring.grafana_credentials(ctx)
+        if grafana and monitoring.show_password(ctx):
+            report.credentials.append(
+                CredentialInfo(
+                    namespace=monitoring.NAMESPACE, username=grafana[0], password=grafana[1]
+                )
+            )
+
     report.addons = _addon_statuses(ctx, addons_enabled)
 
     return report

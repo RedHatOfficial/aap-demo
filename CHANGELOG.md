@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `aap-demo create` waits for the node to take pods before it installs metrics-server and NFS. On a
+  fresh VM the node stayed not-ready for about 10 minutes after the API answered, and create failed
+  with "nfs-server did not become ready".
 - `aap-demo deploy` installs OLM 0.28.0 from manifests that ship with aap-demo, the same way on
   macOS, Linux and Windows (ADR-049). It no longer downloads operator-sdk. `aap-demo clean` removes
   the operator's OLM objects with kubectl after the AAP instance.

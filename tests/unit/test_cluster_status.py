@@ -215,6 +215,27 @@ def test_gather_marks_monitoring_enabled_from_config(
     assert addon_names["monitoring"] is True
 
 
+def test_gather_lists_grafana_credentials_when_monitoring_enabled(
+    app_ctx: AppContext, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    _register_running_cluster(fake_runner)
+    app_ctx.env = {"HOME": str(tmp_path)}
+    app_ctx.env["AAP_MONITORING_SHOW_PASSWORD"] = "1"
+    app_ctx.config.data.setdefault("addons", {})["enabled"] = ["monitoring"]
+    state_dir = app_ctx.paths.addon_dir("monitoring")
+    state_dir.mkdir(parents=True)
+    (state_dir / "grafana-admin-password").write_text("grafana-pw\n", encoding="utf-8")
+
+    report = status_mod.gather(app_ctx)
+
+    assert any(
+        c.namespace == "aap-monitoring"
+        and c.username == "admin"
+        and c.password == "grafana-pw"  # pragma: allowlist secret
+        for c in report.credentials
+    )
+
+
 def test_gather_picks_up_vm_stats_when_ssh_key_present(
     app_ctx: AppContext, fake_runner: FakeRunner, tmp_path: Path
 ) -> None:

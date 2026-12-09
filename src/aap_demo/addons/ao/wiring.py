@@ -497,7 +497,10 @@ def _wire_llm(
 def wire_llm(ctx: AppContext, ao: AoClient) -> None:
     settings = llm_mod.settings(ctx)
     if settings.provider == "none":
-        ctx.console.info("Skipping AO LLM provider wiring (none selected)")
+        ctx.console.info(
+            "Skipping AO LLM provider wiring (none selected). Set "
+            "AO_LLM_PROVIDER=ollama or external and run aap-demo enable ao again to enable AI."
+        )
         return
     config = {
         "integration_type": "llm_provider",
