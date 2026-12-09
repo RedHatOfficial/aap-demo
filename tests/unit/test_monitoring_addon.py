@@ -14,6 +14,7 @@ from aap_demo.addons.monitoring import (
     NAMESPACE_UID,
     OWNERSHIP_TOKEN,
     OWNERSHIP_TOKEN_LABEL,
+    _documents,
     _gateway_ca,
 )
 from aap_demo.cli import observe
@@ -43,6 +44,37 @@ def _configure_monitoring_credentials(app_ctx) -> None:
         ["kubectl", "get", "secret", "router-ca"],
         stdout=json.dumps({"data": {"tls.crt": base64.b64encode(b"route-ca").decode()}}),
     )
+
+
+def _register_namespace_reads(app_ctx, *, terminating_polls: int | None) -> None:
+    """Owned namespace; gone after ``terminating_polls`` further reads (never if None)."""
+    owned = CompletedCommand(
+        argv=("kubectl", "get", "namespace", "aap-monitoring"),
+        returncode=0,
+        stdout=json.dumps(
+            {
+                "metadata": {
+                    "uid": "monitoring-uid",
+                    "labels": {
+                        "app.kubernetes.io/managed-by": "aap-demo-monitoring",
+                        OWNERSHIP_TOKEN_LABEL: "token",
+                    },
+                }
+            }
+        ),
+    )
+    gone = CompletedCommand(
+        argv=("kubectl", "get", "namespace", "aap-monitoring"), returncode=1, stderr="NotFound"
+    )
+    reads = {"count": 0}
+
+    def reply(_):
+        reads["count"] += 1
+        if terminating_polls is not None and reads["count"] > 1 + terminating_polls:
+            return gone
+        return owned
+
+    app_ctx.runner.register(["kubectl", "get", "namespace", "aap-monitoring"], reply)
 
 
 def _register_ready_deployments(app_ctx) -> None:
@@ -179,6 +211,11 @@ def test_enable_applies_owned_monitoring_resources_and_saves_password(app_ctx) -
     if os.name != "nt":
         assert password.stat().st_mode & 0o777 == 0o600
     assert app_ctx.config.get("addons.enabled") == ["monitoring"]
+    assert "grafana_route: https://grafana.example.test" in app_ctx.console.stdout
+    assert "grafana_user: admin" in app_ctx.console.stdout
+    assert "grafana_password" not in app_ctx.console.stdout
+    assert str(password) in app_ctx.console.stdout
+    assert "prometheus" not in app_ctx.console.stdout
 
 
 def test_enable_requires_an_explicit_https_read_only_credential(app_ctx) -> None:
@@ -188,6 +225,35 @@ def test_enable_requires_an_explicit_https_read_only_credential(app_ctx) -> None
 
     with pytest.raises(AddonError, match="HTTPS Gateway credential"):
         get("monitoring").enable(app_ctx, argparse.Namespace(addon_args=[]))
+
+
+def test_documents_configure_a_read_only_gateway_token() -> None:
+    documents = _documents(
+        "grafana-password",
+        "",
+        "",
+        "https://aap.example.test",
+        "aap-operator",
+        "owner",
+        "",
+        gateway_token="read-token",
+    )
+
+    config = next(
+        item for item in documents if item.get("metadata", {}).get("name") == "json-exporter-config"
+    )
+    exporter = json.loads(config["data"]["config.yml"])
+    client_config = exporter["modules"]["aap_jobs"]["http_client_config"]
+    assert client_config["authorization"] == {
+        "type": "Bearer",
+        "credentials_file": "/etc/aap-monitoring/aap-token",
+    }
+    secret = next(
+        item
+        for item in documents
+        if item.get("metadata", {}).get("name") == "aap-gateway-credentials"
+    )
+    assert secret["stringData"] == {"password": "", "token": "read-token"}
 
 
 def test_enable_uses_configured_aap_namespace(app_ctx) -> None:
@@ -319,28 +385,17 @@ def test_enable_reuses_configured_pull_secret_for_monitoring_images(app_ctx, tmp
     assert "fixture" not in patch_call.argv[-1]
 
 
-def test_disable_deletes_only_owned_namespace(app_ctx) -> None:
+def test_disable_deletes_only_owned_namespace(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr("aap_demo.addons.monitoring.time.sleep", lambda _: None)
     addon = get("monitoring")
+    app_ctx.runner.fail(["kubectl", "get", "secret", "aap-monitoring-reader"], stderr="NotFound")
     app_ctx.config.set("addons.enabled", ["monitoring"])
     app_ctx.config.save()
     state_dir = app_ctx.paths.addon_dir("monitoring")
     state_dir.mkdir(parents=True)
     (state_dir / OWNERSHIP_TOKEN).write_text("token\n", encoding="utf-8")
     (state_dir / NAMESPACE_UID).write_text("monitoring-uid\n", encoding="utf-8")
-    app_ctx.runner.ok(
-        ["kubectl", "get", "namespace", "aap-monitoring"],
-        stdout=json.dumps(
-            {
-                "metadata": {
-                    "uid": "monitoring-uid",
-                    "labels": {
-                        "app.kubernetes.io/managed-by": "aap-demo-monitoring",
-                        OWNERSHIP_TOKEN_LABEL: "token",
-                    },
-                }
-            }
-        ),
-    )
+    _register_namespace_reads(app_ctx, terminating_polls=2)
     app_ctx.runner.ok(["kubectl", "delete", "--raw"])
 
     assert addon.disable(app_ctx, argparse.Namespace()) == 0
@@ -351,6 +406,32 @@ def test_disable_deletes_only_owned_namespace(app_ctx) -> None:
     assert delete_call.argv[-2:] == ("-f", "-")
     assert '"uid": "monitoring-uid"' in delete_call.input
     assert app_ctx.config.get("addons.enabled") == []
+    assert not state_dir.exists()
+    assert "Removing the aap-monitoring namespace" in app_ctx.console.stdout
+
+
+def test_disable_waits_and_keeps_state_while_namespace_terminates(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr("aap_demo.addons.monitoring.time.sleep", lambda _: None)
+    monkeypatch.setattr("aap_demo.addons.monitoring.NAMESPACE_DELETE_POLLS", 3)
+    app_ctx.config.set("addons.enabled", ["monitoring"])
+    app_ctx.config.save()
+    state_dir = app_ctx.paths.addon_dir("monitoring")
+    state_dir.mkdir(parents=True)
+    (state_dir / OWNERSHIP_TOKEN).write_text("token\n", encoding="utf-8")
+    (state_dir / NAMESPACE_UID).write_text("monitoring-uid\n", encoding="utf-8")
+    _register_namespace_reads(app_ctx, terminating_polls=None)
+    app_ctx.runner.ok(["kubectl", "delete", "--raw"])
+
+    monkeypatch.setattr("aap_demo.addons.monitoring.NAMESPACE_DELETE_NOTICE_POLLS", 1)
+    monkeypatch.setattr("aap_demo.addons.monitoring.NAMESPACE_DELETE_POLLS", 4)
+
+    with pytest.raises(AddonError, match="still terminating"):
+        get("monitoring").disable(app_ctx, argparse.Namespace())
+
+    assert "Still waiting for aap-monitoring to terminate" in app_ctx.console.stdout
+
+    assert (state_dir / OWNERSHIP_TOKEN).exists()
+    assert app_ctx.config.get("addons.enabled") == ["monitoring"]
 
 
 def test_disable_refuses_unowned_namespace(app_ctx) -> None:
@@ -372,6 +453,7 @@ def test_monitoring_rejects_unknown_population_action(app_ctx) -> None:
 
 def test_disable_is_safe_when_namespace_is_already_absent(app_ctx) -> None:
     app_ctx.runner.fail(["kubectl", "get", "namespace", "aap-monitoring"], stderr="NotFound")
+    app_ctx.runner.fail(["kubectl", "get", "secret", "aap-monitoring-reader"], stderr="NotFound")
 
     assert get("monitoring").disable(app_ctx, argparse.Namespace()) == 0
     assert not app_ctx.runner.called(["kubectl", "delete"])
@@ -425,9 +507,17 @@ def test_status_command_can_target_monitoring(app_ctx) -> None:
         ),
     )
 
+    state_dir = app_ctx.paths.addon_dir("monitoring")
+    state_dir.mkdir(parents=True)
+    (state_dir / "grafana-admin-password").write_text("grafana-pw\n", encoding="utf-8")
+
     assert observe.status(app_ctx, argparse.Namespace(addon="monitoring")) == 0
     assert "Monitoring status" in app_ctx.console.stdout
-    assert "grafana_route: grafana.example.test" in app_ctx.console.stdout
+    assert "grafana_route: https://grafana.example.test" in app_ctx.console.stdout
+    assert "grafana_user: admin" in app_ctx.console.stdout
+    assert "grafana-pw" not in app_ctx.console.stdout
+    assert "grafana-admin-password" in app_ctx.console.stdout
+    assert "prometheus" not in app_ctx.console.stdout
     assert "readiness: ready" in app_ctx.console.stdout
 
 

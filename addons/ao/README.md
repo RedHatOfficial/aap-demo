@@ -31,8 +31,8 @@ During an interactive `enable ao`, choose one of these LLM provider paths:
    install Ollama or pull models. `enable ao` checks that Ollama answers on
    `127.0.0.1:11434`, chooses one of the models you pulled (`OLLAMA_MODEL`, the
    saved choice, the only model, or a prompt), and checks from a pod that the
-   cluster reaches `192.168.127.254:11434` before installing AO. This remains
-   the default for `QUIET=true` and other non-interactive runs.
+   cluster reaches `192.168.127.254:11434` before installing AO. Set
+   `AO_LLM_PROVIDER=ollama` to select it explicitly.
 2. **External provider** — skips Ollama and prompts for an API key for an
    OpenAI-compatible endpoint, then prompts for the model. The default model
    is `gpt-6-luna`; press Enter to accept it. If `OPENAI_API_KEY` is already
@@ -41,6 +41,15 @@ During an interactive `enable ao`, choose one of these LLM provider paths:
 3. **None** — skips Ollama and LLM credential wiring. AO still installs, but
    agentic demos that require an LLM are unavailable until a provider is
    configured.
+
+When no provider is configured, interactive runs show these choices with **None**
+preselected. Non-interactive Python runs select and save **None** without
+prompting, so they do not fail because a host Ollama is unavailable. The choice
+is saved in `~/.config/aap-demo/config.yaml`; to change it, set
+`AO_LLM_PROVIDER` for one run or edit/remove `addons.options.ao.llm_provider`
+and run `aap-demo enable ao` again. A saved `ollama` choice remains intentional:
+if the host Ollama is unavailable, the command stops and explains how to switch
+providers instead of silently changing the saved configuration.
 
 Override the external provider defaults when enabling AO:
 

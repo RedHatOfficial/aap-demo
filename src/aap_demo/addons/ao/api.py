@@ -108,13 +108,21 @@ class Http:
         return Response(status=status, body=parsed)
 
 
-def aap_token(http: Http, route: str, password: str, *, description: str) -> str:
-    """A write-scoped AAP gateway token for one AO integration."""
-    basic = base64.b64encode(f"admin:{password}".encode()).decode()
+def aap_token(
+    http: Http,
+    route: str,
+    password: str,
+    *,
+    description: str,
+    scope: str = "write",
+    username: str = "admin",
+) -> str:
+    """Mint an AAP Gateway token for one integration, as ``username`` (default admin)."""
+    basic = base64.b64encode(f"{username}:{password}".encode()).decode()
     response = http.call(
         "POST",
         f"https://{route}/api/gateway/v1/tokens/",
-        body={"description": description, "scope": "write"},
+        body={"description": description, "scope": scope},
         headers={"Authorization": f"Basic {basic}"},
     )
     return response.field("token")

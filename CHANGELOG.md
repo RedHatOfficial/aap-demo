@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `aap-demo create` waits for the node to take pods before it installs metrics-server and NFS. On a
+  fresh VM the node stayed not-ready for about 10 minutes after the API answered, and create failed
+  with "nfs-server did not become ready".
 - `create`, `deploy`, `start`, `redeploy`, `redeploy-all`, `destroy`, `enable` and `disable` start
   with the aap-demo version, and errors end with it, including usage errors, so a pasted failure says
   which release hit it. The line goes to stderr and is skipped with `--quiet` and `--output json|yaml`.

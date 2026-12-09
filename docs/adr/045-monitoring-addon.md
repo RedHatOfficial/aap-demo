@@ -36,10 +36,14 @@ route is a JSON API rather than Prometheus text exposition, and its metrics API 
 accept a Gateway token as a Prometheus scrape credential. A direct ServiceMonitor against
 that route would therefore produce no useful AAP time series.
 
-The monitoring addon accepts a pre-provisioned least-privilege Gateway credential and an
-HTTPS Gateway endpoint. It does not copy or expose the AAP admin credential. TLS verification
-is provided by the normal cluster trust store; an HTTP endpoint or a missing credential is a
-configuration error.
+By default the monitoring addon provisions its own least-privilege credential: it uses the
+local AAP admin password once to create an `aap-monitoring-reader` Gateway user with the
+`Platform Auditor` role, mints a read-scoped Gateway token as that user, and stores only the
+token in a labelled Secret in the AAP namespace. The exporter uses Bearer authentication.
+For a real AAP cluster, `AAP_MONITORING_CREDENTIAL_SECRET` and `AAP_MONITORING_GATEWAY_URL`
+supply a pre-provisioned credential instead and skip provisioning. The admin credential is
+never copied into the addon or used by the exporter. TLS verification is provided by the
+normal cluster trust store; an HTTP endpoint is always a configuration error.
 
 ## Decision
 
@@ -154,9 +158,8 @@ ready or the Gateway API contract differs from the validated version.
 - Metrics endpoints and labels can vary across AAP versions, so dashboards require live
   validation and may need version-specific guards.
 - The adapter adds a second authentication and API-compatibility boundary that must be
-  monitored. The first Python slice reuses the existing local AAP admin credential because
-  that is the validated demo secret available in this repository; a scoped read-only
-  Gateway credential is a follow-up security improvement.
+  monitored. `disable` removes the auto-provisioned reader user and Secret; a user-supplied
+  Secret is never deleted.
 - The operator path adds CRDs and reconciliation behavior that must be cleaned up carefully.
 - Demo-data population uses AAP write operations and therefore needs strict ownership,
   idempotency, and cleanup tests.

@@ -29,6 +29,7 @@ def dependencies() -> List[str]:
 
 def prepare(ctx: AppContext) -> str:
     """Install AO's dependencies. Returns the pull secret path, or ""."""
+    llm.choose_provider(ctx)
     settings = llm.settings(ctx)
     if settings.provider == "ollama":
         host_ollama.prepare(ctx, settings.base_url)
