@@ -53,6 +53,11 @@ so a GitHub MCP integration or shared GitHub token is not required. Private
 repositories need explicit AAP credential and plaibook wiring; this addon does
 not copy local GitHub secrets into the cluster.
 
+AO deployment rollouts during post-install wiring share a 300-second deadline.
+Set `AO_ROLLOUT_TIMEOUT` to a positive number of seconds to adjust it. Missing
+optional AO deployments are skipped; a rollout failure for an existing
+deployment is reported as an error.
+
 The selected AO provider is honored by the PR workflow. Set
 `AO_LLM_PROVIDER=external`, `AO_LLM_BASE_URL`, and the normal AO API-key file
 to use another OpenAI-compatible provider; set `AO_LLM_MODEL` when you want a
@@ -137,8 +142,10 @@ publishes a compact structured review payload with Ansible `set_stats`, which
 AO exposes as the AAP node's `artifacts` output. A separate publication node
 consumes that payload and has its own retry policy, so a GitHub permission or
 transient API failure does not rerun the model review. There is no agentic
-normalizer or agentic verifier in the critical path, so an empty artifact is a
-hard bridge failure rather than a model interpretation problem.
+normalizer or agentic verifier in the critical path. If the bridge produces no
+target result, it still emits a blocked publication payload with its redacted
+diagnostic, so AO can publish a clear failure instead of failing to resolve the
+artifact.
 
 The addon warms the configured Ollama model on the host before publishing, and
 asks Ollama to keep it loaded for 30 minutes. Set `AO_PR_TESTING_WARM_MODEL=false`
