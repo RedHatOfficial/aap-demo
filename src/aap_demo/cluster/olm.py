@@ -41,7 +41,7 @@ import hashlib
 import re
 import time
 from importlib.resources import files
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 
 import yaml
 
@@ -68,6 +68,7 @@ OLM_APPLY_RETRY_SECONDS = 15
 OLM_READY_ATTEMPTS = 60
 OLM_READY_PAUSE_SECONDS = 10
 OLM_DEPLOYMENTS = ("olm-operator", "catalog-operator")
+CRD_ESTABLISHED_SECONDS = 120
 SUBSCRIPTION_CRD = "subscriptions.operators.coreos.com"
 OLM_NAMESPACE = "olm"
 OPERATORS_NAMESPACE = "operators"
@@ -172,6 +173,51 @@ def controller_documents() -> List[Dict[str, Any]]:
     return documents
 
 
+def crd_names() -> List[str]:
+    """Every CRD in the packaged ``crds.yaml``."""
+    return [
+        doc["metadata"]["name"]
+        for doc in yaml.safe_load_all(upstream_manifest("crds.yaml"))
+        if doc and doc.get("kind") == "CustomResourceDefinition"
+    ]
+
+
+def aap_olm_objects(namespace: str) -> List[Tuple[str, str]]:
+    """The OLM objects deploy creates for the AAP operator, as (resource, name).
+
+    The Subscription comes first, so OLM does not reinstall the CSV while
+    ``clean`` removes the rest. Its InstallPlans are owned by it and go with it.
+    """
+    return [
+        (SUBSCRIPTION_CRD, _load(data.OLM, "subscription.yaml")["metadata"]["name"]),
+        (
+            "catalogsources.operators.coreos.com",
+            _load(data.OLM, "catalogsource.yaml")["metadata"]["name"],
+        ),
+        ("operatorgroups.operators.coreos.com", f"{namespace}-og"),
+    ]
+
+
+def _wait_for_crds(ctx: AppContext) -> None:
+    """All of OLM's CRDs, not only the Subscription one, before its controllers start."""
+    waited = kubectl.run(
+        ctx.runner,
+        "wait",
+        "--for=condition=Established",
+        *(f"crd/{name}" for name in crd_names()),
+        f"--timeout={CRD_ESTABLISHED_SECONDS}s",
+    )
+    if not waited.ok:
+        raise AapDemoError(
+            f"OLM's CRDs were not established within {CRD_ESTABLISHED_SECONDS} seconds",
+            hint=(
+                f"{(waited.stderr or waited.stdout or '').strip()[-500:]}\n"
+                "Check them with: kubectl get crd | grep operators.coreos.com. "
+                "Then run aap-demo deploy again; it continues the install."
+            ).strip(),
+        )
+
+
 def _dump_all(documents: List[Dict[str, Any]]) -> str:
     return yaml.safe_dump_all(documents, sort_keys=False)
 
@@ -267,14 +313,7 @@ def ensure_installed(ctx: AppContext, *, sleep: Callable[[float], None] = time.s
     namespaces = [doc for doc in controllers if doc["kind"] == "Namespace"]
     _apply_olm(ctx, _dump_all(namespaces), "namespaces", sleep)
     _apply_olm(ctx, upstream_manifest("crds.yaml"), "CRDs", sleep)
-    kubectl.run(
-        ctx.runner,
-        "wait",
-        "--for=condition=Established",
-        "crd",
-        SUBSCRIPTION_CRD,
-        "--timeout=120s",
-    )
+    _wait_for_crds(ctx)
     _apply_olm(ctx, _dump_all(controllers), "controllers", sleep)
     _wait_ready(ctx, sleep)
     # Releases before this one installed OLM with operator-sdk, which created it.

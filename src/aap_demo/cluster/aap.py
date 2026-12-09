@@ -924,14 +924,27 @@ def wait_ready(
 # ---------------------------------------------------------------------------
 
 OPERATOR_PACKAGE = "ansible-automation-platform-operator"
-#: What OLM created for the operator in its namespace, removed by ``clean``.
-OLM_KINDS = (
-    "subscriptions.operators.coreos.com",
-    "clusterserviceversions.operators.coreos.com",
-    "installplans.operators.coreos.com",
-    "operatorgroups.operators.coreos.com",
-    "catalogsources.operators.coreos.com",
-)
+
+
+def _delete_aap_olm_objects(ctx: AppContext, ns: str) -> None:
+    """Only what deploy created for AAP; another operator in the namespace is left alone."""
+    from aap_demo.cluster import olm as olm_mod
+    from aap_demo.exec import kubectl
+
+    objects = olm_mod.aap_olm_objects(ns)
+    subscription = objects[0][1]
+    csv = kubectl.jsonpath(
+        ctx.runner,
+        olm_mod.SUBSCRIPTION_CRD,
+        subscription,
+        "-n",
+        ns,
+        path="{.status.installedCSV}",
+    )
+    if csv:
+        objects.insert(1, ("clusterserviceversions.operators.coreos.com", csv))
+    for resource, name in objects:
+        kubectl.delete(ctx.runner, resource, name, "-n", ns, "--ignore-not-found")
 
 
 def teardown(
@@ -990,8 +1003,7 @@ def teardown(
     # updates them on the next deploy. The same on every platform (ADR-049).
     ctx.console.step("Cleaning up OLM")
     ctx.console.progress("Cleaning up OLM resources")
-    for kind in OLM_KINDS:
-        kubectl.delete(ctx.runner, kind, "--all", "-n", ns, "--ignore-not-found")
+    _delete_aap_olm_objects(ctx, ns)
     ctx.console.checkpoint("OLM resources cleaned up")
 
     ctx.console.step("Deleting the namespace")

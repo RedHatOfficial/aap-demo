@@ -686,6 +686,7 @@ def test_clean_confirms_then_tears_down(app_ctx, monkeypatch, tmp_path) -> None:
     runner.ok("kubectl cluster-info", stdout="Kubernetes control plane is running at https://x")
     runner.ok("kubectl get aap", stdout="aap   Successful\n")
     runner.ok("kubectl get namespace")
+    runner.ok("kubectl get subscriptions.operators.coreos.com", stdout="")
     runner.ok("kubectl patch")
     runner.ok("kubectl delete")
     runner.ok("kubectl get pods")
@@ -699,7 +700,9 @@ def test_clean_confirms_then_tears_down(app_ctx, monkeypatch, tmp_path) -> None:
     assert "    - aap" in app_ctx.console.stdout
     assert runner.called("kubectl delete namespace")
     # Without operator-sdk on PATH too (ADR-049).
-    assert runner.called("kubectl delete subscriptions.operators.coreos.com --all -n aap-operator")
+    assert runner.called(
+        ["kubectl", "delete", "subscriptions.operators.coreos.com", "ansible-automation-platform"]
+    )
 
 
 def test_clean_skips_the_confirmation_when_quiet(app_ctx, monkeypatch, tmp_path) -> None:
@@ -711,6 +714,7 @@ def test_clean_skips_the_confirmation_when_quiet(app_ctx, monkeypatch, tmp_path)
     runner.ok("kubectl cluster-info")
     runner.ok("kubectl get aap", stdout="")
     runner.ok("kubectl get namespace")
+    runner.ok("kubectl get subscriptions.operators.coreos.com", stdout="")
     runner.ok("kubectl delete")
     runner.ok("kubectl get pods")
     app_ctx.runner = runner

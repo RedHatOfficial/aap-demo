@@ -732,6 +732,7 @@ def test_teardown_strips_owner_references_before_deleting(app_ctx) -> None:
     """``blockOwnerDeletion: true`` deadlocks namespace termination otherwise."""
     runner = FakeRunner()
     runner.ok("kubectl get namespace")
+    runner.ok("kubectl get subscriptions.operators.coreos.com", stdout="")
     runner.ok("kubectl get aap", stdout="ansibleautomationplatform.aap.ansible.com/aap\n")
     runner.ok("kubectl patch")
     runner.ok("kubectl delete")
@@ -753,6 +754,10 @@ def test_teardown_removes_the_olm_objects_after_the_instance(app_ctx) -> None:
     runner = FakeRunner()
     runner.ok("kubectl get namespace")
     runner.ok("kubectl get aap", stdout="ansibleautomationplatform.aap.ansible.com/aap\n")
+    runner.ok(
+        ["kubectl", "get", "subscriptions.operators.coreos.com", "ansible-automation-platform"],
+        stdout="aap-operator.v2.7.0",
+    )
     runner.ok("kubectl patch")
     runner.ok("kubectl delete")
     app_ctx.runner = runner
@@ -763,9 +768,18 @@ def test_teardown_removes_the_olm_objects_after_the_instance(app_ctx) -> None:
         ["kubectl", "delete", "ansibleautomationplatform.aap.ansible.com/aap"]
     )
     delete_ns = runner.index_of("kubectl delete namespace")
-    for kind in aap_mod.OLM_KINDS:
-        index = runner.index_of(["kubectl", "delete", kind, "--all", "-n", NS])
-        assert delete_cr < index < delete_ns
+    expected = [
+        ("subscriptions.operators.coreos.com", "ansible-automation-platform"),
+        ("clusterserviceversions.operators.coreos.com", "aap-operator.v2.7.0"),
+        ("catalogsources.operators.coreos.com", "redhat-operators"),
+        ("operatorgroups.operators.coreos.com", f"{NS}-og"),
+    ]
+    indexes = [
+        runner.index_of(["kubectl", "delete", kind, name, "-n", NS]) for kind, name in expected
+    ]
+    assert delete_cr < indexes[0] and indexes == sorted(indexes) and indexes[-1] < delete_ns
+    # Nothing by kind across the namespace: another operator there is left alone.
+    assert not any("--all" in c.argv for c in runner.calls if c.argv[:2] == ("kubectl", "delete"))
     assert not runner.called("operator-sdk")
     assert not runner.called("kubectl delete crd")
 

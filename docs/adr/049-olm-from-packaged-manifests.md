@@ -51,9 +51,10 @@ Windows:
    `src/aap_demo/data/olm/upstream/`. `cluster/olm.py` pins their SHA-256 values
    (`OLM_MANIFEST_SHA256`) and refuses a file that does not match.
 2. `kubectl apply --server-side` applies the `olm` and `operators` namespaces, labelled
-   `app.kubernetes.io/managed-by=aap-demo`, then the CRDs. It waits for the Subscription CRD to be
-   established, then applies the controllers. Server-side apply is needed because the CRDs are too
-   large for the client-side annotation.
+   `app.kubernetes.io/managed-by=aap-demo`, then the CRDs. It waits up to 2 minutes for all eight
+   CRDs to be established, and stops with kubectl's error if one is not, then applies the
+   controllers. Server-side apply is needed because the CRDs are too large for the client-side
+   annotation.
 3. The `operatorhubio-catalog` CatalogSource is left out of the applied manifest. It pulls
    `catalog:latest` and cannot start on MicroShift. The old delete stays, with `--ignore-not-found`,
    for clusters set up by earlier releases.
@@ -63,9 +64,11 @@ Windows:
    and `packageserver` never succeeded. That is an earlier install of ours that stopped part way,
    and it is applied again. The namespaces go first so the label is there even when the install
    stopped after the CRDs. An OLM without the label is never overwritten.
-6. `clean` deletes the operator's OLM objects (Subscription, CSV, InstallPlans, OperatorGroup and
-   CatalogSource) with kubectl, after the AAP instance, so the operator still runs to act on the
-   owner-reference patch and its finalizers. The operator's CRDs stay.
+6. `clean` deletes the OLM objects deploy created for AAP, by name: the `ansible-automation-platform`
+   Subscription, the CSV it installed, the `redhat-operators` CatalogSource and the `<namespace>-og`
+   OperatorGroup. InstallPlans are owned by the Subscription and go with it. Another operator in the
+   namespace is not touched. This runs after the AAP instance, so the operator still runs to act on
+   the owner-reference patch and its finalizers. The operator's CRDs stay.
 7. `src/aap_demo/exec/operator_sdk.py` is removed. The Python command no longer downloads or calls
    operator-sdk.
 
@@ -86,6 +89,10 @@ The bash command keeps `operator-sdk olm install` (ADR-005).
 ### Negative
 
 - **The package carries 109 KB of OLM manifests**, gzipped (1.1 MB unpacked).
+- **OLM's own permissions are broad.** `olm-operator-serviceaccount` is bound to a ClusterRole with
+  every verb, including `escalate` and `bind`, on every resource and non-resource URL. That is
+  upstream OLM's design: it creates the RBAC each operator asks for. The file is the one
+  `operator-sdk olm install` applied, so this is not new. Trimming it would break operator installs.
 - **We own the install steps** operator-sdk did for us: the apply order, the readiness check and
   the version bump.
 - **OLM 0.28.0 is from May 2024.** It stays until a newer one is tested with AAP.

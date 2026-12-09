@@ -128,6 +128,31 @@ def test_fresh_install_applies_crds_then_controllers_server_side(app_ctx) -> Non
     assert not runner.called("operator-sdk")
 
 
+def test_every_olm_crd_is_waited_for(app_ctx) -> None:
+    runner = _fresh_cluster(FakeRunner())
+    app_ctx.runner = runner
+
+    olm.ensure_installed(app_ctx, sleep=lambda _s: None)
+    wait = runner.calls[runner.index_of(["kubectl", "wait", "--for=condition=Established"])]
+    names = olm.crd_names()
+    assert len(names) == 8 and olm.SUBSCRIPTION_CRD in names
+    assert [a for a in wait.argv if a.startswith("crd/")] == [f"crd/{n}" for n in names]
+
+
+def test_crds_that_never_establish_stop_the_install(app_ctx) -> None:
+    runner = FakeRunner()
+    runner.fail(
+        ["kubectl", "wait", "--for=condition=Established"], stderr="timed out waiting for crd"
+    )
+    app_ctx.runner = _fresh_cluster(runner)
+
+    with pytest.raises(AapDemoError) as excinfo:
+        olm.ensure_installed(app_ctx, sleep=lambda _s: None)
+    assert "were not established" in excinfo.value.message
+    assert "timed out waiting for crd" in (excinfo.value.hint or "")
+    assert len(_applied(runner)) == 2  # namespaces and CRDs, never the controllers
+
+
 def test_an_install_that_stopped_part_way_is_applied_again(app_ctx) -> None:
     phases = iter(["Installing", "Succeeded"])
     runner = FakeRunner()
