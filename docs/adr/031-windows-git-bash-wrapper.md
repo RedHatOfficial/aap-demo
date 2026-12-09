@@ -1,12 +1,12 @@
 # ADR-031: Windows Git Bash Command Wrapper
 
-**Status**: Superseded by [ADR-046](046-python-cli-windows-default.md)
+**Status**: Superseded by [ADR-050](050-python-cli-windows-default.md)
 
 **Date**: 2026-09-30
 
 ## Context
 
-> Historical decision. ADR-046 replaces the all-command Git Bash wrapper with
+> Historical decision. ADR-050 replaces the all-command Git Bash wrapper with
 > Python v2 as the Windows default. Git Bash remains a dependency only for the
 > explicit `aap-demo-v1` command and Python addon handlers that call bundled
 > Bash scripts.

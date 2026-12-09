@@ -1,4 +1,4 @@
-# ADR-046: Python CLI as the Windows Default
+# ADR-050: Python CLI as the Windows Default
 
 **Status**: Accepted
 

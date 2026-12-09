@@ -1,6 +1,6 @@
 # ADR-010: Cross-Platform CLI (Bash and PowerShell)
 
-**Status**: Superseded by [ADR-046](046-python-cli-windows-default.md)
+**Status**: Superseded by [ADR-050](050-python-cli-windows-default.md)
 
 **Date**: 2026-06-15
 
@@ -9,8 +9,8 @@
 ## Context
 
 > Historical decision. The two-implementation Windows architecture below was
-> replaced by the Python-first Windows default in ADR-046. Keep this record for
-> the original cross-platform rationale; follow ADR-046 for current behavior.
+> replaced by the Python-first Windows default in ADR-050. Keep this record for
+> the original cross-platform rationale; follow ADR-050 for current behavior.
 
 aap-demo targets macOS and Linux (bash) and Windows (PowerShell). Windows lacks native bash,
 CRC uses Hyper-V, and path conventions differ (`%USERPROFILE%` vs `$HOME`).

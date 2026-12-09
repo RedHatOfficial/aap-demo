@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -53,7 +54,11 @@ def test_install_uses_pipx_for_aap_demo_and_registers_v1(tmp_path: Path) -> None
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     def which(name):
-        return {"crc": "C:/crc.exe", "oc": "C:/oc.exe"}.get(name)
+        return {
+            "crc": "C:/crc.exe",
+            "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
+        }.get(name)
 
     manager = _manager(tmp_path, run=run, which=which, set_user_path=path_values.append)
 
@@ -118,6 +123,7 @@ def test_install_upgrades_existing_python_package_through_pipx(tmp_path: Path) -
         which=lambda name: {
             "crc": "C:/crc.exe",
             "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
             "pipx": "C:/pipx.exe",
         }.get(name),
     )
@@ -164,6 +170,8 @@ def test_install_refreshes_path_after_winget_installs_oc(tmp_path: Path) -> None
             return "C:/winget.exe"
         if name == "oc" and state["oc_available"]:
             return "C:/oc.exe"
+        if name == "kubectl":
+            return "C:/kubectl.exe"
         return None
 
     manager = _manager(tmp_path, run=run, which=which)
@@ -186,6 +194,64 @@ def test_install_refreshes_path_after_winget_installs_oc(tmp_path: Path) -> None
         "python.exe",
         "aap-demo",
     ]
+
+
+def test_install_installs_kubectl_with_winget_when_missing(tmp_path: Path) -> None:
+    calls = []
+    state = {"kubectl_available": False, "path_refreshed": False}
+
+    def run(argv, **_kwargs):
+        calls.append(list(argv))
+        if "Kubernetes.kubectl" in argv:
+            state["kubectl_available"] = True
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def which(name):
+        tools = {"crc": "C:/crc.exe", "oc": "C:/oc.exe", "winget": "C:/winget.exe"}
+        if name == "kubectl" and state["kubectl_available"]:
+            return "C:/kubectl.exe"
+        return tools.get(name)
+
+    manager = _manager(tmp_path, run=run, which=which)
+
+    def refresh_path():
+        state["path_refreshed"] = True
+
+    manager._refresh_path = refresh_path
+    manager.install()
+
+    assert [
+        "C:/winget.exe",
+        "install",
+        "--id",
+        "Kubernetes.kubectl",
+        "-e",
+        "--source",
+        "winget",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ] in calls
+    assert state["path_refreshed"]
+    assert state["kubectl_available"]
+
+
+def test_timed_out_setup_command_raises_a_bounded_setup_error(tmp_path: Path) -> None:
+    setup = pytest.importorskip("aap_demo.setup")
+    observed = {}
+
+    def run(argv, **kwargs):
+        observed.update(kwargs)
+        raise subprocess.TimeoutExpired(argv, timeout=kwargs.get("timeout"))
+
+    manager = _manager(tmp_path, run=run)
+
+    with pytest.raises(setup.SetupError, match="timed out") as excinfo:
+        manager._run(["python.exe", "-m", "pip", "install", "pipx"])
+
+    assert isinstance(observed.get("timeout"), (int, float))
+    assert observed["timeout"] > 0
+    assert "python.exe -m pip install pipx" in str(excinfo.value)
 
 
 def test_uninstall_preserves_pull_secret_and_removes_only_owned_path(tmp_path: Path) -> None:
@@ -321,9 +387,12 @@ def test_install_uses_pipx_reported_bin_directory(tmp_path: Path) -> None:
     manager = _manager(
         tmp_path,
         run=run,
-        which=lambda name: {"crc": "C:/crc.exe", "oc": "C:/oc.exe", "pipx": "C:/pipx.exe"}.get(
-            name
-        ),
+        which=lambda name: {
+            "crc": "C:/crc.exe",
+            "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
+            "pipx": "C:/pipx.exe",
+        }.get(name),
     )
 
     manager.install()
@@ -343,6 +412,7 @@ def test_custom_pipx_bin_install_removes_old_default_wrappers(tmp_path: Path) ->
         which=lambda name: {
             "crc": "C:/crc.exe",
             "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
             "pipx": "C:/pipx.exe",
         }.get(name),
         user_path=f"C:\\Existing;{home_bin}",
@@ -371,7 +441,11 @@ def test_fresh_pipx_install_adds_python_scripts_path(tmp_path: Path) -> None:
     manager = _manager(
         tmp_path,
         run=lambda _argv, **_kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
-        which=lambda name: {"crc": "C:/crc.exe", "oc": "C:/oc.exe"}.get(name),
+        which=lambda name: {
+            "crc": "C:/crc.exe",
+            "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
+        }.get(name),
         set_user_path=user_paths.append,
         pipx_scripts_dir=user_scripts,
     )

@@ -19,6 +19,8 @@ from typing import Any, Callable, List, Optional, Sequence, cast
 
 PACKAGE = "aap-demo"
 OC_PACKAGE_ID = "RedHat.OpenShift-Client"
+KUBECTL_PACKAGE_ID = "Kubernetes.kubectl"
+SETUP_COMMAND_TIMEOUT_SECONDS = 900
 PULL_SECRET_URL = (
     "https://console.redhat.com/openshift/install/pull-secret"  # pragma: allowlist secret
 )
@@ -77,13 +79,14 @@ class SetupManager:
         if not script.is_file():
             raise SetupError(f"Run setup from the aap-demo repository (missing {script})")
 
-        self._install_oc_if_available()
-        missing = [name for name in ("crc", "oc") if not self.which(name)]
+        self._install_winget_tool_if_available("oc", OC_PACKAGE_ID)
+        self._install_winget_tool_if_available("kubectl", KUBECTL_PACKAGE_ID)
+        missing = [name for name in ("crc", "oc", "kubectl") if not self.which(name)]
         if missing:
             joined = ", ".join(missing)
             raise SetupError(
                 f"Missing required tools: {joined}. "
-                "Install OpenShift Local (crc) and oc, then retry."
+                "Install OpenShift Local (crc), oc, and kubectl, then retry."
             )
 
         self._ensure_pipx()
@@ -141,20 +144,20 @@ class SetupManager:
         self._ensure_launcher_path()
         self._info("Rolled back the default command to the registered Bash checkout")
 
-    def _install_oc_if_available(self) -> None:
-        if self.which("oc"):
-            self._info("oc already on PATH")
+    def _install_winget_tool_if_available(self, executable: str, package_id: str) -> None:
+        if self.which(executable):
+            self._info(f"{executable} already on PATH")
             return
         winget = self.which("winget")
         if not winget:
             return
-        self._info("Installing oc with winget")
+        self._info(f"Installing {executable} with winget")
         self._run(
             [
                 winget,
                 "install",
                 "--id",
-                OC_PACKAGE_ID,
+                package_id,
                 "-e",
                 "--source",
                 "winget",
@@ -275,7 +278,17 @@ class SetupManager:
 
     def _run(self, argv: Sequence[str], *, show_output: bool = True) -> subprocess.CompletedProcess:
         try:
-            result = self.run(list(argv), capture_output=True, text=True, check=False)
+            result = self.run(
+                list(argv),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=SETUP_COMMAND_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            timeout = exc.timeout or SETUP_COMMAND_TIMEOUT_SECONDS
+            command = " ".join(str(part) for part in argv)
+            raise SetupError(f"Command timed out after {timeout} seconds: {command}") from exc
         except OSError as exc:
             raise SetupError(f"Could not run {argv[0]}: {exc}") from exc
         if result.returncode:
