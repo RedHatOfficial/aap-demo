@@ -2,7 +2,7 @@
 
 **Status**: Accepted
 
-**Date**: 2026-11-11
+**Date**: 2026-11-11 (Updated: 2026-12-08, `crc setup -b`)
 
 **Authors**: aap-demo maintainers
 
@@ -112,7 +112,8 @@ profile.
 When the resolved version isn't the pinned CRC's own bundle (5.0.0 today, or an exact 4.x),
 `create` downloads the bundle for the host from
 `mirror.openshift.com/.../crc/bundles/microshift/<version>/`, verifies it, caches it under `~/.crc/cache`, and runs
-`crc start -b <file>`.
+`crc setup -b <file>` and `crc start -b <file>`. Plain `crc setup` would also download the bundle the
+pinned CRC ships (1.8 GB for 4.22.13), which this VM never uses. Given a local file, CRC extracts it instead.
 
 Verification, in order, stopping on the first failure:
 

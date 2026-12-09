@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import time
 from pathlib import Path
@@ -630,6 +631,21 @@ def host_network_access(ctx: AppContext) -> bool:
     return value not in {"0", "false", "no", "off"}
 
 
+_PLAIN_ARG = re.compile(r"[A-Za-z0-9_.:\\/=+-]+")
+
+
+def _shell_command(argv: List[str], *, windows: Optional[bool] = None) -> str:
+    """argv to paste into the user's shell.
+
+    On Windows anything but plain path characters is double-quoted: ``&``,
+    ``^`` and spaces are literal inside quotes in both cmd.exe and
+    PowerShell, and a Windows path cannot contain ``"``.
+    """
+    if not (os.name == "nt" if windows is None else windows):
+        return shlex.join(argv)
+    return " ".join(arg if _PLAIN_ARG.fullmatch(arg) else f'"{arg}"' for arg in argv)
+
+
 def create(
     ctx: AppContext,
     *,
@@ -808,7 +824,12 @@ def _create(
 
     if state == infra_crc.STATE_NOT_CREATED:
         ctx.console.progress("Running CRC setup...")
-        setup = ctx.runner.run(["crc", "setup"], sink=ctx.console.log_sink(verbose=ctx.verbose))
+        # Without -b, setup downloads the bundle this CRC ships even when create
+        # starts another one. A local file is extracted, not downloaded.
+        setup_argv = ["crc", "setup"]
+        if bundle_path is not None:
+            setup_argv += ["-b", str(bundle_path)]
+        setup = ctx.runner.run(setup_argv, sink=ctx.console.log_sink(verbose=ctx.verbose))
         if not setup.ok:
             release = infra_crc.managed_crc_release()
             raise AapDemoError(
@@ -817,8 +838,8 @@ def _create(
                     "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
                     "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
                     "ports without staying root. aap-demo does not grant that "
-                    "capability. Run `crc setup` in a terminal where sudo can "
-                    "prompt, then `aap-demo create` again. To keep an older CRC "
+                    f"capability. Run `{_shell_command(setup_argv)}` in a terminal where "
+                    "sudo can prompt, then `aap-demo create` again. To keep an older CRC "
                     "that is already installed, lower the MicroShift floor for "
                     "this command: CRC_VERSION=4.21 aap-demo create. That is the "
                     "same override `aap-demo deploy` accepts."
