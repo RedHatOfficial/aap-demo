@@ -53,6 +53,11 @@ so a GitHub MCP integration or shared GitHub token is not required. Private
 repositories need explicit AAP credential and plaibook wiring; this addon does
 not copy local GitHub secrets into the cluster.
 
+AO deployment rollouts during post-install wiring share a 300-second deadline.
+Set `AO_ROLLOUT_TIMEOUT` to a positive number of seconds to adjust it. Missing
+optional AO deployments are skipped; a rollout failure for an existing
+deployment is reported as an error.
+
 The selected AO provider is honored by the PR workflow. Set
 `AO_LLM_PROVIDER=external`, `AO_LLM_BASE_URL`, and the normal AO API-key file
 to use another OpenAI-compatible provider; set `AO_LLM_MODEL` when you want a

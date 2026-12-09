@@ -138,7 +138,7 @@ wire_aap_url_for_ao() {
 }
 
 wire_mcp_in_cluster_url() {
-  local svc="${1:-aap-mcp-server}"
+  local svc=aap-mcp-server
   local port
   port=$(kubectl get svc "$svc" -n "$NAMESPACE" \
     -o jsonpath='{.spec.ports[0].port}' 2>/dev/null || echo 8086)
@@ -162,7 +162,7 @@ wire_mcp_url_for_ao() {
     printf 'https://%s/mcp' "$host"
     return 0
   fi
-  wire_mcp_in_cluster_url aap-mcp-server
+  wire_mcp_in_cluster_url
 }
 
 wire_aap_admin_password() {
@@ -281,12 +281,33 @@ wire_ao_restart_remaining_ao_deployments() {
   done
 }
 
+wire_ao_rollout_timeout() {
+  local timeout="${AO_ROLLOUT_TIMEOUT:-300}"
+  if [[ ! "$timeout" =~ ^[0-9]+$ ]] || ((10#$timeout < 1)); then
+    wire_warn "AO_ROLLOUT_TIMEOUT must be a positive integer"
+    return 1
+  fi
+  printf '%s\n' "$((10#$timeout))"
+}
+
 wire_ao_wait_for_workload_rollout() {
-  local dep failed=0 rc
+  local dep failed=0 rc deadline="${1:-}" timeout remaining
+  if [ -z "$deadline" ]; then
+    timeout=$(wire_ao_rollout_timeout) || return 1
+    deadline=$((SECONDS + timeout))
+  fi
   for dep in automation-orchestrator-backend automation-orchestrator-worker \
     automation-orchestrator-background-worker; do
+    if ! kubectl get deployment "$dep" -n "$AO_NAMESPACE" >/dev/null 2>&1; then
+      wire_log "  Skipping ${dep} rollout; deployment not found"
+      continue
+    fi
+    remaining=$((deadline - SECONDS))
+    if [ "$remaining" -lt 1 ]; then
+      remaining=1
+    fi
     wire_log "  Waiting for ${dep} rollout..."
-    if kubectl rollout status "deployment/${dep}" -n "$AO_NAMESPACE" --timeout=300s; then
+    if kubectl rollout status "deployment/${dep}" -n "$AO_NAMESPACE" "--timeout=${remaining}s"; then
       wire_log "  ✓ ${dep} rollout complete"
     else
       rc=$?
@@ -328,7 +349,7 @@ wire_ao_host_aliases_current() {
 # resolve. Pin route hostnames to the ingress router in /etc/hosts so AO workers
 # do not depend on that rewrite (same pattern as the portal addon).
 wire_ao_route_host_aliases() {
-  local router_ip hosts_json dep patched=0 patch
+  local router_ip hosts_json dep patched=0 patch deadline="${1:-}"
 
   if ! wire_ao_deployed; then
     return 0
@@ -362,7 +383,7 @@ wire_ao_route_host_aliases() {
 
   if [ "$patched" -eq 1 ]; then
     wire_log "  Restarting AO backend/worker so route hostAliases take effect..."
-    if ! wire_ao_wait_for_workload_rollout; then
+    if ! wire_ao_wait_for_workload_rollout "$deadline"; then
       return 1
     fi
   fi
@@ -406,7 +427,7 @@ wire_restore_coredns_route_rewrite() {
 }
 
 wire_ao_network_access() {
-  local allowed_json host_count dep patched=0
+  local allowed_json host_count dep patched=0 timeout deadline
 
   if ! wire_ao_deployed || ! wire_aap_deployed; then
     return 0
@@ -417,15 +438,21 @@ wire_ao_network_access() {
     wire_warn "Could not build AO integration allow-list hostnames"
     return 1
   fi
+  timeout=$(wire_ao_rollout_timeout) || return 1
+  deadline=$((SECONDS + timeout))
 
   # Independent of the allow-list env: CoreDNS rewrite is wiped by MicroShift
   # even when APP_INTEGRATION_URL_ALLOWED_HOSTS is already correct.
-  if ! wire_ao_route_host_aliases; then
+  if ! wire_ao_route_host_aliases "$deadline"; then
     wire_warn "AO hostAliases could not be refreshed; continuing with integration allow-list setup"
   fi
 
   if wire_ao_network_access_current "$allowed_json"; then
     wire_log "  ✓ AO integration allow-list already configured"
+    if ! wire_ao_wait_for_workload_rollout "$((SECONDS + 5))"; then
+      wire_warn "AO integration allow-list is configured, but workloads are not healthy"
+      return 1
+    fi
     return 0
   fi
 
@@ -446,7 +473,7 @@ wire_ao_network_access() {
     return 1
   fi
 
-  if ! wire_ao_wait_for_workload_rollout; then
+  if ! wire_ao_wait_for_workload_rollout "$deadline"; then
     wire_warn "AO integration allow-list workloads did not all roll out successfully"
     return 1
   fi
