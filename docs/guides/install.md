@@ -30,6 +30,44 @@ pip install aap-demo
 uv tool install aap-demo
 ```
 
+## Install kubectl if it is missing
+
+The Python package installs the `aap-demo` command, but it does not install Kubernetes or OpenShift
+client binaries. If a command reports `kubectl not found`, install it and run the command again.
+
+On macOS with Homebrew:
+
+```bash
+brew install kubectl
+```
+
+On Windows with WinGet:
+
+```powershell
+winget install --id Kubernetes.kubectl -e
+```
+
+On Linux, the official download can be installed in your user bin directory:
+
+```bash
+KUBECTL_ARCH="$(uname -m)"
+case "$KUBECTL_ARCH" in
+  x86_64) KUBECTL_ARCH=amd64 ;;
+  aarch64|arm64) KUBECTL_ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $KUBECTL_ARCH"; exit 1 ;;
+esac
+KUBECTL_VERSION="$(curl -L -s https://dl.k8s.io/release/stable.txt)"
+curl -LO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
+install -Dm755 kubectl "$HOME/.local/bin/kubectl"
+rm kubectl
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+If you install it in `~/.local/bin`, add that directory to your shell startup file so it remains on
+`PATH` in new terminals. See the [official Kubernetes installation options](https://kubernetes.io/docs/tasks/tools/)
+for package-manager and other platform choices. The v2 command currently invokes `kubectl` directly;
+having only the OpenShift `oc` client is not sufficient.
+
 Until 2.0.0 is out, every published version is a release candidate, and these commands install the
 newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.
 To try a release candidate after that, name it, as in `pipx install 'aap-demo==2.1.0rc1'`.
