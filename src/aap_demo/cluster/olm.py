@@ -20,10 +20,10 @@ Two bash behaviors are preserved on purpose because they are *properties of
 the sed*, not accidents of it:
 
 * ``sed -e "s|namespace: aap|namespace: $NS|"`` on the Subscription has no
-  ``g`` and is case-sensitive, so it never touches ``sourceNamespace:``. The
-  YAML version sets ``metadata.namespace`` only, leaving ``sourceNamespace``
-  at its hardcoded ``aap-operator``. That is a latent bug for a non-default
-  namespace, but it is bash's behavior and fixing it is not in R6's brief.
+  ``g`` and is case-sensitive, so it never touched ``sourceNamespace:``, which
+  stayed ``aap-operator`` for any namespace. The port fixes that: the
+  Subscription points at the CatalogSource deploy creates in its own
+  namespace.
 * The OperatorGroup's ``s|- aap|- $NS|`` (no ``g``) rewrites the single
   ``targetNamespaces`` entry.
 
@@ -41,7 +41,7 @@ import hashlib
 import re
 import time
 from importlib.resources import files
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List
 
 import yaml
 
@@ -76,9 +76,18 @@ OPERATORS_NAMESPACE = "operators"
 #: MicroShift, so it is left out of the applied manifest.
 OPERATORHUB_CATALOG = "operatorhubio-catalog"
 #: Set on the ``olm`` and ``operators`` namespaces aap-demo creates, so an
-#: install of ours that stopped part way is told apart from anyone else's OLM.
+#: install of ours that stopped part way is told apart from anyone else's OLM,
+#: and on the AAP CatalogSource, OperatorGroup and Subscription, which
+#: ``clean`` deletes only when they carry it.
 MANAGED_BY_LABEL = "app.kubernetes.io/managed-by"
 MANAGED_BY = "aap-demo"
+MANAGED_SELECTOR = f"{MANAGED_BY_LABEL}={MANAGED_BY}"
+#: catalog-operator's image for ConfigMap catalogs. OLM 0.28.0 names it by the
+#: mutable ``latest`` tag; this is the digest that tag has had since 2023-09-05.
+CONFIGMAP_SERVER_IMAGE = (
+    "quay.io/operator-framework/configmap-operator-registry"
+    "@sha256:3e259e1e339ad9d388cb611745312ae1c0390c9338bfd6d9965811e1978d9d1c"
+)
 
 CSV_PREFIX = "aap-operator."
 #: ``for i in $(seq 1 60)`` at 10s — ten minutes.
@@ -103,6 +112,11 @@ def _dump(document: Dict[str, Any]) -> str:
     return yaml.safe_dump(document, sort_keys=False, default_flow_style=False)
 
 
+def _mark_ours(document: Dict[str, Any]) -> Dict[str, Any]:
+    document.setdefault("metadata", {}).setdefault("labels", {})[MANAGED_BY_LABEL] = MANAGED_BY
+    return document
+
+
 def render_catalogsource(namespace: str, ocp_version: str) -> str:
     """``sed -e s|redhat-operator-index:v[0-9.]*|…| -e s|namespace: aap-operator|…|``."""
     document = _load(data.OLM, "catalogsource.yaml")
@@ -110,7 +124,7 @@ def render_catalogsource(namespace: str, ocp_version: str) -> str:
     document["spec"]["image"] = _INDEX_TAG_RE.sub(
         f"redhat-operator-index:v{ocp_version}", document["spec"]["image"]
     )
-    return _dump(document)
+    return _dump(_mark_ours(document))
 
 
 def render_operatorgroup(namespace: str) -> str:
@@ -119,20 +133,21 @@ def render_operatorgroup(namespace: str) -> str:
     document["metadata"]["name"] = f"{namespace}-og"
     document["metadata"]["namespace"] = namespace
     document["spec"]["targetNamespaces"] = [namespace]
-    return _dump(document)
+    return _dump(_mark_ours(document))
 
 
 def render_subscription(namespace: str, channel: str) -> str:
-    """``sed -e s|namespace: aap|…| -e s|channel: stable-2.6|…|`` — with R6's fix.
+    """``sed -e s|namespace: aap|…| -e s|channel: stable-2.6|…|`` — with two fixes.
 
-    ``sourceNamespace`` is untouched, matching the non-global, case-sensitive
-    sed; ``spec.channel`` is set unconditionally, which the sed only *appeared*
-    to do (see the module docstring).
+    ``spec.channel`` is set unconditionally, which the sed only *appeared* to
+    do, and ``spec.sourceNamespace`` is the namespace the CatalogSource is
+    created in, which the sed never changed (see the module docstring).
     """
     document = _load(data.OLM, "subscription.yaml")
     document["metadata"]["namespace"] = namespace
     document["spec"]["channel"] = channel
-    return _dump(document)
+    document["spec"]["sourceNamespace"] = namespace
+    return _dump(_mark_ours(document))
 
 
 # ---------------------------------------------------------------------------
@@ -169,8 +184,20 @@ def controller_documents() -> List[Dict[str, Any]]:
             continue
         if doc.get("kind") == "Namespace":
             metadata.setdefault("labels", {})[MANAGED_BY_LABEL] = MANAGED_BY
+        if doc.get("kind") == "Deployment":
+            _pin_configmap_server_image(doc)
         documents.append(doc)
     return documents
+
+
+def _pin_configmap_server_image(deployment: Dict[str, Any]) -> None:
+    for container in deployment["spec"]["template"]["spec"]["containers"]:
+        container["args"] = [
+            f"--configmapServerImage={CONFIGMAP_SERVER_IMAGE}"
+            if str(arg).startswith("--configmapServerImage=")
+            else arg
+            for arg in container.get("args") or []
+        ]
 
 
 def crd_names() -> List[str]:
@@ -182,20 +209,14 @@ def crd_names() -> List[str]:
     ]
 
 
-def aap_olm_objects(namespace: str) -> List[Tuple[str, str]]:
-    """The OLM objects deploy creates for the AAP operator, as (resource, name).
-
-    The Subscription comes first, so OLM does not reinstall the CSV while
-    ``clean`` removes the rest. Its InstallPlans are owned by it and go with it.
-    """
-    return [
-        (SUBSCRIPTION_CRD, _load(data.OLM, "subscription.yaml")["metadata"]["name"]),
-        (
-            "catalogsources.operators.coreos.com",
-            _load(data.OLM, "catalogsource.yaml")["metadata"]["name"],
-        ),
-        ("operatorgroups.operators.coreos.com", f"{namespace}-og"),
-    ]
+#: What deploy creates for the AAP operator and ``clean`` removes, in order.
+#: The Subscription goes first so OLM does not reinstall the CSV meanwhile;
+#: its InstallPlans are owned by it and go with it.
+AAP_OLM_RESOURCES = (
+    SUBSCRIPTION_CRD,
+    "catalogsources.operators.coreos.com",
+    "operatorgroups.operators.coreos.com",
+)
 
 
 def _wait_for_crds(ctx: AppContext) -> None:

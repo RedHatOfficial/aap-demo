@@ -55,7 +55,10 @@ Windows:
    CRDs to be established, and stops with kubectl's error if one is not, then applies the
    controllers. Server-side apply is needed because the CRDs are too large for the client-side
    annotation.
-3. The `operatorhubio-catalog` CatalogSource is left out of the applied manifest. It pulls
+3. catalog-operator's `--configmapServerImage`, which OLM 0.28.0 names by the mutable
+   `configmap-operator-registry:latest` tag, is pinned to the digest that tag has had since
+   2023-09-05. Every other OLM image in the release is already pinned by digest.
+   The `operatorhubio-catalog` CatalogSource is left out of the applied manifest. It pulls
    `catalog:latest` and cannot start on MicroShift. The old delete stays, with `--ignore-not-found`,
    for clusters set up by earlier releases.
 4. Install finishes when `olm-operator` and `catalog-operator` are Available and the `packageserver`
@@ -64,11 +67,14 @@ Windows:
    and `packageserver` never succeeded. That is an earlier install of ours that stopped part way,
    and it is applied again. The namespaces go first so the label is there even when the install
    stopped after the CRDs. An OLM without the label is never overwritten.
-6. `clean` deletes the OLM objects deploy created for AAP, by name: the `ansible-automation-platform`
-   Subscription, the CSV it installed, the `redhat-operators` CatalogSource and the `<namespace>-og`
-   OperatorGroup. InstallPlans are owned by the Subscription and go with it. Another operator in the
-   namespace is not touched. This runs after the AAP instance, so the operator still runs to act on
-   the owner-reference patch and its finalizers. The operator's CRDs stay.
+6. Deploy labels the AAP CatalogSource, OperatorGroup and Subscription
+   `app.kubernetes.io/managed-by=aap-demo`, and the Subscription's `sourceNamespace` is the namespace
+   the CatalogSource is in. Bash left it at `aap-operator`, so a custom namespace pointed at another
+   namespace's catalog. `clean` deletes only objects with the label, plus the CSV their Subscription
+   installed. InstallPlans are owned by the Subscription and go with it. Another operator in the
+   namespace is not touched, and objects from releases before the label go with the namespace. This
+   runs after the AAP instance, so the operator still runs to act on the owner-reference patch and its
+   finalizers. The operator's CRDs stay.
 7. `src/aap_demo/exec/operator_sdk.py` is removed. The Python command no longer downloads or calls
    operator-sdk.
 

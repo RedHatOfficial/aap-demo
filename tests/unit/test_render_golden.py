@@ -35,6 +35,13 @@ def load_golden(name: str) -> Dict[str, Any]:
     return yaml.safe_load((GOLDEN / name).read_text(encoding="utf-8"))
 
 
+def ours(rendered: Dict[str, Any]) -> Dict[str, Any]:
+    """The rendered document without aap-demo's ownership label, which bash never set."""
+    labels = rendered["metadata"].pop("labels")
+    assert labels == {olm.MANAGED_BY_LABEL: olm.MANAGED_BY}
+    return rendered
+
+
 def load_golden_all(name: str) -> Any:
     return list(yaml.safe_load_all((GOLDEN / name).read_text(encoding="utf-8")))
 
@@ -47,7 +54,7 @@ def load_golden_all(name: str) -> Any:
 def test_catalogsource_matches_bash_sed() -> None:
     """bash: ``sed -e s|redhat-operator-index:v[0-9.]*|…v4.22| -e s|namespace: aap-operator|…|``."""
     rendered = yaml.safe_load(olm.render_catalogsource(NAMESPACE, "4.22"))
-    assert rendered == load_golden("catalogsource.aap-operator.4.22.yaml")
+    assert ours(rendered) == load_golden("catalogsource.aap-operator.4.22.yaml")
     assert rendered["spec"]["image"].endswith("redhat-operator-index:v4.22")
 
 
@@ -61,27 +68,26 @@ def test_catalogsource_rewrites_only_the_index_tag() -> None:
 def test_operatorgroup_matches_bash_sed() -> None:
     """bash: ``sed -e s|namespace: aap|…|g -e s|name: aap-og|…| -e s|- aap|…|``."""
     rendered = yaml.safe_load(olm.render_operatorgroup(NAMESPACE))
-    assert rendered == load_golden("operatorgroup.aap-operator.yaml")
+    assert ours(rendered) == load_golden("operatorgroup.aap-operator.yaml")
     assert rendered["metadata"]["name"] == "aap-operator-og"
     assert rendered["spec"]["targetNamespaces"] == [NAMESPACE]
 
 
 def test_subscription_matches_bash_sed_at_the_default_channel() -> None:
     rendered = yaml.safe_load(olm.render_subscription(NAMESPACE, "stable-2.7"))
-    assert rendered == load_golden("subscription.aap-operator.stable-2.7.yaml")
+    assert ours(rendered) == load_golden("subscription.aap-operator.stable-2.7.yaml")
 
 
-def test_subscription_leaves_source_namespace_alone() -> None:
-    """bash's ``s|namespace: aap|…|`` has no ``g`` and is case-sensitive.
-
-    ``sourceNamespace:`` therefore never matched, and it stays hardcoded to
-    ``aap-operator``. Reproduced rather than fixed: R6 sanctions exactly one
-    deliberate behavior change here (the channel), and quietly repointing the
-    Subscription's source would be a second one.
+def test_subscription_uses_the_catalog_in_its_own_namespace() -> None:
+    """bash's ``s|namespace: aap|…|`` never matched ``sourceNamespace:``, which stayed
+    ``aap-operator``. A custom namespace then pointed at another namespace's
+    catalog. The port sets it to the namespace deploy creates the catalog in.
     """
     rendered = yaml.safe_load(olm.render_subscription("custom-ns", "stable-2.7"))
+    catalog = yaml.safe_load(olm.render_catalogsource("custom-ns", "4.22"))
     assert rendered["metadata"]["namespace"] == "custom-ns"
-    assert rendered["spec"]["sourceNamespace"] == "aap-operator"
+    assert rendered["spec"]["sourceNamespace"] == "custom-ns"
+    assert rendered["spec"]["source"] == catalog["metadata"]["name"]
 
 
 def test_subscription_channel_substitution_is_fixed() -> None:
@@ -98,7 +104,7 @@ def test_subscription_channel_substitution_is_fixed() -> None:
         "fixture no longer demonstrates the bug — regenerate it from bash"
     )
 
-    rendered = yaml.safe_load(olm.render_subscription(NAMESPACE, "stable-2.6"))
+    rendered = ours(yaml.safe_load(olm.render_subscription(NAMESPACE, "stable-2.6")))
     assert rendered["spec"]["channel"] == "stable-2.6"
     # Everything *else* still matches what bash emitted.
     assert {k: v for k, v in rendered.items() if k != "spec"} == {

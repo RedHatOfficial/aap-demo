@@ -15,7 +15,7 @@ from typing import Optional
 import pytest
 
 from aap_demo.cli import lifecycle
-from aap_demo.cluster import coredns
+from aap_demo.cluster import coredns, olm
 from aap_demo.cluster import deploy as deploy_mod
 from aap_demo.core.errors import AapDemoError, ClusterUnreachableError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
@@ -701,7 +701,7 @@ def test_clean_confirms_then_tears_down(app_ctx, monkeypatch, tmp_path) -> None:
     assert runner.called("kubectl delete namespace")
     # Without operator-sdk on PATH too (ADR-049).
     assert runner.called(
-        ["kubectl", "delete", "subscriptions.operators.coreos.com", "ansible-automation-platform"]
+        ["kubectl", "delete", "subscriptions.operators.coreos.com", "-l", olm.MANAGED_SELECTOR]
     )
 
 

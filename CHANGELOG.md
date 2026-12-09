@@ -12,7 +12,8 @@
   `crc setup` too, so CRC no longer also downloads its own bundle (1.8 GB for 4.22.13).
 - `aap-demo deploy` installs OLM 0.28.0 from manifests that ship with aap-demo, the same way on
   macOS, Linux and Windows (ADR-049). It no longer downloads operator-sdk. `aap-demo clean` removes
-  the operator's OLM objects with kubectl after the AAP instance.
+  the AAP operator's OLM objects with kubectl after the AAP instance, only those deploy labelled as
+  aap-demo's. With a custom namespace, the Subscription now uses the catalog in that namespace.
 - `aap-demo update` runs when the configuration file has an error, so a release that does not know a
   setting saved by a newer one can still update itself (#394). That error now suggests `aap-demo update`.
 - AO's `ollama` provider now uses Ollama running on the host instead of an in-cluster pod (ADR-046).

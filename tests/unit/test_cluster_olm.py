@@ -65,6 +65,21 @@ def test_operatorhub_catalog_is_left_out_of_the_applied_manifest() -> None:
     )
 
 
+def test_the_configmap_registry_image_is_pinned_to_a_digest() -> None:
+    """OLM 0.28.0 names it by the mutable ``latest`` tag."""
+    assert "configmap-operator-registry:latest" in olm.upstream_manifest("olm.yaml")
+    args = [
+        arg
+        for doc in olm.controller_documents()
+        if doc["kind"] == "Deployment"
+        for container in doc["spec"]["template"]["spec"]["containers"]
+        for arg in container.get("args") or []
+    ]
+    assert f"--configmapServerImage={olm.CONFIGMAP_SERVER_IMAGE}" in args
+    assert "@sha256:" in olm.CONFIGMAP_SERVER_IMAGE
+    assert not any(":latest" in str(arg) for arg in args)
+
+
 def test_the_namespaces_we_create_carry_our_label() -> None:
     namespaces = [doc for doc in olm.controller_documents() if doc["kind"] == "Namespace"]
     assert sorted(doc["metadata"]["name"] for doc in namespaces) == ["olm", "operators"]

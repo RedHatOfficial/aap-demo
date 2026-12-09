@@ -927,24 +927,35 @@ OPERATOR_PACKAGE = "ansible-automation-platform-operator"
 
 
 def _delete_aap_olm_objects(ctx: AppContext, ns: str) -> None:
-    """Only what deploy created for AAP; another operator in the namespace is left alone."""
+    """Only the OLM objects deploy labelled as aap-demo's, and the CSV they installed.
+
+    Another operator's objects in the namespace are left alone. Objects from
+    releases before the label are removed with the namespace.
+    """
     from aap_demo.cluster import olm as olm_mod
     from aap_demo.exec import kubectl
 
-    objects = olm_mod.aap_olm_objects(ns)
-    subscription = objects[0][1]
-    csv = kubectl.jsonpath(
+    selector = ("-l", olm_mod.MANAGED_SELECTOR)
+    csvs = kubectl.jsonpath(
         ctx.runner,
         olm_mod.SUBSCRIPTION_CRD,
-        subscription,
+        *selector,
         "-n",
         ns,
-        path="{.status.installedCSV}",
-    )
-    if csv:
-        objects.insert(1, ("clusterserviceversions.operators.coreos.com", csv))
-    for resource, name in objects:
-        kubectl.delete(ctx.runner, resource, name, "-n", ns, "--ignore-not-found")
+        path="{.items[*].status.installedCSV}",
+    ).split()
+    kubectl.delete(ctx.runner, olm_mod.SUBSCRIPTION_CRD, *selector, "-n", ns, "--ignore-not-found")
+    for csv in csvs:
+        kubectl.delete(
+            ctx.runner,
+            "clusterserviceversions.operators.coreos.com",
+            csv,
+            "-n",
+            ns,
+            "--ignore-not-found",
+        )
+    for resource in olm_mod.AAP_OLM_RESOURCES[1:]:
+        kubectl.delete(ctx.runner, resource, *selector, "-n", ns, "--ignore-not-found")
 
 
 def teardown(

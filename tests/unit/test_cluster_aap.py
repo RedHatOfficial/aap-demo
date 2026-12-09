@@ -755,7 +755,7 @@ def test_teardown_removes_the_olm_objects_after_the_instance(app_ctx) -> None:
     runner.ok("kubectl get namespace")
     runner.ok("kubectl get aap", stdout="ansibleautomationplatform.aap.ansible.com/aap\n")
     runner.ok(
-        ["kubectl", "get", "subscriptions.operators.coreos.com", "ansible-automation-platform"],
+        ["kubectl", "get", "subscriptions.operators.coreos.com", "-l"],
         stdout="aap-operator.v2.7.0",
     )
     runner.ok("kubectl patch")
@@ -768,18 +768,20 @@ def test_teardown_removes_the_olm_objects_after_the_instance(app_ctx) -> None:
         ["kubectl", "delete", "ansibleautomationplatform.aap.ansible.com/aap"]
     )
     delete_ns = runner.index_of("kubectl delete namespace")
+    mine = ("-l", "app.kubernetes.io/managed-by=aap-demo", "-n", NS)
     expected = [
-        ("subscriptions.operators.coreos.com", "ansible-automation-platform"),
-        ("clusterserviceversions.operators.coreos.com", "aap-operator.v2.7.0"),
-        ("catalogsources.operators.coreos.com", "redhat-operators"),
-        ("operatorgroups.operators.coreos.com", f"{NS}-og"),
+        ["kubectl", "delete", "subscriptions.operators.coreos.com", *mine],
+        ["kubectl", "delete", "clusterserviceversions.operators.coreos.com", "aap-operator.v2.7.0"],
+        ["kubectl", "delete", "catalogsources.operators.coreos.com", *mine],
+        ["kubectl", "delete", "operatorgroups.operators.coreos.com", *mine],
     ]
-    indexes = [
-        runner.index_of(["kubectl", "delete", kind, name, "-n", NS]) for kind, name in expected
-    ]
+    indexes = [runner.index_of(argv) for argv in expected]
     assert delete_cr < indexes[0] and indexes == sorted(indexes) and indexes[-1] < delete_ns
-    # Nothing by kind across the namespace: another operator there is left alone.
-    assert not any("--all" in c.argv for c in runner.calls if c.argv[:2] == ("kubectl", "delete"))
+    # Only labelled objects, never a whole kind: another operator there is left alone.
+    deletes = [c.argv for c in runner.calls if c.argv[:2] == ("kubectl", "delete")]
+    assert not any("--all" in argv for argv in deletes)
+    olm_deletes = [a for a in deletes if a[2].endswith(".operators.coreos.com")]
+    assert all("-l" in a or a[2].startswith("clusterserviceversions") for a in olm_deletes)
     assert not runner.called("operator-sdk")
     assert not runner.called("kubectl delete crd")
 
