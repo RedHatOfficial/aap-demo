@@ -57,6 +57,13 @@ def test_linux_kubectl_hint_downloads_safely() -> None:
     assert "trap" in hint
 
 
+def test_linux_kubectl_hint_preserves_shell_syntax() -> None:
+    hint = preflight.kubectl_install_hint("Linux")
+
+    assert "--show-error \\\n    --output" in hint
+    assert 'export PATH="$HOME/.local/bin:$PATH"' in hint
+
+
 def test_unknown_platform_kubectl_hint_does_not_offer_linux_commands() -> None:
     hint = preflight.kubectl_install_hint("Plan9")
 

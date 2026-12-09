@@ -59,7 +59,7 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
     elif name == "Windows":
         commands = "  winget install --id Kubernetes.kubectl -e"
     elif name == "Linux":
-        commands = """  KUBECTL_ARCH="$(uname -m)"
+        commands = '''  KUBECTL_ARCH="$(uname -m)"
   case "$KUBECTL_ARCH" in
     x86_64) KUBECTL_ARCH=amd64 ;;
     aarch64|arm64) KUBECTL_ARCH=arm64 ;;
@@ -68,11 +68,11 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
   KUBECTL_VERSION="$(curl -L -s https://dl.k8s.io/release/stable.txt)"
   KUBECTL_TMP="$(mktemp -d)"
   trap 'rm -rf "$KUBECTL_TMP"' EXIT
-  curl --fail --location --silent --show-error \
-    --output "$KUBECTL_TMP/kubectl" \
+  curl --fail --location --silent --show-error \\
+    --output "$KUBECTL_TMP/kubectl" \\
     "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
   install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
-  export PATH="$HOME/.local/bin:$PATH"""
+  export PATH="$HOME/.local/bin:$PATH"'''
     else:
         commands = f"  Unsupported platform: {name}. Use the official installation options below."
 
