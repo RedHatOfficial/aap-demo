@@ -862,7 +862,7 @@ ensure_plaibook_job_template
 deploy_openshift_mcp
 grant_dev_read_access
 wire_restore_coredns_route_rewrite || warn 'CoreDNS route rewrite could not be refreshed'
-wire_ao_network_access || warn 'AO integration allow-list could not be refreshed'
+wire_ao_network_access || die 'AO integration allow-list could not be refreshed'
 allow_openshift_mcp_route
 AO_ACCESS_TOKEN=$(wire_ao_login_token)
 export AO_ACCESS_TOKEN

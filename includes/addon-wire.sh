@@ -162,7 +162,7 @@ wire_mcp_url_for_ao() {
     printf 'https://%s/mcp' "$host"
     return 0
   fi
-  wire_mcp_in_cluster_url
+  wire_mcp_in_cluster_url aap-mcp-server
 }
 
 wire_aap_admin_password() {
@@ -223,7 +223,13 @@ wire_ao_integration_allowed_hosts_json() {
     printf 'aap.%s.svc.cluster.local\n' "$NAMESPACE"
     printf 'aap-mcp-server.%s.svc.cluster.local\n' "$NAMESPACE"
     h=$(wire_mcp_route_host) && [ -n "$h" ] && printf '%s\n' "$h"
-    h=$(wire_ollama_allowed_host) && [ -n "$h" ] && printf '%s\n' "$h"
+    # Ollama is optional for AO wiring. A missing host must not fail the
+    # collector pipeline when the caller uses pipefail.
+    if h=$(wire_ollama_allowed_host); then
+      if [ -n "$h" ]; then
+        printf '%s\n' "$h"
+      fi
+    fi
   } | awk 'NF && !seen[$0]++' | jq -R . | jq -s -c .
 }
 
@@ -276,11 +282,19 @@ wire_ao_restart_remaining_ao_deployments() {
 }
 
 wire_ao_wait_for_workload_rollout() {
-  local dep
+  local dep failed=0 rc
   for dep in automation-orchestrator-backend automation-orchestrator-worker \
     automation-orchestrator-background-worker; do
-    kubectl rollout status "deployment/${dep}" -n "$AO_NAMESPACE" --timeout=300s >/dev/null 2>&1 || true
+    wire_log "  Waiting for ${dep} rollout..."
+    if kubectl rollout status "deployment/${dep}" -n "$AO_NAMESPACE" --timeout=300s; then
+      wire_log "  ✓ ${dep} rollout complete"
+    else
+      rc=$?
+      wire_warn "Rollout failed for ${dep} (kubectl exit ${rc})"
+      failed=1
+    fi
   done
+  return "$failed"
 }
 
 wire_ingress_router_ip() {
@@ -348,7 +362,9 @@ wire_ao_route_host_aliases() {
 
   if [ "$patched" -eq 1 ]; then
     wire_log "  Restarting AO backend/worker so route hostAliases take effect..."
-    wire_ao_wait_for_workload_rollout
+    if ! wire_ao_wait_for_workload_rollout; then
+      return 1
+    fi
   fi
   wire_log "  ✓ AO pods resolve route hosts via hostAliases (${router_ip})"
 }
@@ -404,7 +420,9 @@ wire_ao_network_access() {
 
   # Independent of the allow-list env: CoreDNS rewrite is wiped by MicroShift
   # even when APP_INTEGRATION_URL_ALLOWED_HOSTS is already correct.
-  wire_ao_route_host_aliases || true
+  if ! wire_ao_route_host_aliases; then
+    wire_warn "AO hostAliases could not be refreshed; continuing with integration allow-list setup"
+  fi
 
   if wire_ao_network_access_current "$allowed_json"; then
     wire_log "  ✓ AO integration allow-list already configured"
@@ -428,7 +446,10 @@ wire_ao_network_access() {
     return 1
   fi
 
-  wire_ao_wait_for_workload_rollout
+  if ! wire_ao_wait_for_workload_rollout; then
+    wire_warn "AO integration allow-list workloads did not all roll out successfully"
+    return 1
+  fi
   wire_ao_restart_remaining_ao_deployments
   host_count=$(echo "$allowed_json" | jq 'length' 2>/dev/null || echo "?")
   wire_log "  ✓ AO integration allow-list applied (${host_count} hostnames)"
