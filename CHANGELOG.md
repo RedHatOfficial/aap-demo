@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ao-pr-testing`: the plaibook review job failed on every run with "couldn't resolve module/action
+  'aknochow.cursor.bridge'", because the source was pinned to a September commit while the
+  `plaibook-ee:latest` image moved on. The source now follows plaibook's `main`, like the image, and
+  the job checks that the image has every collection the source needs before it runs the review.
 - `aap-demo create` waits for the node to take pods before it installs metrics-server and NFS. On a
   fresh VM the node stayed not-ready for about 10 minutes after the API answered, and create failed
   with "nfs-server did not become ready".

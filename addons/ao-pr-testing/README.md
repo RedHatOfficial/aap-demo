@@ -74,12 +74,10 @@ build:
     aap-demo enable ao-pr-testing
 
 The addon uses the upstream-maintained
-`ghcr.io/aknochow/plaibook-ee:latest` image. That image includes the pinned
-OpenShell, Claude, Gemini, OpenAI, Cursor, Kubernetes, and supporting Ansible
-collections required by the review. Upstream publishes `:main` and `:latest`
-from its main branch and publishes versioned release tags. For reproducible
-deployments, set `AO_PR_TESTING_EE_IMAGE` to an upstream release tag or digest.
-The local repository does not build or publish a replacement EE.
+`ghcr.io/aknochow/plaibook-ee:latest` image, pulled on every run. That image
+includes the Ansible collections the review calls. Upstream publishes `:main`
+and `:latest` from its main branch. The local repository does not build or
+publish a replacement EE.
 
 The bridge project and Job Template can also be overridden. The bridge project
 contains the playbook that fetches plaibook; the source variables select the
@@ -89,15 +87,26 @@ plaibook repository and branch:
     AO_PR_TESTING_PLAIBOOK_PROJECT_BRANCH=main \\
     AO_PR_TESTING_PLAIBOOK_PLAYBOOK=addons/ao-pr-testing/playbooks/plaibook-review-bridge.yml \\
     AO_PR_TESTING_PLAIBOOK_SOURCE_URL=https://github.com/aknochow/ansible-plaibook.git \\
-    AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH=b6cf163c427749074c56ea3e3850688a06c70274 \\
+    AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH=main \\
     AO_PR_TESTING_PLAIBOOK_JOB_TEMPLATE_NAME='example | PR Review' \\
     aap-demo enable ao-pr-testing
 
-The plaibook source defaults to the tested commit
-`b6cf163c427749074c56ea3e3850688a06c70274` rather than mutable `main`. This
-prevents an upstream change from silently changing or stalling the local
-workflow. Set `AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH=main` to deliberately test
-the latest source. The AAP Job Template has a 1800-second timeout by default;
+The image and the plaibook source both track plaibook's latest `main`, and
+neither should be pinned on its own. `review.yml` calls modules from the
+collections in the image, so a source that does not match the image can fail
+before the review starts. If you pin `AO_PR_TESTING_EE_IMAGE` to a release tag
+or digest, set `AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH` to the commit that image
+was built from.
+
+Before it runs the review, the bridge compares the collections the fetched
+source lists in `collections-requirements.yml` with the ones installed in the
+image. If any are missing, the job fails with one line naming them. That
+usually means a plaibook change merged and its image has not published yet, so
+rerun later. A planned follow-up has plaibook label `plaibook-ee` with the
+commit it was built from, so the bridge can fetch exactly that commit; that
+replaces the rerun advice.
+
+The AAP Job Template has a 1800-second timeout by default;
 override it with `AO_PR_TESTING_JOB_TIMEOUT` when testing a slower model or
 source revision.
 

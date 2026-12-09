@@ -53,6 +53,55 @@
         depth: 1
         force: true
 
+    # review.yml names collection modules directly, and Ansible resolves them
+    # when it loads the playbook, before any `when:`. A source that needs a
+    # collection the image lacks would fail with "couldn't resolve
+    # module/action". Name the gap instead. Git entries map to their
+    # collection by repository name: owner/ansible-<name> is owner.<name>,
+    # and a repository named namespace.name is that collection.
+    - name: Read the collections the plaibook source requires
+      ansible.builtin.slurp:
+        src: "{{ bridge_root }}/source/collections-requirements.yml"
+      register: bridge_source_requirements
+
+    - name: List the collections in the execution environment
+      ansible.builtin.command:
+        argv: [ansible-galaxy, collection, list, --format, json]
+      register: bridge_image_collections
+      changed_when: false
+
+    - name: Check the image has every collection the source requires
+      vars:
+        bridge_required: >-
+          {%- set names = [] -%}
+          {%- for entry in (bridge_source_requirements.content | b64decode | from_yaml).collections | default([]) -%}
+          {%- set raw = (entry.name if entry is mapping else entry) | string -%}
+          {%- if '://' in raw or raw.endswith('.git') -%}
+          {%- set parts = raw | regex_replace('\\.git$', '') | regex_replace('/+$', '') | split('/') -%}
+          {%- set repo = parts[-1] -%}
+          {%- if '.' in repo -%}
+          {%- set _ = names.append(repo) -%}
+          {%- elif repo.startswith('ansible-') -%}
+          {%- set _ = names.append(parts[-2] ~ '.' ~ repo[8:]) -%}
+          {%- endif -%}
+          {%- else -%}
+          {%- set _ = names.append(raw) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ names | unique }}
+        bridge_installed: >-
+          {{ bridge_image_collections.stdout | from_json | dict2items
+             | map(attribute='value') | map('list') | flatten | unique }}
+        bridge_missing: "{{ bridge_required | difference(bridge_installed) }}"
+      ansible.builtin.assert:
+        that: bridge_missing | length == 0
+        quiet: true
+        fail_msg: >-
+          The plaibook source ({{ bridge_source_branch }}) needs collections the
+          execution environment does not have: {{ bridge_missing | join(', ') }}.
+          The image and the source are out of step, usually because a plaibook
+          change merged and its image has not published yet. Rerun later.
+
     # Ollama's OpenAI-compatible endpoint only accepts a scalar JSON-schema
     # type. The upstream verification schema uses [string, null] for an
     # optional continuity id, which makes Ollama reject the request before

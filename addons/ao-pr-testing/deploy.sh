@@ -46,10 +46,12 @@ LOCAL_PROJECT_BRANCH=$(git -C "$REPO_ROOT" branch --show-current 2>/dev/null || 
 PLAIBOOK_PROJECT_BRANCH=$(env_value AO_PR_TESTING_PLAIBOOK_PROJECT_BRANCH "$LOCAL_PROJECT_BRANCH")
 PLAIBOOK_PLAYBOOK=$(env_value AO_PR_TESTING_PLAIBOOK_PLAYBOOK addons/ao-pr-testing/playbooks/plaibook-review-bridge.yml)
 PLAIBOOK_SOURCE_URL=$(env_value AO_PR_TESTING_PLAIBOOK_SOURCE_URL https://github.com/aknochow/ansible-plaibook.git)
-# Pin mutable upstream source to the last revision verified in this dev
-# workflow. Set AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH=main explicitly when
-# testing newer plaibook changes.
-PLAIBOOK_SOURCE_BRANCH=$(env_value AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH b6cf163c427749074c56ea3e3850688a06c70274)
+# The EE image (plaibook-ee:latest, pulled on every run) and this source both
+# follow plaibook's latest main. Never pin one without the other: review.yml
+# calls modules from the collections baked into the image, so a source older
+# or newer than the image can fail to parse. The bridge checks the two match
+# before it runs the review.
+PLAIBOOK_SOURCE_BRANCH=$(env_value AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH main)
 PLAIBOOK_INVENTORY_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_INVENTORY_NAME 'aap-demo Plaibook Review Inventory')
 PLAIBOOK_JOB_TEMPLATE_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_JOB_TEMPLATE_NAME 'aap-demo | Plaibook PR Review')
 PLAIBOOK_PUBLISH_JOB_TEMPLATE_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_PUBLISH_JOB_TEMPLATE_NAME 'aap-demo | Publish Plaibook PR Review')
