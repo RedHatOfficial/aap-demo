@@ -124,6 +124,11 @@
                'targets': []
              } }}
 
+    - name: Select the primary target result when available
+      ansible.builtin.set_fact:
+        plaibook_primary_target: >-
+          {{ (plaibook_result.targets | default([]) | first) | default({}, true) }}
+
     - name: Build a bounded redacted bridge diagnostic
       ansible.builtin.set_fact:
         bridge_diagnostic: >-
@@ -214,8 +219,10 @@
              if (plaibook_result.status | default('failed') == 'ok')
              and (review_classification_ready | bool)
              and (review_current_findings | length == 0)
-             else ((plaibook_result.targets | default([]) | first).verdict
-                   | default('UNKNOWN')) }}
+             else (plaibook_primary_target.verdict
+                   | default('BLOCKED'
+                     if (plaibook_result.status | default('failed')) != 'ok'
+                     else 'UNKNOWN')) }}
 
     - name: Build the stale-findings issue body
       ansible.builtin.set_fact:
@@ -334,8 +341,8 @@
           <!-- aap-demo-plaibook-review -->
           ## Plaibook review: {{ review_effective_verdict }}
 
-          **Score:** {{ (plaibook_result.targets | default([]) | first).score | default('n/a') }}
-          **Commit:** {{ (plaibook_result.targets | default([]) | first).commit | default('n/a') }}
+          **Score:** {{ plaibook_primary_target.score | default('n/a') }}
+          **Commit:** {{ plaibook_primary_target.commit | default('n/a') }}
 
           **Actionable findings in this PR:** {{ review_current_findings | length }}
 
@@ -528,9 +535,11 @@
             {{ {
                  'repository': github_repository | default(''),
                  'pull_request_number': github_pull_request_number | default('') | string,
-                 'verdict': review_effective_verdict,
-                 'score': (plaibook_result.targets | default([]) | first).score | default('n/a'),
-                 'commit': (plaibook_result.targets | default([]) | first).commit | default('n/a'),
+                 'status': plaibook_result.status | default('failed'),
+                 'error': bridge_diagnostic | default(''),
+                 'verdict': review_effective_verdict | default('BLOCKED'),
+                 'score': plaibook_primary_target.score | default('n/a'),
+                 'commit': plaibook_primary_target.commit | default('n/a'),
                  'current_findings': review_current_findings | default([]),
                  'stale_findings': review_stale_findings | default([]),
                  'review_metadata': {
@@ -543,10 +552,10 @@
                    'agents_dispatched': plaibook_result.agents_dispatched | default(0),
                    'phase_durations_seconds': plaibook_result.phase_durations_seconds | default({}),
                    'guardian_scan_available': plaibook_result.guardian_scan_available | default(false),
-                   'target': (plaibook_result.targets | default([]) | first).target | default(''),
-                   'target_status': (plaibook_result.targets | default([]) | first).status | default(''),
-                   'target_verdict': (plaibook_result.targets | default([]) | first).verdict | default('UNKNOWN'),
-                   'target_score': (plaibook_result.targets | default([]) | first).score | default('n/a')
+                   'target': plaibook_primary_target.target | default(''),
+                   'target_status': plaibook_primary_target.status | default(''),
+                   'target_verdict': plaibook_primary_target.verdict | default('UNKNOWN'),
+                   'target_score': plaibook_primary_target.score | default('n/a')
                  },
                  'live_smoke': {
                    'status': (
@@ -567,4 +576,3 @@
                } | to_json }}
       when:
         - bridge_prepare_publication | bool
-        - plaibook_result.targets | default([]) | length > 0

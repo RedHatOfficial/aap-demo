@@ -570,6 +570,38 @@ def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     assert not any("setcap" in command for command in runner.commands)
 
 
+def test_a_failed_setup_names_the_bundle_in_its_hint(app_ctx, tmp_path, monkeypatch) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    runner._rules.insert(0, (("crc", "setup"), CompletedCommand(argv=("crc",), returncode=1)))
+    app_ctx.config.set("crc.ocp_version", "5")
+    bundle = tmp_path / "crc_microshift_vfkit_5.0.0_arm64.crcbundle"
+    monkeypatch.setattr(bootstrap.bundle_fetch, "ensure_bundle", lambda ctx, version: bundle)
+
+    with pytest.raises(AapDemoError) as excinfo:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    assert (
+        f"Run `{bootstrap._shell_command(['crc', 'setup', '-b', str(bundle)])}` in a terminal"
+        in (excinfo.value.hint or "")
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "windows", "posix"),
+    [
+        (r"C:\Users\a\x.crcbundle", r"C:\Users\a\x.crcbundle", r"'C:\Users\a\x.crcbundle'"),
+        (r"C:\Users\A B\x.crcbundle", r'"C:\Users\A B\x.crcbundle"', r"'C:\Users\A B\x.crcbundle'"),
+        (r"C:\R&D\x.crcbundle", r'"C:\R&D\x.crcbundle"', r"'C:\R&D\x.crcbundle'"),
+        ("/Users/a/x.crcbundle", "/Users/a/x.crcbundle", "/Users/a/x.crcbundle"),
+    ],
+)
+def test_the_setup_hint_quotes_paths_for_the_hosts_shell(path, windows, posix) -> None:
+    argv = ["crc", "setup", "-b", path]
+    assert bootstrap._shell_command(argv, windows=True) == f"crc setup -b {windows}"
+    assert bootstrap._shell_command(argv, windows=False) == f"crc setup -b {posix}"
+
+
 def test_create_keeps_an_older_bundle_when_config_lowers_the_floor(app_ctx, tmp_path) -> None:
     runner = _prepare(
         app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}', microshift="4.21.0"
@@ -689,6 +721,8 @@ def test_create_ocp_5_starts_the_verified_bundle(app_ctx, tmp_path, monkeypatch)
     )
 
     assert fetched == ["5.0.0"]
+    # setup gets the same file, so CRC does not download the bundle it ships.
+    assert f"crc setup -b {bundle}" in runner.commands
     start = next(c for c in runner.commands if c.startswith("crc start -p"))
     assert start.endswith(f"-b {bundle}")
     assert "MicroShift: 5.0.0" in app_ctx.console.stdout
@@ -855,6 +889,8 @@ def test_create_default_downloads_nothing(app_ctx, tmp_path, monkeypatch) -> Non
     )
     start = next(c for c in runner.commands if c.startswith("crc start -p"))
     assert " -b " not in start
+    assert "crc setup" in runner.commands
+    assert not any(c.startswith("crc setup -b") for c in runner.commands)
 
 
 def test_create_refuses_an_existing_vm_of_another_version(app_ctx, tmp_path) -> None:

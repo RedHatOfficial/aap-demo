@@ -553,9 +553,11 @@ YAML
 }
 
 allow_openshift_mcp_route() {
-  local current allowed router_ip hosts_json dep patch
+  local current allowed router_ip hosts_json dep patch timeout deadline
   router_ip=$(wire_ingress_router_ip)
   [ -n "$router_ip" ] || return 0
+  timeout=$(wire_ao_rollout_timeout) || die 'AO rollout timeout is invalid'
+  deadline=$((SECONDS + timeout))
   hosts_json=$(wire_ao_route_hosts_json | jq --arg host "$MCP_ROUTE_HOST" '. + [$host] | unique')
 
   for dep in automation-orchestrator-backend automation-orchestrator-worker \
@@ -579,7 +581,8 @@ allow_openshift_mcp_route() {
     kubectl patch deployment "$dep" -n "$AO_NAMESPACE" --type=strategic \
       -p "$patch" >/dev/null 2>&1 || warn "Could not add $MCP_ROUTE_HOST to AO host aliases"
   done
-  wire_ao_wait_for_workload_rollout
+  wire_ao_wait_for_workload_rollout "$deadline" \
+    || die 'AO workloads did not roll out after adding the OpenShift MCP route'
 }
 
 ensure_openshift_integration() {
@@ -862,7 +865,7 @@ ensure_plaibook_job_template
 deploy_openshift_mcp
 grant_dev_read_access
 wire_restore_coredns_route_rewrite || warn 'CoreDNS route rewrite could not be refreshed'
-wire_ao_network_access || warn 'AO integration allow-list could not be refreshed'
+wire_ao_network_access || die 'AO integration allow-list could not be refreshed'
 allow_openshift_mcp_route
 AO_ACCESS_TOKEN=$(wire_ao_login_token)
 export AO_ACCESS_TOKEN

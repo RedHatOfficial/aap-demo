@@ -139,6 +139,12 @@
           <!-- aap-demo-plaibook-review -->
           ## Plaibook review: {{ publication_payload.verdict | default('UNKNOWN') }}
 
+          **Review status:** {{ publication_payload.status | default('unknown') }}
+          {% if publication_payload.error | default('') | length > 0 %}
+
+          **Review details:** {{ publication_payload.error }}
+          {% endif %}
+
           **Score:** {{ publication_payload.score | default('n/a') }}
           **Commit:** {{ publication_payload.commit | default('n/a') }}
 
