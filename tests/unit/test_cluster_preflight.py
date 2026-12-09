@@ -42,6 +42,23 @@ def test_windows_accepts_the_openshift_cli_as_kubectl() -> None:
     assert not preflight.has_kubectl(which, windows=False)
 
 
+@pytest.mark.parametrize(
+    ("system", "expected"),
+    [
+        ("Darwin", "brew install kubectl"),
+        ("Linux", "https://kubernetes.io/docs/tasks/tools/"),
+        ("Windows", "winget install --id Kubernetes.kubectl -e"),
+    ],
+)
+def test_missing_kubectl_hint_has_platform_install_instructions(
+    system: str, expected: str
+) -> None:
+    hint = preflight.kubectl_install_hint(system)
+
+    assert expected in hint
+    assert "PATH" in hint
+
+
 def test_explicit_kubeconfig_must_exist(app_ctx: AppContext, tmp_path: Path) -> None:
     app_ctx.kubeconfig_override = tmp_path / "nope.yaml"
     with pytest.raises(AapDemoError, match="Kubeconfig file not found"):
