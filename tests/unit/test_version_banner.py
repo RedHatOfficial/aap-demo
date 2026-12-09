@@ -130,6 +130,24 @@ def test_the_deploy_all_alias_is_announced_too() -> None:
     assert "deploy-all" in main_mod.ANNOUNCE_VERSION
 
 
+def test_every_version_output_uses_the_same_label(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    info = version_mod.VersionInfo(
+        version="9.9.9", source="test", install_mode="git", full_version="9.9.9+gabc1234"
+    )
+    assert info.label == "9.9.9+gabc1234"
+    assert version_mod.VersionInfo(version="9.9.9", source="t", install_mode="package").label == (
+        "9.9.9"
+    )
+    monkeypatch.setattr(version_mod, "version_info", lambda *_a, **_k: info)
+    assert main_mod.version_label() == "9.9.9+gabc1234"
+    assert version_mod.render_text(info).splitlines()[0] == "aap-demo 9.9.9+gabc1234"
+    with pytest.raises(SystemExit):
+        main_mod.main(["--version"])
+    assert capsys.readouterr().out == "aap-demo 9.9.9+gabc1234\n"
+
+
 def test_the_label_is_the_release_with_its_commit_when_there_is_one(monkeypatch) -> None:
     assert main_mod.version_label().startswith(__version__)
 

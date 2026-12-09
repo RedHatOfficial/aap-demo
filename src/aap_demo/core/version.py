@@ -41,6 +41,11 @@ class VersionInfo:
     python: str = ""
     platform: str = ""
 
+    @property
+    def label(self) -> str:
+        """``2.0.0rc3``, or ``2.0.0rc3+g<sha>`` for a git or checkout install."""
+        return self.full_version or self.version
+
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
@@ -156,7 +161,7 @@ def remote_url(runner: Any = None) -> str:
 
 
 def render_text(info: VersionInfo) -> str:
-    lines = [f"aap-demo {info.full_version or info.version}"]
+    lines = [f"aap-demo {info.label}"]
     if info.install_mode in ("git", "vcs"):
         lines.append(f"  commit:   {info.git_sha}")
         lines.append(f"  from:     {info.installed_from}")

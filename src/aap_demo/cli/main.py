@@ -96,9 +96,8 @@ class _VersionAction(argparse.Action):
         super().__init__(option_strings, dest, **kwargs)
 
     def __call__(self, parser: argparse.ArgumentParser, *_args: Any, **_kwargs: Any) -> None:
-        info = version_mod.version_info()
         # stdout, like argparse's own version action.
-        sys.stdout.write(f"aap-demo {info.full_version or info.version}\n")
+        sys.stdout.write(f"aap-demo {version_mod.version_info().label}\n")
         sys.stdout.flush()
         parser.exit()
 
@@ -121,12 +120,15 @@ ANNOUNCE_VERSION = frozenset(
 
 
 def version_label() -> str:
-    """``2.0.0rc3``, or ``2.0.0rc3+g<sha>`` for a git or checkout install."""
+    """:attr:`VersionInfo.label`, falling back to the package version.
+
+    Used in error output, which a failed version lookup must never hide.
+    ``-V`` and ``aap-demo version`` read the label directly.
+    """
     try:
-        info = version_mod.version_info()
+        return version_mod.version_info().label
     except Exception:  # noqa: BLE001 - a version lookup must never hide the real output
         return version_mod.display_version()
-    return info.full_version or info.version
 
 
 def _announce_version(ctx: AppContext, command: str) -> None:
