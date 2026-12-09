@@ -50,9 +50,7 @@ def test_windows_accepts_the_openshift_cli_as_kubectl() -> None:
         ("Windows", "winget install --id Kubernetes.kubectl -e"),
     ],
 )
-def test_missing_kubectl_hint_has_platform_install_instructions(
-    system: str, expected: str
-) -> None:
+def test_missing_kubectl_hint_has_platform_install_instructions(system: str, expected: str) -> None:
     hint = preflight.kubectl_install_hint(system)
 
     assert expected in hint
