@@ -58,7 +58,7 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
         commands = "  brew install kubectl"
     elif name == "Windows":
         commands = "  winget install --id Kubernetes.kubectl -e"
-    else:
+    elif name == "Linux":
         commands = """  KUBECTL_ARCH="$(uname -m)"
   case "$KUBECTL_ARCH" in
     x86_64) KUBECTL_ARCH=amd64 ;;
@@ -66,10 +66,17 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
     *) echo "Unsupported architecture: $KUBECTL_ARCH"; exit 1 ;;
   esac
   KUBECTL_VERSION="$(curl -L -s https://dl.k8s.io/release/stable.txt)"
-  curl -LO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
-  install -Dm755 kubectl "$HOME/.local/bin/kubectl"
-  rm kubectl
+  KUBECTL_TMP="$(mktemp -d)"
+  trap 'rm -rf "$KUBECTL_TMP"' EXIT
+  curl --fail --location --silent --show-error \
+    --output "$KUBECTL_TMP/kubectl" \
+    "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
+  install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
   export PATH="$HOME/.local/bin:$PATH"""
+    else:
+        commands = (
+            f"  Unsupported platform: {name}. Use the official installation options below."
+        )
 
     return (
         "Install kubectl, then run aap-demo again.\n"

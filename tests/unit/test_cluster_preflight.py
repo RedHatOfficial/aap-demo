@@ -51,6 +51,21 @@ def test_missing_kubectl_hint_has_platform_install_instructions(
     assert "PATH" in hint
 
 
+def test_linux_kubectl_hint_downloads_safely() -> None:
+    hint = preflight.kubectl_install_hint("Linux")
+
+    assert "mktemp -d" in hint
+    assert "curl --fail --location" in hint
+    assert "trap" in hint
+
+
+def test_unknown_platform_kubectl_hint_does_not_offer_linux_commands() -> None:
+    hint = preflight.kubectl_install_hint("Plan9")
+
+    assert "unsupported platform" in hint.lower()
+    assert "uname -m" not in hint
+
+
 def test_explicit_kubeconfig_must_exist(app_ctx: AppContext, tmp_path: Path) -> None:
     app_ctx.kubeconfig_override = tmp_path / "nope.yaml"
     with pytest.raises(AapDemoError, match="Kubeconfig file not found"):

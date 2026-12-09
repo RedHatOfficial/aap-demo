@@ -57,9 +57,12 @@ case "$KUBECTL_ARCH" in
   *) echo "Unsupported architecture: $KUBECTL_ARCH"; exit 1 ;;
 esac
 KUBECTL_VERSION="$(curl -L -s https://dl.k8s.io/release/stable.txt)"
-curl -LO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
-install -Dm755 kubectl "$HOME/.local/bin/kubectl"
-rm kubectl
+KUBECTL_TMP="$(mktemp -d)"
+trap 'rm -rf "$KUBECTL_TMP"' EXIT
+curl --fail --location --silent --show-error \
+  --output "$KUBECTL_TMP/kubectl" \
+  "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
+install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
