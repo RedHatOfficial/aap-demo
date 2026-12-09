@@ -37,6 +37,10 @@ SSH_ATTEMPTS = 60
 SSH_PAUSE_SECONDS = 3.0
 API_ATTEMPTS = 60
 API_PAUSE_SECONDS = 5.0
+# After the nip.io restart the node can stay not-ready for ~10 minutes on a
+# fresh VM, while the API already answers.
+NODE_READY_ATTEMPTS = 90
+NODE_READY_PAUSE_SECONDS = 10.0
 DESTROY_CONFIRM_SECONDS = 10
 METRICS_SERVER_URL = (
     "https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml"
@@ -415,6 +419,31 @@ def _install_metrics(ctx: AppContext, *, sleep: Callable[[float], None] = time.s
     ctx.console.checkpoint("metrics-server installed")
 
 
+def _wait_for_node(ctx: AppContext, *, sleep: Callable[[float], None]) -> None:
+    """Wait until the node takes pods, before anything is scheduled on it.
+
+    The MicroShift API check only proves the API answers. Without this wait,
+    NFS's 240s window ran out while the node was still tainted not-ready.
+    """
+    ctx.console.step("Waiting for the node")
+    shown = ""
+    for attempt in range(NODE_READY_ATTEMPTS):
+        blocker = infra_crc.node_blocker(ctx.runner, ctx.kubeconfig)
+        if blocker is None:
+            ctx.console.checkpoint("Node is ready for pods")
+            return
+        if blocker != shown:
+            ctx.console.progress(f"Waiting: {blocker}")
+            shown = blocker
+        if attempt < NODE_READY_ATTEMPTS - 1:
+            sleep(NODE_READY_PAUSE_SECONDS)
+    minutes = int(NODE_READY_ATTEMPTS * NODE_READY_PAUSE_SECONDS // 60)
+    raise AapDemoError(
+        f"The node was not ready for pods after {minutes} minutes: {shown}",
+        hint="Check it with: kubectl describe nodes. When it is Ready, run the command again.",
+    )
+
+
 def _nfs_available(ctx: AppContext, *deployments: str, timeout: str) -> bool:
     # Detach so kubectl's watch cannot draw on the terminal and leave a
     # second copy of the live checklist line behind.
@@ -721,6 +750,7 @@ def _create(
         "Configuring the nip.io base domain",
         "Waiting for the MicroShift API",
         "Configuring kubeconfig",
+        "Waiting for the node",
     ]
     if which("podman"):
         steps.append("Registering the podman remote connection")
@@ -872,6 +902,7 @@ def _create(
     destination = kubeconfig_mod.sync(ctx.runner, key=key, destination=ctx.kubeconfig)
     kubeconfig_mod.activate_context(destination, kubeconfig_mod.default_kubeconfig_file(home))
     ctx.console.checkpoint(f"Kubeconfig saved to {display_path(destination, home)}")
+    _wait_for_node(ctx, sleep=sleep)
 
     podman = which("podman")
     if podman:
