@@ -5,6 +5,9 @@
 - `aap-demo create` waits for the node to take pods before it installs metrics-server and NFS. On a
   fresh VM the node stayed not-ready for about 10 minutes after the API answered, and create failed
   with "nfs-server did not become ready".
+- `create`, `deploy`, `start`, `redeploy`, `redeploy-all`, `destroy`, `enable` and `disable` start
+  with the aap-demo version, and errors end with it, including usage errors, so a pasted failure says
+  which release hit it. The line goes to stderr and is skipped with `--quiet` and `--output json|yaml`.
 - `aap-demo update` runs when the configuration file has an error, so a release that does not know a
   setting saved by a newer one can still update itself (#394). That error now suggests `aap-demo update`.
 - AO's `ollama` provider now uses Ollama running on the host instead of an in-cluster pod (ADR-046).
