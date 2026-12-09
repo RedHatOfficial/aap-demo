@@ -46,6 +46,23 @@ aap-demo must-gather
 `repair` is the one to try after the laptop sleeps and the site will not load. `must-gather` collects a folder
 of logs you can hand to someone else.
 
+### Could the router's DNS be the problem?
+
+If the host cannot resolve the AAP route or connect to an add-on, check the DNS
+servers configured on the home or office router. A router-provided resolver can
+occasionally be unreliable or filter a lookup in a way that looks like an
+`aap-demo` or CRC connectivity problem.
+
+As a diagnostic test, change the router's DNS resolver to a known-good service,
+such as Cloudflare DNS at `1.1.1.1`, then renew the computer's network
+connection and retry the operation. Changing the router DNS to `1.1.1.1`
+resolved the customer problem reported in [issue #411](https://github.com/RedHatOfficial/aap-demo/issues/411).
+
+This is a network troubleshooting step, not a required `aap-demo` setting. If
+the host resolves the route but workloads inside the cluster cannot resolve
+cluster names, continue with the cluster DNS checks from `aap-demo diagnose`
+instead.
+
 ## Remove AAP, or remove everything
 
 ```bash
