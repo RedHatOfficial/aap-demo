@@ -13,6 +13,9 @@ class AapDemoError(Exception):
     """Base for every error the CLI turns into a non-zero exit."""
 
     exit_code = 1
+    #: ``main`` ends the error with the aap-demo version unless this is False,
+    #: which ``run`` sets for --quiet and --output json|yaml.
+    version_footer = True
 
     def __init__(self, message: str, *, hint: Optional[str] = None) -> None:
         super().__init__(message)
