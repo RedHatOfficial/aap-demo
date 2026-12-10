@@ -65,12 +65,17 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
     aarch64|arm64) KUBECTL_ARCH=arm64 ;;
     *) echo "Unsupported architecture: $KUBECTL_ARCH"; exit 1 ;;
   esac
-  KUBECTL_VERSION="$(curl -L -s https://dl.k8s.io/release/stable.txt)"
+  KUBECTL_VERSION="v1.35.9"
   KUBECTL_TMP="$(mktemp -d)"
   trap 'rm -rf "$KUBECTL_TMP"' EXIT
   curl --fail --location --silent --show-error \\
     --output "$KUBECTL_TMP/kubectl" \\
     "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
+  curl --fail --location --silent --show-error \\
+    --output "$KUBECTL_TMP/kubectl.sha256" \\
+    "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256"
+  KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")"
+  echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status -
   install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
   export PATH="$HOME/.local/bin:$PATH"'''
     else:

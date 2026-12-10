@@ -55,6 +55,10 @@ def test_linux_kubectl_hint_downloads_safely() -> None:
     assert "mktemp -d" in hint
     assert "curl --fail --location" in hint
     assert "trap" in hint
+    assert 'KUBECTL_VERSION="v1.35.9"' in hint
+    assert "kubectl.sha256" in hint
+    assert "sha256sum --check --status" in hint
+    assert "stable.txt" not in hint
 
 
 def test_linux_kubectl_hint_preserves_shell_syntax() -> None:
