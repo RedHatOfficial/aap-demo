@@ -56,7 +56,7 @@ jobs:
     name: Fedora (update-ca-trust, NSS)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    container: fedora:42
+    container: fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
     env:
       AAP_DEMO_TEST_HOST_TRUST: "1"
     steps:
