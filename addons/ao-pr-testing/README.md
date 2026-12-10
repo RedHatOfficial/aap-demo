@@ -98,6 +98,11 @@ before the review starts. If you pin `AO_PR_TESTING_EE_IMAGE` to a release tag
 or digest, set `AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH` to the commit that image
 was built from.
 
+The bridge runs the review with `review_runtime_from_image: true`, plaibook's
+setting for running inside `plaibook-ee` (what `plai review --ee` sets). The
+collections and provider SDKs come from the image, and nothing is installed at
+run time.
+
 Before it runs the review, the bridge compares the collections the fetched
 source lists in `collections-requirements.yml` with the ones installed in the
 image. If any are missing, the job fails with one line naming them. That

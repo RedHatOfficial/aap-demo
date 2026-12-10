@@ -26,6 +26,11 @@
       review_run_ledger_host: "{{ review_run_ledger_host | default('aap-plaibook') }}"
       review_write_artifact: "{{ review_write_artifact | default(true) | bool }}"
       review_ollama_compat: "{{ review_ollama_compat | default(false) | bool }}"
+      # The job runs in plaibook-ee, which already has the collections and
+      # provider SDKs (what `plai review --ee` sets). Without this the nested
+      # run reinstalls the SDK at its hashed pin, which fails inside the image
+      # when the two versions differ (aknochow/ansible-plaibook#294).
+      review_runtime_from_image: true
 
   tasks:
     - name: Create the bridge working directory
