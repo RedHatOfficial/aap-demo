@@ -54,27 +54,33 @@ KUBECTL_ARCH="$(uname -m)"
 case "$KUBECTL_ARCH" in
   x86_64) KUBECTL_ARCH=amd64 ;;
   aarch64|arm64) KUBECTL_ARCH=arm64 ;;
-  *) echo "Unsupported architecture: $KUBECTL_ARCH"; exit 1 ;;
+  *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
 esac
-KUBECTL_VERSION="v1.35.9"
-KUBECTL_TMP="$(mktemp -d)"
-trap 'rm -rf "$KUBECTL_TMP"' EXIT
-curl --fail --location --silent --show-error \
-  --output "$KUBECTL_TMP/kubectl" \
-  "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
-curl --fail --location --silent --show-error \
-  --output "$KUBECTL_TMP/kubectl.sha256" \
-  "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256"
-KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")"
-echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status -
-install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
-export PATH="$HOME/.local/bin:$PATH"
+if [ -n "$KUBECTL_ARCH" ]; then
+  KUBECTL_VERSION="v1.35.9"
+  KUBECTL_TMP="$(mktemp -d)"
+  if curl --fail --location --silent --show-error \
+    --output "$KUBECTL_TMP/kubectl" \
+    "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl" &&
+    curl --fail --location --silent --show-error \
+      --output "$KUBECTL_TMP/kubectl.sha256" \
+      "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256" &&
+    KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
+    echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status - \
+      && install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
+    export PATH="$HOME/.local/bin:$PATH"
+  else
+    echo "kubectl download or checksum verification failed; not installed." >&2
+  fi
+  rm -rf "$KUBECTL_TMP"
+fi
 ```
 
 If you install it in `~/.local/bin`, add that directory to your shell startup file so it remains on
 `PATH` in new terminals. See the [official Kubernetes installation options](https://kubernetes.io/docs/tasks/tools/)
-for package-manager and other platform choices. The v2 command currently invokes `kubectl` directly;
-having only the OpenShift `oc` client is not sufficient.
+for package-manager and other platform choices. On macOS and Windows, package managers may select
+a newer client; keep `kubectl` within one minor version of the cluster. The v2 command currently
+invokes `kubectl` directly; having only the OpenShift `oc` client is not sufficient.
 
 Until 2.0.0 is out, every published version is a release candidate, and these commands install the
 newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.

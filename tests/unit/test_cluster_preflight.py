@@ -47,6 +47,8 @@ def test_missing_kubectl_hint_has_platform_install_instructions(system: str, exp
 
     assert expected in hint
     assert "PATH" in hint
+    if system in ("Darwin", "Windows"):
+        assert "one minor version" in hint
 
 
 def test_linux_kubectl_hint_downloads_safely() -> None:
@@ -54,17 +56,22 @@ def test_linux_kubectl_hint_downloads_safely() -> None:
 
     assert "mktemp -d" in hint
     assert "curl --fail --location" in hint
-    assert "trap" in hint
     assert 'KUBECTL_VERSION="v1.35.9"' in hint
     assert "kubectl.sha256" in hint
     assert "sha256sum --check --status" in hint
     assert "stable.txt" not in hint
+    assert "sha256sum --check --status - " + "\\" in hint
+    assert "&& install -Dm755" in hint
+    assert 'rm -rf "$KUBECTL_TMP"' in hint
+    assert "trap " not in hint
+    assert "exit 1" not in hint
 
 
 def test_linux_kubectl_hint_preserves_shell_syntax() -> None:
     hint = preflight.kubectl_install_hint("Linux")
 
-    assert "--show-error \\\n    --output" in hint
+    assert "--show-error " + "\\" + "\n" in hint
+    assert "--output" in hint
     assert 'export PATH="$HOME/.local/bin:$PATH"' in hint
 
 

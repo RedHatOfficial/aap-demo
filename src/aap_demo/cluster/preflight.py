@@ -54,36 +54,49 @@ ALL_SERVERS_JSONPATH = 'jsonpath={range .clusters[*]}{.cluster.server}{"\\n"}{en
 def kubectl_install_hint(system: Optional[str] = None) -> str:
     """Return copy-pasteable kubectl installation guidance for an OS."""
     name = system or platform.system()
+    version_note = ""
+    package_version_note = (
+        "Package-manager installs may be newer; keep kubectl within one minor "
+        "version of the cluster."
+    )
     if name == "Darwin":
         commands = "  brew install kubectl"
+        version_note = package_version_note
     elif name == "Windows":
         commands = "  winget install --id Kubernetes.kubectl -e"
+        version_note = package_version_note
     elif name == "Linux":
-        commands = '''  KUBECTL_ARCH="$(uname -m)"
+        commands = """  KUBECTL_ARCH="$(uname -m)"
   case "$KUBECTL_ARCH" in
     x86_64) KUBECTL_ARCH=amd64 ;;
     aarch64|arm64) KUBECTL_ARCH=arm64 ;;
-    *) echo "Unsupported architecture: $KUBECTL_ARCH"; exit 1 ;;
+    *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
   esac
-  KUBECTL_VERSION="v1.35.9"
-  KUBECTL_TMP="$(mktemp -d)"
-  trap 'rm -rf "$KUBECTL_TMP"' EXIT
-  curl --fail --location --silent --show-error \\
-    --output "$KUBECTL_TMP/kubectl" \\
-    "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl"
-  curl --fail --location --silent --show-error \\
-    --output "$KUBECTL_TMP/kubectl.sha256" \\
-    "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256"
-  KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")"
-  echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status -
-  install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"
-  export PATH="$HOME/.local/bin:$PATH"'''
+  if [ -n "$KUBECTL_ARCH" ]; then
+    KUBECTL_VERSION="v1.35.9"
+    KUBECTL_TMP="$(mktemp -d)"
+    if curl --fail --location --silent --show-error \\
+      --output "$KUBECTL_TMP/kubectl" \\
+      "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl" &&
+      curl --fail --location --silent --show-error \\
+        --output "$KUBECTL_TMP/kubectl.sha256" \\
+        "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256" &&
+      KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
+      echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status - \\
+        && install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
+      export PATH="$HOME/.local/bin:$PATH"
+    else
+      echo "kubectl download or checksum verification failed; not installed." >&2
+    fi
+    rm -rf "$KUBECTL_TMP"
+  fi"""
     else:
         commands = f"  Unsupported platform: {name}. Use the official installation options below."
 
     return (
         "Install kubectl, then run aap-demo again.\n"
         f"{commands}\n"
+        f"{version_note}\n"
         "\nMake sure the install directory is on PATH.\n"
         "More installation options: https://kubernetes.io/docs/tasks/tools/"
     )
