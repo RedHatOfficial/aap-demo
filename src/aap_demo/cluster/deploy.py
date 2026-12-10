@@ -28,7 +28,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo.addons.common import gateway
 from aap_demo.cluster import aap as aap_mod
-from aap_demo.cluster import bootstrap, catalog_signature, coredns, olm, runtime, subscription
+from aap_demo.cluster import (
+    bootstrap,
+    catalog_signature,
+    coredns,
+    node_registry,
+    olm,
+    runtime,
+    subscription,
+)
 from aap_demo.cluster import namespace as namespace_mod
 from aap_demo.cluster import pull_secret as pull_secret_mod
 from aap_demo.core.console import format_elapsed
@@ -313,6 +321,8 @@ def run(
     ctx.console.step("Waiting for the operator catalog")
     namespace_mod.ensure(ctx, ns, sleep=sleep)
     coredns.verify(ctx, sleep=sleep)
+    if _preset(ctx) == "microshift":
+        node_registry.configure(ctx)
     if _preset(ctx) == "microshift" and catalog_signature.needs_relaxation(ocp_version):
         ctx.console.progress("Relaxing container signature policy for registry.redhat.io")
         if not catalog_signature.relax_signature_policy(ctx):

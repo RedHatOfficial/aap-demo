@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo import data as packaged
-from aap_demo.cluster import coredns, preflight, pull_secret
+from aap_demo.cluster import coredns, node_registry, preflight, pull_secret
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core import config as config_mod
 from aap_demo.core import prompts
@@ -902,6 +902,7 @@ def _create(
             ctx.console.checkpoint("Ingress certificate is trusted locally")
         else:
             ctx.console.cancel_step()
+    node_registry.configure(ctx)
     if not infra_crc.wait_until_stable(
         ctx.runner,
         kubeconfig=ctx.kubeconfig,

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from aap_demo.cluster import aap as aap_mod
-from aap_demo.cluster import coredns, kubeconfig, preflight
+from aap_demo.cluster import coredns, kubeconfig, node_registry, preflight
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, env_number
@@ -125,6 +125,7 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
             ) from exc
         finally:
             ctx.runner = runner
+        node_registry.configure(ctx)
         require_stable()
     ctx.console.success("CRC cluster started")
     ctx.console.out("")
