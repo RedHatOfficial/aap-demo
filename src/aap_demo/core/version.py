@@ -43,7 +43,7 @@ class VersionInfo:
 
     @property
     def label(self) -> str:
-        """``2.0.0rc3``, or ``2.0.0rc3+g<sha>`` for a git or checkout install."""
+        """``2.0.0rc4``, or ``2.0.0rc4+g<sha>`` for a git or checkout install."""
         return self.full_version or self.version
 
     def as_dict(self) -> Dict[str, Any]:
