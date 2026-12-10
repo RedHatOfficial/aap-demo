@@ -134,7 +134,7 @@ def install_managed_release(ctx: Any, *, current: Optional[str] = None) -> Path:
 
 
 def _stop_stale_daemon(ctx: Any) -> None:
-    """CRC 2.64's client rejects an older daemon. Stop one left from the previous binary."""
+    """CRC 2.65's client rejects an older daemon. Stop one left from the previous binary."""
     home = ctx.env.get("HOME")
     if not home:
         return

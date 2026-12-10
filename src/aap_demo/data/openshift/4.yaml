@@ -6,7 +6,7 @@ stable: "4.22.13"
 minimum: "4.21"
 # An unset --ocp-version may resolve to this profile.
 supported: true
-# The bundle the pinned CRC release ships. That version needs no download.
-crc_bundle: "4.22.13"
+# CRC 2.65.0 ships MicroShift 5.0.0; 4.22 is downloaded when explicitly requested.
+crc_bundle: null
 aap_channels: [stable-2.6, stable-2.6-cluster-scoped, stable-2.7, stable-2.7-cluster-scoped]
 operators: [automation-orchestrator, automation-portal]

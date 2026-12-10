@@ -54,7 +54,7 @@ def _status(argv):
 def _crc_version_text(microshift: str, crc_release: str | None = None) -> str:
     release = crc_release or managed_crc_release()
     return (
-        f"CRC version: {release}+abc\nOpenShift version: 4.22.7\nMicroShift version: {microshift}\n"
+        f"CRC version: {release}+abc\nOpenShift version: {microshift}\nMicroShift version: {microshift}\n"
     )
 
 
@@ -63,7 +63,7 @@ def _prepare(
     tmp_path: Path,
     *,
     first_status: str,
-    microshift: str = "4.22.0",
+    microshift: str = "5.0.0",
     version=None,
 ) -> FakeRunner:
     home = tmp_path / "home"
@@ -213,7 +213,7 @@ def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> 
         host=(8, 32768),
         which=lambda name: "/bin/" + name,
     )
-    assert "MicroShift: 4.22.0" in app_ctx.console.stdout
+    assert "MicroShift: 5.0.0" in app_ctx.console.stdout
     assert runner.called("crc config set preset microshift")
     assert runner.called("crc config set modify-hosts-file false")
     commands = runner.commands
@@ -251,7 +251,7 @@ def test_create_upgrades_a_bundle_older_than_the_managed_release(
         text = (
             _crc_version_text("4.21.0", crc_release="2.58.0")
             if calls["n"] == 1
-            else _crc_version_text("4.22.13")
+        else _crc_version_text("5.0.0")
         )
         return CompletedCommand(argv=tuple(_argv), returncode=0, stdout=text)
 
@@ -272,7 +272,7 @@ def test_create_upgrades_a_bundle_older_than_the_managed_release(
     assert installed
     assert runner.called("crc delete -f")
     assert runner.called("crc setup")
-    assert "MicroShift: 4.22.13" in app_ctx.console.stdout
+    assert "MicroShift: 5.0.0" in app_ctx.console.stdout
 
 
 def test_create_allows_an_older_bundle_when_the_floor_is_lowered(app_ctx, tmp_path) -> None:
@@ -570,21 +570,17 @@ def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     assert not any("setcap" in command for command in runner.commands)
 
 
-def test_a_failed_setup_names_the_bundle_in_its_hint(app_ctx, tmp_path, monkeypatch) -> None:
+def test_a_failed_setup_names_the_crc_setup_command_in_its_hint(app_ctx, tmp_path, monkeypatch) -> None:
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
     runner._rules.insert(0, (("crc", "setup"), CompletedCommand(argv=("crc",), returncode=1)))
     app_ctx.config.set("crc.ocp_version", "5")
-    bundle = tmp_path / "crc_microshift_vfkit_5.0.0_arm64.crcbundle"
-    monkeypatch.setattr(bootstrap.bundle_fetch, "ensure_bundle", lambda ctx, version: bundle)
+    monkeypatch.setattr(bootstrap.bundle_fetch, "ensure_bundle", lambda ctx, version: None)
 
     with pytest.raises(AapDemoError) as excinfo:
         bootstrap.create(
             app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
         )
-    assert (
-        f"Run `{bootstrap._shell_command(['crc', 'setup', '-b', str(bundle)])}` in a terminal"
-        in (excinfo.value.hint or "")
-    )
+    assert "Run `crc setup` in a terminal" in (excinfo.value.hint or "")
 
 
 @pytest.mark.parametrize(
@@ -720,13 +716,13 @@ def test_create_ocp_5_starts_the_verified_bundle(app_ctx, tmp_path, monkeypatch)
         app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
     )
 
-    assert fetched == ["5.0.0"]
-    # setup gets the same file, so CRC does not download the bundle it ships.
-    assert f"crc setup -b {bundle}" in runner.commands
+    assert fetched == []
+    # CRC 2.65 ships the selected bundle, so setup/start need no bundle path.
+    assert "crc setup" in runner.commands
     start = next(c for c in runner.commands if c.startswith("crc start -p"))
-    assert start.endswith(f"-b {bundle}")
+    assert not start.endswith("-b " + str(bundle))
     assert "MicroShift: 5.0.0" in app_ctx.console.stdout
-    assert "checked this bundle against Red Hat's signed checksum" in app_ctx.console.stdout
+    assert "MicroShift: 5.0.0" in app_ctx.console.stdout
 
 
 def test_an_unreachable_mirror_is_a_retry_message(app_ctx, tmp_path, monkeypatch) -> None:

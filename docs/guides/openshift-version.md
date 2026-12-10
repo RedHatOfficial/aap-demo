@@ -11,7 +11,7 @@ resource: https://github.com/RedHatOfficial/aap-demo
 # Choose an OpenShift version
 
 `aap-demo create` builds a MicroShift cluster on the newest OpenShift version aap-demo supports. Today that
-is 4.22.13, the version CRC 2.64.0 ships, so nothing extra is downloaded. Most people never need this page.
+is 5.0.0, the version CRC 2.65.0 ships, so nothing extra is downloaded. Most people never need this page.
 
 ## See the choices
 
@@ -21,8 +21,8 @@ aap-demo ocp-version-list
 
 ```text
 VERSION   STATUS                      SOURCE
-5.0.0     stable, not default yet     download
-4.22.13   stable, default             CRC 2.64.0 (built in)
+5.0.0     stable, default             CRC 2.65.0 (built in)
+4.22.13   stable                      download
 4.22.0    untested                    download
 4.21.7    untested                    download
 4.21.0    untested                    download
@@ -90,6 +90,6 @@ OpenShift 5 is supported but is not the default yet:
 ## CRC_VERSION
 
 `CRC_VERSION` (`--crc-version`, `crc.version`) is deprecated. It still lowers the version floor for the CRC
-already on your PATH, so `create` keeps an older CRC instead of installing 2.64.0, and builds the bundle that
+already on your PATH, so `create` keeps an older CRC instead of installing 2.65.0, and builds the bundle that
 CRC ships. Use `--ocp-version` to choose the cluster version. When both are set, `--ocp-version` decides the
 version.

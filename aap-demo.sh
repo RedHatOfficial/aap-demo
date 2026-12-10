@@ -62,12 +62,13 @@ source "${SCRIPT_DIR}/includes/aap-readiness.sh"
 
 # Recommended CRC/MicroShift version for stable deployments
 # Older versions may encounter VM transport or operator catalog issues.
-CRC_RECOMMENDED_VERSION="4.22"
+CRC_RECOMMENDED_VERSION="5.0"
 
 # Minimum CRC/MicroShift version threshold for deployment
-# Default: 4.22 (avoids signature validation issues)
+# Default: 5.0 (current supported CRC/MicroShift pairing)
 # Override to lower value to force deployment on older versions (advanced users only)
-CRC_VERSION="${CRC_VERSION:-4.22}"
+CRC_VERSION="${CRC_VERSION:-5.0}"
+CRC_MANAGED_VERSION="2.65"
 
 # Default values
 _NAMESPACE_EXPLICIT="${NAMESPACE:+true}"
@@ -933,9 +934,33 @@ _verify_crc_version() {
     echo "  aap-demo create"
     echo ""
     echo "Or bypass version check with explicit override:"
-    echo "  CRC_VERSION=4.22 aap-demo deploy"
+    echo "  CRC_VERSION=5.0 aap-demo deploy"
     echo ""
     return 1
+  fi
+
+  # CRC 2.65 is the managed client for the MicroShift 5.0 bundle. If the
+  # client reports an older release, fail before deployment can touch OLM.
+  local installed_crc_release crc_major crc_minor managed_major managed_minor
+  installed_crc_release=$(crc version 2>/dev/null | awk -F: '/^CRC version:/ {print $2; exit}' \
+    | grep -oE '^[[:space:]]*[0-9]+\.[0-9]+' | tr -d ' ' || true)
+  if [ -n "$installed_crc_release" ]; then
+    crc_major="${installed_crc_release%%.*}"
+    crc_minor="${installed_crc_release#*.}"
+    managed_major="${CRC_MANAGED_VERSION%%.*}"
+    managed_minor="${CRC_MANAGED_VERSION#*.}"
+    if [ "$crc_major" -lt "$managed_major" ] \
+      || { [ "$crc_major" -eq "$managed_major" ] && [ "$crc_minor" -lt "$managed_minor" ]; }; then
+      echo ""
+      echo "ERROR: CRC release is too old"
+      echo "  Required: $CRC_MANAGED_VERSION or newer"
+      echo "  Installed: $installed_crc_release"
+      echo ""
+      echo "Install the current CRC release, run 'crc setup', then recreate the cluster."
+      echo "  Download latest CRC: https://console.redhat.com/openshift/create/local"
+      echo ""
+      return 1
+    fi
   fi
 
   # Parse major.minor from installed version
@@ -971,7 +996,7 @@ _verify_crc_version() {
     echo "  Required: $CRC_VERSION or newer"
     echo "  Installed: $installed_version"
     echo ""
-    echo "MicroShift 4.22+ is required to avoid signature validation issues with the operator catalog."
+    echo "MicroShift 5.0+ is the supported baseline for the current operator catalog."
     echo ""
     echo "To fix:"
     echo "  1. Delete the current cluster: aap-demo destroy"

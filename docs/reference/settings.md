@@ -70,7 +70,7 @@ See [Choose a version](../guides/choose-a-version.md).
 
 | | |
 | --- | --- |
-| Default | The newest supported stable version (4.22.13) |
+| Default | The newest supported stable version (5.0.0) |
 | Flag | `--ocp-version` on `create` |
 | Environment variable | `CRC_OCP_VERSION` |
 | Saved key | `crc.ocp_version` |

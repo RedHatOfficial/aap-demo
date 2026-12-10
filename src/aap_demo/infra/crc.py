@@ -19,11 +19,11 @@ STATE_STOPPED = "stopped"
 STATE_NOT_CREATED = "not_created"
 STATE_UNKNOWN = "unknown"
 
-#: Bash defaults (aap-demo.sh). ``CRC_VERSION`` may be lowered; the warning
-#: still uses ``CRC_RECOMMENDED_VERSION``. Create and deploy both use this
-#: floor, so a new cluster is the release deploy will accept.
-RECOMMENDED_VERSION = "4.22"
-MINIMUM_VERSION = "4.22"
+#: The CRC 2.65.0 bundle used by this release contains MicroShift 5.0.0.
+#: ``CRC_VERSION`` may be lowered for an explicitly older deployment; the
+#: warning still uses this supported baseline.
+RECOMMENDED_VERSION = "5.0"
+MINIMUM_VERSION = "5.0"
 #: Page the manual install hint points at. ``create`` installs the release in
 #: ``data/crc-release`` itself; ``.github/workflows/crc-release.yaml`` opens a
 #: pull request when crc-org/crc publishes a newer one.
@@ -42,7 +42,7 @@ def managed_crc_release() -> str:
 
 
 def normalize_release(tag: str) -> str:
-    """``v2.64.0`` and ``2.58.0+sha`` both become ``2.64.0`` / ``2.58.0``."""
+    """``v2.65.0`` and ``2.58.0+sha`` both become ``2.65.0`` / ``2.58.0``."""
     text = tag.strip()
     if text[:1] in ("v", "V"):
         text = text[1:]
@@ -70,6 +70,23 @@ def crc_client_version(text: str) -> Optional[str]:
         if sep == ":" and label == "CRC version":
             return value.strip()
     return None
+
+
+def installed_client_release(runner: Any) -> Optional[str]:
+    """Return the installed CRC client's release from ``crc version``."""
+    try:
+        result = runner.run(["crc", "version"], timeout=STATUS_TIMEOUT_SECONDS)
+    except Exception:  # noqa: BLE001 - an unavailable CRC is reported by the caller
+        return None
+    if not result.ok:
+        return None
+    value = crc_client_version(result.stdout)
+    if value is None:
+        return None
+    try:
+        return normalize_release(value)
+    except ValueError:
+        return None
 
 
 #: ``_crc_status_json`` polls 20 times at 0.1s (includes/infra-crc.sh). The CRC
@@ -262,7 +279,9 @@ def _ocp_minimum(ctx: Any) -> str:
     from aap_demo.infra import ocp_version
 
     config = getattr(ctx, "config", None)
-    value = str(config.get("crc.ocp_version", "") or "").strip() if config is not None else ""
+    value = str(getattr(ctx, "env", {}).get("AAP_OCP_VERSION", "") or "").strip()
+    if not value and config is not None:
+        value = str(config.get("crc.ocp_version", "") or "").strip()
     if not value:
         return ""
     profile = ocp_version.load_profiles().get(ocp_version.parse(value)[0])
@@ -272,9 +291,11 @@ def _ocp_minimum(ctx: Any) -> str:
 def verify_version(ctx: Any) -> bool:
     """Ports ``_verify_crc_version`` (upstream #167).
 
-    A cluster older than ``CRC_VERSION`` (default 4.22) is rejected. A cluster
+    A cluster older than ``CRC_VERSION`` (default 5.0) is rejected. A cluster
     older than ``CRC_RECOMMENDED_VERSION`` warns even when an override lowered
-    the hard minimum. Returns False when deploy must stop.
+    the hard minimum. The installed CRC client must also be at least the
+    managed release unless an explicit older ``CRC_VERSION`` override is set.
+    Returns False when deploy must stop.
     """
     installed_text = str(status_json(ctx.runner).get("openshiftVersion", "") or "")
     installed = parse_version(installed_text)
@@ -286,7 +307,7 @@ def verify_version(ctx: Any) -> bool:
         ctx.console.err("  aap-demo create")
         ctx.console.err("")
         ctx.console.err("Or bypass version check with explicit override:")
-        ctx.console.err("  CRC_VERSION=4.22 aap-demo deploy")
+        ctx.console.err(f"  CRC_VERSION={MINIMUM_VERSION} aap-demo deploy")
         ctx.console.err("")
         return False
 
@@ -294,6 +315,37 @@ def verify_version(ctx: Any) -> bool:
     minimum = _version_pair(requested_version(ctx) or _ocp_minimum(ctx), MINIMUM_VERSION)
     shown = _VERSION_RE.match(installed_text.strip())
     shown_text = shown.group(0) if shown else installed_text
+    requested = requested_version(ctx)
+    older_override = bool(
+        requested
+        and _below(
+            _version_pair(requested, MINIMUM_VERSION),
+            _version_pair(MINIMUM_VERSION, MINIMUM_VERSION),
+        )
+    )
+
+    client_release = installed_client_release(ctx.runner)
+    managed_release = managed_crc_release()
+    if client_release is None:
+        ctx.console.warn("Could not verify the installed CRC release")
+        ctx.console.out("  Run 'crc version' and 'crc setup' if the VM or API is unreachable.")
+    elif not older_override:
+        try:
+            old_client = parse_release(client_release) < parse_release(managed_release)
+        except ValueError:
+            old_client = True
+        if old_client:
+            ctx.console.err("")
+            ctx.console.err("ERROR: CRC release is too old")
+            ctx.console.err(f"  Required: {managed_release} or newer")
+            ctx.console.err(f"  Installed: {client_release}")
+            ctx.console.err("")
+            ctx.console.err("To fix:")
+            ctx.console.err("  1. Install the current CRC release and run 'crc setup'")
+            ctx.console.err("  2. Delete and recreate the cluster: aap-demo destroy && aap-demo create")
+            ctx.console.err(f"  3. Download latest CRC: {CRC_DOWNLOAD_URL}")
+            ctx.console.err("")
+            return False
 
     if _below(installed, recommended):
         ctx.console.warn("CRC/MicroShift version is below the recommended version")
@@ -305,7 +357,7 @@ def verify_version(ctx: Any) -> bool:
         ctx.console.out("")
 
     if _below(installed, minimum):
-        required = requested_version(ctx) or MINIMUM_VERSION
+        required = requested or MINIMUM_VERSION
         ctx.console.err("")
         ctx.console.err("ERROR: CRC version too old")
         ctx.console.err(f"  Required: {required} or newer")

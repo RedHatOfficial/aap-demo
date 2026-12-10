@@ -94,6 +94,12 @@ def test_release_is_newer_compares_numeric_crc_versions() -> None:
         infra_crc.normalize_release("2.65.0-rc.1")
 
 
+def test_managed_crc_release_is_the_current_microshift_5_release() -> None:
+    assert infra_crc.managed_crc_release() == "2.65.0"
+    assert infra_crc.RECOMMENDED_VERSION == "5.0"
+    assert infra_crc.MINIMUM_VERSION == "5.0"
+
+
 def test_bundled_microshift_version_prefers_the_microshift_line() -> None:
     text = "CRC version: 2.63.0\nOpenShift version: 4.22.7\nMicroShift version: 4.22.0\n"
     assert infra_crc.bundled_microshift_version(text) == "4.22.0"
@@ -102,24 +108,47 @@ def test_bundled_microshift_version_prefers_the_microshift_line() -> None:
 
 
 def test_verify_version_accepts_the_recommended_release(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"openshiftVersion": "4.22.5"}')
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("crc status -o json", stdout='{"openshiftVersion": "5.0.0"}')
+        .ok("crc version", stdout="CRC version: 2.65.0\nMicroShift version: 5.0.0\n")
+    )
     assert infra_crc.verify_version(app_ctx) is True
     assert app_ctx.console.stderr == ""
 
 
 def test_verify_version_warns_and_rejects_below_the_minimum(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"openshiftVersion": "4.21.0"}')
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("crc status -o json", stdout='{"openshiftVersion": "4.22.13"}')
+        .ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
+    )
     assert infra_crc.verify_version(app_ctx) is False
-    assert "below the recommended version" in app_ctx.console.stderr
-    assert "CRC version too old" in app_ctx.console.stderr
+    assert "CRC release is too old" in app_ctx.console.stderr
+    assert "crc setup" in app_ctx.console.stderr
 
 
 def test_verify_version_warns_but_allows_an_explicit_lower_minimum(app_ctx) -> None:
-    app_ctx.env = {"CRC_VERSION": "4.21"}
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"openshiftVersion": "4.21.9"}')
+    app_ctx.env = {"CRC_VERSION": "4.22"}
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("crc status -o json", stdout='{"openshiftVersion": "4.22.13"}')
+        .ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
+    )
     assert infra_crc.verify_version(app_ctx) is True
     assert "below the recommended version" in app_ctx.console.stderr
     assert "too old" not in app_ctx.console.stderr
+
+
+def test_verify_version_rejects_old_crc_before_cluster_deploy(app_ctx) -> None:
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("crc status -o json", stdout='{"openshiftVersion": "5.0.0"}')
+        .ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 5.0.0\n")
+    )
+    assert infra_crc.verify_version(app_ctx) is False
+    assert "CRC release is too old" in app_ctx.console.stderr
+    assert "Required: 2.65.0" in app_ctx.console.stderr
 
 
 def test_verify_version_fails_when_crc_does_not_report_one(app_ctx) -> None:

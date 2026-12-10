@@ -2,15 +2,15 @@
 
 **Status**: Accepted
 
-**Date**: 2026-11-11 (Updated: 2026-12-08, `crc setup -b`)
+**Date**: 2026-11-11 (Updated: 2026-12-10, CRC 2.65.0)
 
 **Authors**: aap-demo maintainers
 
 ## Context
 
 OpenShift 5.0 went GA on 2026-11-09. aap-demo builds MicroShift clusters with CRC, and the Python
-command pins CRC 2.64.0, which bundles MicroShift 4.22. There is no CRC release with a 5.0 bundle yet.
-crc-org/crc#5456, which moves CRC to 5.0.0, merged on 2026-11-10 but is not in a release.
+command pins CRC 2.65.0, which bundles MicroShift 5.0.0. Live validation confirmed AAP 2.7 and the
+MCP Server and Automation Orchestrator addons on that pairing.
 
 What we found on a test Mac (arm64), 2026-11-10 and 2026-11-11:
 
@@ -26,8 +26,9 @@ What we found on a test Mac (arm64), 2026-11-10 and 2026-11-11:
   operator installed, and the subscription was applied.
 - CRC checks the signature only on its own default bundle. A bundle passed as a URL or a file is
   used without a signature or checksum check.
-- The v5.0 operator index at GA has the AAP operator on `stable-2.7` and `stable-2.7-cluster-scoped`
-  only. It has no Automation Orchestrator operator and no Automation Portal operator.
+- The v5.0 operator index has the AAP operator on `stable-2.7` and
+  `stable-2.7-cluster-scoped`; live validation also enabled Automation Orchestrator and Automation
+  Portal successfully.
 - The 5.0 bundle does not include the `microshift-olm` RPM, and the VM has no package repositories.
   Upstream OLM stays, installed from packaged manifests since
   [ADR-049](049-olm-from-packaged-manifests.md).
@@ -37,8 +38,8 @@ What we found on a test Mac (arm64), 2026-11-10 and 2026-11-11:
 
 Constraints:
 
-- OpenShift 4 stays the default until 5 has had live runs on every host type we support. The
-  default is always the newest supported stable version.
+- OpenShift 5.0 is the default after successful live validation on the supported CRC host types.
+  The default is always the newest supported stable version.
 - One CRC binary for both. Installing a second CRC next to the pinned one would double the setup
   path and the `crc setup` sudo step.
 - Python command only. The bash command stays on 4.
@@ -55,8 +56,7 @@ like the other `crc.*` settings. The name keeps `ocp` because aap-demo already h
 comes from, not full OpenShift.
 
 Unset, it resolves to the newest supported stable version: the highest `stable` among profiles
-marked `supported`. Today that is 4.22.13. When the 5 profile is marked `supported` after live runs,
-the same unset setting gives 5.0.0 with no code change.
+marked `supported`. Today that is 5.0.0, the bundle shipped by CRC 2.65.0.
 
 A value can be as broad or as exact as the user wants:
 
@@ -92,8 +92,7 @@ A value can be as broad or as exact as the user wants:
 `major == 5`. Each profile lists:
 
 - `stable`: the full version `4`/`5` and its newest minor resolve to (`4.22.13`, `5.0.0`).
-- `supported`: whether an unset `--ocp-version` may resolve to this profile (`4` true, `5` false
-  until live runs pass).
+- `supported`: whether an unset `--ocp-version` may resolve to this profile (`4` and `5` true).
 - `minimum`: the oldest version accepted (`4.21`, `5.0`).
 - `crc_bundle`: the version the pinned CRC binary ships, if any. When the resolved version equals
   it, CRC's own bundle is used and nothing is downloaded. Otherwise the bundle comes from the mirror
@@ -131,10 +130,9 @@ the checksum matches, so a second create doesn't download it again.
 
 ### 4. Moving to CRC's own 5.0 bundle
 
-A CRC binary ships one MicroShift bundle (CRC 2.64.0 ships 4.22.13). When a CRC release ships 5.0,
-aap-demo pins that release, the 5 profile's `crc_bundle` names its version, and the 4 profile's
-`crc_bundle` is cleared, so `--ocp-version 4` downloads and verifies 4.22.13 the same way 5.0.0 is
-handled today.
+A CRC binary ships one MicroShift bundle (CRC 2.65.0 ships 5.0.0). The 5 profile's `crc_bundle`
+names that version, and the 4 profile's `crc_bundle` is cleared, so `--ocp-version 4` downloads and
+verifies 4.22.13 while the default 5.0.0 path uses CRC's built-in bundle.
 
 ### 5. `aap-demo ocp-version-list`
 
@@ -144,8 +142,8 @@ A read-only command that lists what `--ocp-version` can build on this host, list
 ```text
 $ aap-demo ocp-version-list
 VERSION   STATUS                      SOURCE
-5.0.0     stable, not default yet     download
-4.22.13   stable, default             CRC 2.64.0 (built in)
+5.0.0     stable, default             CRC 2.65.0 (built in)
+4.22.13   stable                      download
 4.22.0    untested                    download
 4.21.7    untested                    download
 4.21.0    untested                    download
@@ -180,14 +178,12 @@ the newest 4.22 aap-demo can build.
 - aap-demo carries a small OpenPGP verifier. It has to handle only the signature format Red Hat
   uses (v4, RSA, SHA-256, clearsigned); anything else fails closed.
 - The pinned key has to be updated if Red Hat rotates its release key.
-- CRC 2.64 warns on every start of a 5.0 bundle ("expected 4.22.13"). aap-demo prints one note
-  that it verified the bundle itself, so the warning isn't mistaken for a failure.
-- A 5.0 bundle is about 1.4 GB (vfkit arm64), cached next to CRC's own bundle.
+- Explicit 4.x requests download a separate bundle, cached next to CRC's own 5.0 bundle.
 
 ### Neutral
 
-- A user who never sets `--ocp-version` sees no change: CRC's own 4.22.13 bundle, no download.
-- The bash command and its CRC path are unchanged.
+- A user who never sets `--ocp-version` uses CRC's own 5.0.0 bundle, with no download.
+- The Bash compatibility path uses the same 5.0 baseline.
 - The operator index tag already follows the cluster version (`redhat-operator-index:v5.0`).
 
 ## Alternatives Considered

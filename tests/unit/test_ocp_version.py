@@ -26,21 +26,21 @@ def _no_network():
 def test_profiles_load_for_4_and_5() -> None:
     profiles = ocp.load_profiles()
     assert sorted(profiles) == [4, 5]
-    assert profiles[4].crc_bundle == profiles[4].stable
-    assert profiles[5].crc_bundle is None
+    assert profiles[4].crc_bundle is None
+    assert profiles[5].crc_bundle == profiles[5].stable
     assert "stable-2.6" not in profiles[5].aap_channels
-    assert profiles[5].operators == ()
+    assert profiles[5].operators == ("automation-orchestrator", "automation-portal")
 
 
 def test_the_4_profile_matches_the_pinned_crc_release() -> None:
     """crc-release and the 4 profile move together when CRC is bumped."""
-    assert infra_crc.managed_crc_release() == "2.64.0"
-    assert ocp.load_profiles()[4].crc_bundle == "4.22.13"
+    assert infra_crc.managed_crc_release() == "2.65.0"
+    assert ocp.load_profiles()[5].crc_bundle == "5.0.0"
 
 
 def test_unset_is_the_newest_supported_stable_without_the_network() -> None:
     resolved = ocp.resolve("", available=_no_network)
-    assert resolved.version == "4.22.13"
+    assert resolved.version == "5.0.0"
     assert resolved.builtin and resolved.stable
 
 
@@ -53,14 +53,14 @@ def test_unset_follows_a_newly_supported_major() -> None:
 @pytest.mark.parametrize("value", ["4", "4.22", "4.22.13"])
 def test_major_minor_and_exact_stable_agree(value: str) -> None:
     resolved = ocp.resolve(value, available=_no_network)
-    assert (resolved.version, resolved.builtin) == ("4.22.13", True)
+    assert (resolved.version, resolved.builtin) == ("4.22.13", False)
 
 
 @pytest.mark.parametrize("value", ["5", "5.0", "5.0.0"])
 def test_5_needs_a_download_but_no_lookup(value: str) -> None:
     resolved = ocp.resolve(value, available=_no_network)
     assert resolved.version == "5.0.0"
-    assert resolved.builtin is False and resolved.stable is True
+    assert resolved.builtin is True and resolved.stable is True
 
 
 def test_an_older_minor_takes_its_newest_patch_from_the_mirror() -> None:
@@ -213,29 +213,29 @@ def test_host_versions_reads_only_versions_at_or_above_the_minimum() -> None:
 
 def test_rows_mark_stable_default_and_source() -> None:
     table = ocp_list.rows(
-        crc_release="2.64.0", host_versions=lambda m: ["4.21.7", "4.22.13", "5.0.0"]
+        crc_release="2.65.0", host_versions=lambda m: ["4.21.7", "4.22.13", "5.0.0"]
     )
     by_version = {row["version"]: row for row in table}
     assert [row["version"] for row in table] == ["5.0.0", "4.22.13", "4.21.7"]
-    assert by_version["4.22.13"]["status"] == "stable, default"
-    assert by_version["4.22.13"]["source"] == "CRC 2.64.0 (built in)"
-    assert by_version["4.22.13"]["default"] is True
-    assert by_version["5.0.0"]["status"] == "stable, not default yet"
-    assert by_version["5.0.0"]["source"] == "download"
+    assert by_version["5.0.0"]["status"] == "stable, default"
+    assert by_version["5.0.0"]["source"] == "CRC 2.65.0 (built in)"
+    assert by_version["5.0.0"]["default"] is True
+    assert by_version["4.22.13"]["status"] == "stable"
+    assert by_version["4.22.13"]["source"] == "download"
     assert by_version["4.21.7"]["status"] == "untested"
 
 
 def test_rows_say_when_this_host_has_no_bundle() -> None:
-    table = ocp_list.rows(crc_release="2.64.0", host_versions=lambda m: ["4.22.13"])
+    table = ocp_list.rows(crc_release="2.65.0", host_versions=lambda m: ["4.22.13"])
     five = next(row for row in table if row["version"] == "5.0.0")
-    assert five["source"] == "no bundle for this host"
+    assert five["source"] == "CRC 2.65.0 (built in)"
 
 
 def test_rows_work_offline_with_the_pinned_versions() -> None:
     def offline(minimum: str):
         raise urllib.error.URLError("no network")
 
-    table = ocp_list.rows(crc_release="2.64.0", host_versions=offline)
+    table = ocp_list.rows(crc_release="2.65.0", host_versions=offline)
     assert [row["version"] for row in table] == ["5.0.0", "4.22.13"]
     assert all(row["checked"] is False for row in table)
     assert "(not checked)" in ocp_list.render_text(table)
@@ -248,7 +248,7 @@ def test_all_lists_versions_below_the_minimum() -> None:
         seen.append(minimum)
         return ["4.12.9", "4.22.13"]
 
-    table = ocp_list.rows(crc_release="2.64.0", show_all=True, host_versions=listing)
+    table = ocp_list.rows(crc_release="2.65.0", show_all=True, host_versions=listing)
     assert seen == ["0.0.0"]
     assert next(r for r in table if r["version"] == "4.12.9")["status"] == "not supported"
 

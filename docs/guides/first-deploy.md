@@ -53,7 +53,7 @@ aap-demo create
 This builds the virtual machine only. It does not install AAP yet. If a cluster is already running,
 `create` stops and tells you to deploy or destroy first.
 
-`create` downloads CRC 2.64.0 when the `crc` command on your PATH is older. That release's
+`create` downloads CRC 2.65.0 when the `crc` command on your PATH is older. That release's
 `crc setup` uses sudo to run `setcap cap_net_bind_service=+ep` on the binary. The capability
 is `CAP_NET_BIND_SERVICE`, so CRC can bind low ports without staying root. aap-demo does not
 run `setcap` itself. If sudo cannot prompt, `create` stops.

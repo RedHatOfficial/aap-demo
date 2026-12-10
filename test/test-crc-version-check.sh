@@ -69,7 +69,11 @@ fi
 echo "Required CRC version (from aap-demo.sh): $REQUIRED_CRC_VERSION"
 
 # Use a version that's definitely wrong (one minor version back)
-WRONG_VERSION=$(echo "$REQUIRED_CRC_VERSION" | awk -F. '{print $1"."($2-2)}')
+if [ "$REQUIRED_CRC_VERSION" = "5.0" ]; then
+  WRONG_VERSION="4.22"
+else
+  WRONG_VERSION=$(echo "$REQUIRED_CRC_VERSION" | awk -F. '{print $1"."($2-2)}')
+fi
 echo "Testing with wrong version: $WRONG_VERSION"
 echo ""
 
