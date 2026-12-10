@@ -21,10 +21,11 @@ jobs:
           exit 1
 
       - name: Check PR title length
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          title="${{ github.event.pull_request.title }}"
-          if [ ${#title} -gt 72 ]; then
-            echo "::error::PR title is too long (${#title} characters, max 72)"
+          if [ ${#PR_TITLE} -gt 72 ]; then
+            echo "::error::PR title is too long (${#PR_TITLE} characters, max 72)"
             exit 1
           fi
 
