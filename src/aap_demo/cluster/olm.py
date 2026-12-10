@@ -2,9 +2,9 @@
 
 Two halves:
 
-* :func:`ensure_installed` ports ``addons/olm/deploy.sh``. Per the design's
-  three-tier model ``olm`` is a **built-in**, not an addon, so it lands
-  here rather than as an addon plugin — MicroShift ships no OLM and nothing
+* :func:`ensure_installed` installs upstream OLM from manifests shipped in
+  the package, the same way on macOS, Linux and Windows (ADR-049). ``olm``
+  is a **built-in**, not an addon: MicroShift ships no OLM and nothing
   else in the deploy path works without it.
 * :func:`install_operator` ports the OLM half of ``deploy_latest``:
   render and apply the three manifests, wait for the
@@ -20,10 +20,10 @@ Two bash behaviors are preserved on purpose because they are *properties of
 the sed*, not accidents of it:
 
 * ``sed -e "s|namespace: aap|namespace: $NS|"`` on the Subscription has no
-  ``g`` and is case-sensitive, so it never touches ``sourceNamespace:``. The
-  YAML version sets ``metadata.namespace`` only, leaving ``sourceNamespace``
-  at its hardcoded ``aap-operator``. That is a latent bug for a non-default
-  namespace, but it is bash's behavior and fixing it is not in R6's brief.
+  ``g`` and is case-sensitive, so it never touched ``sourceNamespace:``, which
+  stayed ``aap-operator`` for any namespace. The port fixes that: the
+  Subscription points at the CatalogSource deploy creates in its own
+  namespace.
 * The OperatorGroup's ``s|- aap|- $NS|`` (no ``g``) rewrites the single
   ``targetNamespaces`` entry.
 
@@ -36,9 +36,12 @@ sets ``spec.channel`` to the requested channel unconditionally.
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from importlib.resources import files
+from typing import Any, Callable, Dict, List
 
 import yaml
 
@@ -47,15 +50,44 @@ from aap_demo.core import waiting
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.exec import kubectl
-from aap_demo.exec import operator_sdk as sdk
 
-OLM_INSTALL_RETRIES = 2
-OLM_INSTALL_RETRY_SECONDS = 15
+#: Upstream OLM v0 release shipped in ``data/olm/upstream`` (ADR-049). It is
+#: the version ``operator-sdk olm install`` put on macOS and Linux before.
+OLM_VERSION = "0.28.0"
+#: sha256 of the release's ``crds.yaml`` and ``olm.yaml``, uncompressed, as
+#: downloaded from github.com/operator-framework/operator-lifecycle-manager.
+OLM_MANIFEST_SHA256 = {
+    # pragma: allowlist nextline secret
+    "crds.yaml": "bac6ac8812e4113675a0c5b47c2ea53250c5736179e0072fb65dcf9355a88341",
+    # pragma: allowlist nextline secret
+    "olm.yaml": "08be45b5a68461e7320020d6d33db09fd17e44858db2b7422ea1b9777c2a3919",
+}
+OLM_APPLY_RETRIES = 2
+OLM_APPLY_RETRY_SECONDS = 15
+#: OLM's controllers, and the packageserver CSV they create, within ten minutes.
+OLM_READY_ATTEMPTS = 60
+OLM_READY_PAUSE_SECONDS = 10
+OLM_DEPLOYMENTS = ("olm-operator", "catalog-operator")
+CRD_ESTABLISHED_SECONDS = 120
 SUBSCRIPTION_CRD = "subscriptions.operators.coreos.com"
 OLM_NAMESPACE = "olm"
 OPERATORS_NAMESPACE = "operators"
-#: Ships with upstream OLM and cannot start on MicroShift, so bash removes it.
+#: Ships with upstream OLM, pulls ``catalog:latest`` and cannot start on
+#: MicroShift, so it is left out of the applied manifest.
 OPERATORHUB_CATALOG = "operatorhubio-catalog"
+#: Set on the ``olm`` and ``operators`` namespaces aap-demo creates, so an
+#: install of ours that stopped part way is told apart from anyone else's OLM,
+#: and on the AAP CatalogSource, OperatorGroup and Subscription, which
+#: ``clean`` deletes only when they carry it.
+MANAGED_BY_LABEL = "app.kubernetes.io/managed-by"
+MANAGED_BY = "aap-demo"
+MANAGED_SELECTOR = f"{MANAGED_BY_LABEL}={MANAGED_BY}"
+#: catalog-operator's image for ConfigMap catalogs. OLM 0.28.0 names it by the
+#: mutable ``latest`` tag; this is the digest that tag has had since 2023-09-05.
+CONFIGMAP_SERVER_IMAGE = (
+    "quay.io/operator-framework/configmap-operator-registry"
+    "@sha256:3e259e1e339ad9d388cb611745312ae1c0390c9338bfd6d9965811e1978d9d1c"
+)
 
 CSV_PREFIX = "aap-operator."
 #: ``for i in $(seq 1 60)`` at 10s — ten minutes.
@@ -80,6 +112,11 @@ def _dump(document: Dict[str, Any]) -> str:
     return yaml.safe_dump(document, sort_keys=False, default_flow_style=False)
 
 
+def _mark_ours(document: Dict[str, Any]) -> Dict[str, Any]:
+    document.setdefault("metadata", {}).setdefault("labels", {})[MANAGED_BY_LABEL] = MANAGED_BY
+    return document
+
+
 def render_catalogsource(namespace: str, ocp_version: str) -> str:
     """``sed -e s|redhat-operator-index:v[0-9.]*|…| -e s|namespace: aap-operator|…|``."""
     document = _load(data.OLM, "catalogsource.yaml")
@@ -87,7 +124,7 @@ def render_catalogsource(namespace: str, ocp_version: str) -> str:
     document["spec"]["image"] = _INDEX_TAG_RE.sub(
         f"redhat-operator-index:v{ocp_version}", document["spec"]["image"]
     )
-    return _dump(document)
+    return _dump(_mark_ours(document))
 
 
 def render_operatorgroup(namespace: str) -> str:
@@ -96,20 +133,21 @@ def render_operatorgroup(namespace: str) -> str:
     document["metadata"]["name"] = f"{namespace}-og"
     document["metadata"]["namespace"] = namespace
     document["spec"]["targetNamespaces"] = [namespace]
-    return _dump(document)
+    return _dump(_mark_ours(document))
 
 
 def render_subscription(namespace: str, channel: str) -> str:
-    """``sed -e s|namespace: aap|…| -e s|channel: stable-2.6|…|`` — with R6's fix.
+    """``sed -e s|namespace: aap|…| -e s|channel: stable-2.6|…|`` — with two fixes.
 
-    ``sourceNamespace`` is untouched, matching the non-global, case-sensitive
-    sed; ``spec.channel`` is set unconditionally, which the sed only *appeared*
-    to do (see the module docstring).
+    ``spec.channel`` is set unconditionally, which the sed only *appeared* to
+    do, and ``spec.sourceNamespace`` is the namespace the CatalogSource is
+    created in, which the sed never changed (see the module docstring).
     """
     document = _load(data.OLM, "subscription.yaml")
     document["metadata"]["namespace"] = namespace
     document["spec"]["channel"] = channel
-    return _dump(document)
+    document["spec"]["sourceNamespace"] = namespace
+    return _dump(_mark_ours(document))
 
 
 # ---------------------------------------------------------------------------
@@ -118,78 +156,195 @@ def render_subscription(namespace: str, channel: str) -> str:
 
 
 def is_installed(ctx: AppContext) -> bool:
+    """Any OLM: ours, or the one OpenShift ships, which is never replaced."""
     return kubectl.exists(ctx.runner, "crd", SUBSCRIPTION_CRD)
 
 
-def _delete_operatorhub_catalog(ctx: AppContext) -> None:
-    kubectl.delete(ctx.runner, "catsrc", OPERATORHUB_CATALOG, "-n", OLM_NAMESPACE)
+def upstream_manifest(name: str) -> str:
+    """One of the shipped OLM manifests, checked against its pinned sha256."""
+    packed = files(data.OLM).joinpath("upstream").joinpath(f"{name}.gz").read_bytes()
+    raw = gzip.decompress(packed)
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != OLM_MANIFEST_SHA256[name]:
+        raise AapDemoError(
+            f"The packaged OLM {name} does not match its checksum",
+            hint="Reinstall aap-demo: pipx install --force aap-demo",
+        )
+    return raw.decode("utf-8")
 
 
-def ensure_installed(
-    ctx: AppContext,
-    *,
-    which: Optional[Callable[[str], Optional[str]]] = None,
-    sleep: Callable[[float], None] = time.sleep,
-) -> bool:
-    """Ports ``addons/olm/deploy.sh``'s deploy action.
+def controller_documents() -> List[Dict[str, Any]]:
+    """``olm.yaml`` without ``operatorhubio-catalog``, its namespaces labelled as ours."""
+    documents = []
+    for doc in yaml.safe_load_all(upstream_manifest("olm.yaml")):
+        if not doc:
+            continue
+        metadata = doc.setdefault("metadata", {})
+        if doc.get("kind") == "CatalogSource" and metadata.get("name") == OPERATORHUB_CATALOG:
+            continue
+        if doc.get("kind") == "Namespace":
+            metadata.setdefault("labels", {})[MANAGED_BY_LABEL] = MANAGED_BY
+        if doc.get("kind") == "Deployment":
+            _pin_configmap_server_image(doc)
+        documents.append(doc)
+    return documents
 
-    The odd-looking "install failed, but check the CRDs anyway" branch is
-    bash's and is kept: ``operator-sdk olm install`` has an aggressive
-    internal timeout and reports failure for installs that in fact completed.
-    Only a genuinely partial install — no Subscription CRD — is cleaned up and
-    treated as fatal.
+
+def _pin_configmap_server_image(deployment: Dict[str, Any]) -> None:
+    for container in deployment["spec"]["template"]["spec"]["containers"]:
+        container["args"] = [
+            f"--configmapServerImage={CONFIGMAP_SERVER_IMAGE}"
+            if str(arg).startswith("--configmapServerImage=")
+            else arg
+            for arg in container.get("args") or []
+        ]
+
+
+def crd_names() -> List[str]:
+    """Every CRD in the packaged ``crds.yaml``."""
+    return [
+        doc["metadata"]["name"]
+        for doc in yaml.safe_load_all(upstream_manifest("crds.yaml"))
+        if doc and doc.get("kind") == "CustomResourceDefinition"
+    ]
+
+
+#: What deploy creates for the AAP operator and ``clean`` removes, in order.
+#: The Subscription goes first so OLM does not reinstall the CSV meanwhile;
+#: its InstallPlans are owned by it and go with it.
+AAP_OLM_RESOURCES = (
+    SUBSCRIPTION_CRD,
+    "catalogsources.operators.coreos.com",
+    "operatorgroups.operators.coreos.com",
+)
+
+
+def _wait_for_crds(ctx: AppContext) -> None:
+    """All of OLM's CRDs, not only the Subscription one, before its controllers start."""
+    waited = kubectl.run(
+        ctx.runner,
+        "wait",
+        "--for=condition=Established",
+        *(f"crd/{name}" for name in crd_names()),
+        f"--timeout={CRD_ESTABLISHED_SECONDS}s",
+    )
+    if not waited.ok:
+        raise AapDemoError(
+            f"OLM's CRDs were not established within {CRD_ESTABLISHED_SECONDS} seconds",
+            hint=(
+                f"{(waited.stderr or waited.stdout or '').strip()[-500:]}\n"
+                "Check them with: kubectl get crd | grep operators.coreos.com. "
+                "Then run aap-demo deploy again; it continues the install."
+            ).strip(),
+        )
+
+
+def _dump_all(documents: List[Dict[str, Any]]) -> str:
+    return yaml.safe_dump_all(documents, sort_keys=False)
+
+
+def _ours_incomplete(ctx: AppContext) -> bool:
+    """An earlier install of ours stopped before OLM was ready.
+
+    Only a labelled ``olm`` namespace is ours. It is applied first, so an
+    install that stopped after the CRDs is found too.
     """
-    import shutil
+    owner = kubectl.jsonpath(
+        ctx.runner,
+        "namespace",
+        OLM_NAMESPACE,
+        path="{.metadata.labels.app\\.kubernetes\\.io/managed-by}",
+    )
+    if owner != MANAGED_BY:
+        return False
+    return _packageserver_phase(ctx) != "Succeeded"
 
-    resolve = which if which is not None else shutil.which
 
+def _packageserver_phase(ctx: AppContext) -> str:
+    return kubectl.jsonpath(
+        ctx.runner, "csv", "packageserver", "-n", OLM_NAMESPACE, path="{.status.phase}"
+    )
+
+
+def _apply_olm(ctx: AppContext, manifest: str, what: str, sleep: Callable[[float], None]) -> None:
+    """Server-side apply: the CRDs are too large for client-side annotations."""
+    applied = kubectl.apply_stdin(ctx.runner, manifest, "--server-side", "--force-conflicts")
+    for _attempt in range(OLM_APPLY_RETRIES):
+        if applied.ok:
+            return
+        ctx.console.progress(f"Applying {what} failed. Trying again")
+        sleep(OLM_APPLY_RETRY_SECONDS)
+        applied = kubectl.apply_stdin(ctx.runner, manifest, "--server-side", "--force-conflicts")
+    if not applied.ok:
+        raise AapDemoError(
+            f"Could not apply OLM {what}",
+            hint=(applied.stderr or applied.stdout or "").strip()[-500:] or None,
+        )
+
+
+def _wait_ready(ctx: AppContext, sleep: Callable[[float], None]) -> None:
+    """Both controllers available, then the packageserver CSV Succeeded."""
+    ctx.console.progress("Waiting for the OLM controllers")
+    for _attempt in range(OLM_READY_ATTEMPTS):
+        rolled = ctx.runner.run(
+            [
+                "kubectl",
+                "wait",
+                "--for=condition=Available",
+                *(f"deployment/{name}" for name in OLM_DEPLOYMENTS),
+                "-n",
+                OLM_NAMESPACE,
+                f"--timeout={OLM_READY_PAUSE_SECONDS}s",
+            ]
+        )
+        if rolled.ok and _packageserver_phase(ctx) == "Succeeded":
+            return
+        sleep(OLM_READY_PAUSE_SECONDS)
+    minutes = OLM_READY_ATTEMPTS * OLM_READY_PAUSE_SECONDS * 2 // 60
+    raise AapDemoError(
+        f"OLM did not become ready within about {minutes} minutes",
+        hint=(
+            f"Check the OLM pods: kubectl get pods -n {OLM_NAMESPACE}. "
+            "Then run aap-demo deploy again; it continues the install."
+        ),
+    )
+
+
+def ensure_installed(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Install upstream OLM from the packaged manifests, on every platform (ADR-049).
+
+    A cluster whose Subscription CRD exists already has an OLM, possibly
+    OpenShift's own, and is left alone. The one exception is an install of
+    ours that stopped part way: the ``olm`` namespace carries our label but
+    the packageserver CSV never succeeded. Applying again is safe, since
+    server-side apply only changes what differs.
+    """
     if not kubectl.cluster_reachable(ctx.runner):
         raise AapDemoError(
             "kubectl not connected to cluster",
             hint="Make sure your cluster is running: crc start",
         )
 
-    sdk.ensure_available(ctx, which=resolve)
-
-    if is_installed(ctx):
+    if is_installed(ctx) and not _ours_incomplete(ctx):
         ctx.console.checkpoint("OLM is already installed")
-        status = sdk.olm_status(ctx)
-        for line in (status.stdout or "").splitlines()[:5]:
-            if line.startswith("  "):
-                ctx.console.note(line.strip())
         return True
 
-    # operator-sdk looks up the OLM release on GitHub, so a brief network problem
-    # fails it within seconds.
-    installed = sdk.olm_install(ctx)
-    for _attempt in range(OLM_INSTALL_RETRIES):
-        if installed.ok or is_installed(ctx):
-            break
-        ctx.console.progress("OLM install failed. Trying again")
-        sleep(OLM_INSTALL_RETRY_SECONDS)
-        installed = sdk.olm_install(ctx)
+    ctx.console.progress(f"Installing OLM {OLM_VERSION}")
+    controllers = controller_documents()
+    namespaces = [doc for doc in controllers if doc["kind"] == "Namespace"]
+    _apply_olm(ctx, _dump_all(namespaces), "namespaces", sleep)
+    _apply_olm(ctx, upstream_manifest("crds.yaml"), "CRDs", sleep)
+    _wait_for_crds(ctx)
+    _apply_olm(ctx, _dump_all(controllers), "controllers", sleep)
+    _wait_ready(ctx, sleep)
+    # Releases before this one installed OLM with operator-sdk, which created it.
+    _delete_operatorhub_catalog(ctx)
+    return True
 
-    if installed.ok:
-        _delete_operatorhub_catalog(ctx)
-        return True
 
-    ctx.console.warn("OLM install may have issues")
-    ctx.console.out("Check: operator-sdk olm status")
-    if is_installed(ctx):
-        _delete_operatorhub_catalog(ctx)
-        ctx.console.out("OLM CRDs are present — installation likely succeeded despite timeout.")
-        return True
-
-    ctx.console.out("ERROR: OLM installation incomplete. Cleaning up...")
-    kubectl.delete(ctx.runner, "namespace", OLM_NAMESPACE)
-    kubectl.delete(ctx.runner, "namespace", OPERATORS_NAMESPACE)
-    raise AapDemoError(
-        "OLM installation failed",
-        hint=(
-            f"{(installed.stderr or installed.stdout or '').strip()[-500:]}\n"
-            "  OLM is required for AAP deployments. Check the network, then run "
-            "aap-demo deploy again."
-        ).strip(),
+def _delete_operatorhub_catalog(ctx: AppContext) -> None:
+    kubectl.delete(
+        ctx.runner, "catsrc", OPERATORHUB_CATALOG, "-n", OLM_NAMESPACE, "--ignore-not-found"
     )
 
 

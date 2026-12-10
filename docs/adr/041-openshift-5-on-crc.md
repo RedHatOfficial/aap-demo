@@ -29,7 +29,8 @@ What we found on a test Mac (arm64), 2026-11-10 and 2026-11-11:
 - The v5.0 operator index at GA has the AAP operator on `stable-2.7` and `stable-2.7-cluster-scoped`
   only. It has no Automation Orchestrator operator and no Automation Portal operator.
 - The 5.0 bundle does not include the `microshift-olm` RPM, and the VM has no package repositories.
-  Upstream OLM from `operator-sdk olm install` stays.
+  Upstream OLM stays, installed from packaged manifests since
+  [ADR-049](049-olm-from-packaged-manifests.md).
 - The first test VM filled its root disk. CRC gives the persistent-volume pool its size out of
   `disk-size`, so the defaults (120 GB disk, 100 GB pool) leave about 20 GB for the root filesystem,
   where images live.

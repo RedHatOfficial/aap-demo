@@ -24,7 +24,7 @@ aap-demo help            # Full command reference
 
 - **OpenShift Local**: OpenShift Local VM running MicroShift, managed by `crc` CLI
 - **Storage**: LVMS (topolvm-provisioner) for RWO, in-cluster NFS server for RWX (nfs-local-rwx)
-- **OLM**: Installed via operator-sdk for operator lifecycle management
+- **OLM**: Upstream OLM 0.28.0, applied from manifests packaged with aap-demo (ADR-049)
 - **Namespace**: `aap-operator` (default), configurable via `NAMESPACE=`
 
 ## Common Issues and Fixes
