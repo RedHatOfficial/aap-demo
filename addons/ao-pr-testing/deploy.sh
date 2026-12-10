@@ -38,7 +38,15 @@ GITHUB_TOKEN=$(env_value AO_PR_TESTING_GITHUB_TOKEN '')
 GITHUB_REPOSITORY=$(env_value AO_PR_TESTING_GITHUB_REPOSITORY 'RedHatOfficial/aap-demo')
 WORKFLOW_NAME=$(env_value AO_PR_TESTING_WORKFLOW_NAME 'aap-demo PR Validation')
 EXECUTION_ENVIRONMENT_NAME=$(env_value AO_PR_TESTING_EE_NAME plaibook-ee)
-EXECUTION_ENVIRONMENT_IMAGE=$(env_value AO_PR_TESTING_EE_IMAGE ghcr.io/aknochow/plaibook-ee:latest)
+# One plaibook release names both halves: the plaibook-ee:<release> image and
+# the v<release> source tag, which plaibook's release workflow builds from the
+# same commit. Bump the release, never one half alone: review.yml calls modules
+# from the collections in the image, so a source that does not match the image
+# can fail to parse. AO_PR_TESTING_EE_IMAGE and
+# AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH override the halves for a fork or an
+# unreleased change; set them together. The bridge checks they match.
+PLAIBOOK_RELEASE=$(env_value AO_PR_TESTING_PLAIBOOK_RELEASE 0.1.35)
+EXECUTION_ENVIRONMENT_IMAGE=$(env_value AO_PR_TESTING_EE_IMAGE "ghcr.io/aknochow/plaibook-ee:${PLAIBOOK_RELEASE}")
 PLAIBOOK_PROJECT_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_PROJECT_NAME 'aap-demo Plaibook Review')
 PLAIBOOK_PROJECT_URL=$(env_value AO_PR_TESTING_PLAIBOOK_PROJECT_URL https://github.com/RedHatOfficial/aap-demo.git)
 LOCAL_PROJECT_BRANCH=$(git -C "$REPO_ROOT" branch --show-current 2>/dev/null || true)
@@ -46,10 +54,8 @@ LOCAL_PROJECT_BRANCH=$(git -C "$REPO_ROOT" branch --show-current 2>/dev/null || 
 PLAIBOOK_PROJECT_BRANCH=$(env_value AO_PR_TESTING_PLAIBOOK_PROJECT_BRANCH "$LOCAL_PROJECT_BRANCH")
 PLAIBOOK_PLAYBOOK=$(env_value AO_PR_TESTING_PLAIBOOK_PLAYBOOK addons/ao-pr-testing/playbooks/plaibook-review-bridge.yml)
 PLAIBOOK_SOURCE_URL=$(env_value AO_PR_TESTING_PLAIBOOK_SOURCE_URL https://github.com/aknochow/ansible-plaibook.git)
-# Pin mutable upstream source to the last revision verified in this dev
-# workflow. Set AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH=main explicitly when
-# testing newer plaibook changes.
-PLAIBOOK_SOURCE_BRANCH=$(env_value AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH b6cf163c427749074c56ea3e3850688a06c70274)
+# The source tag for PLAIBOOK_RELEASE; see the comment above it.
+PLAIBOOK_SOURCE_BRANCH=$(env_value AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH "v${PLAIBOOK_RELEASE}")
 PLAIBOOK_INVENTORY_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_INVENTORY_NAME 'aap-demo Plaibook Review Inventory')
 PLAIBOOK_JOB_TEMPLATE_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_JOB_TEMPLATE_NAME 'aap-demo | Plaibook PR Review')
 PLAIBOOK_PUBLISH_JOB_TEMPLATE_NAME=$(env_value AO_PR_TESTING_PLAIBOOK_PUBLISH_JOB_TEMPLATE_NAME 'aap-demo | Publish Plaibook PR Review')
