@@ -111,7 +111,7 @@ Before it runs the review, the bridge compares the collections the fetched
 source lists in `collections-requirements.yml` with the ones installed in the
 image. If any are missing, the job fails with one line naming them, which means
 the image and source were overridden to different commits. A planned follow-up
-in aap-demo opens a pull request to bump `AO_PR_TESTING_PLAIBOOK_RELEASE` when
+in aap-demo (#417) opens a pull request to bump `AO_PR_TESTING_PLAIBOOK_RELEASE` when
 plaibook cuts a release.
 
 The AAP Job Template has a 1800-second timeout by default;
