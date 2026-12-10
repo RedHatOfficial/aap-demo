@@ -10,6 +10,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,6 @@ from typing import Any, Callable, List, Optional, Sequence, cast
 
 PACKAGE = "aap-demo"
 PIPX_SPEC = "pipx==1.7.1"
-PACKAGE_SPEC = "aap-demo==2.0.0rc3"
 OC_PACKAGE_ID = "RedHat.OpenShift-Client"
 KUBECTL_PACKAGE_ID = "Kubernetes.kubectl"
 SETUP_COMMAND_TIMEOUT_SECONDS = 900
@@ -97,9 +97,9 @@ class SetupManager:
         self._ensure_pipx()
         self._refresh_pipx_bin_dir()
         if self._pipx_has_aap_demo():
-            self._run([*self._pipx(), "upgrade", PACKAGE_SPEC])
+            self._run([*self._pipx(), "upgrade", self._package_spec()])
         else:
-            self._run([*self._pipx(), "install", "--python", self.python, PACKAGE_SPEC])
+            self._run([*self._pipx(), "install", "--python", self.python, self._package_spec()])
             self.config_dir.mkdir(parents=True, exist_ok=True)
             self.pipx_owned_marker.write_text(PACKAGE, encoding="ascii")
 
@@ -174,6 +174,17 @@ class SetupManager:
             ]
         )
         self._refresh_path()
+
+    def _package_spec(self) -> str:
+        version_file = self.repo_root / "src" / "aap_demo" / "__init__.py"
+        try:
+            source = version_file.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SetupError(f"Could not read the package version from {version_file}") from exc
+        match = re.search(r"^__version__\s*=\s*[\'\"]([^\'\"]+)[\'\"]", source, re.MULTILINE)
+        if match is None:
+            raise SetupError(f"Could not find __version__ in {version_file}")
+        return f"{PACKAGE}=={match.group(1)}"
 
     def _has_kubectl_client(self) -> bool:
         return bool(self.which("kubectl")) or (os.name == "nt" and bool(self.which("oc")))

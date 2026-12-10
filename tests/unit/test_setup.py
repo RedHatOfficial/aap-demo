@@ -20,7 +20,14 @@ def test_python_setup_module_is_available() -> None:
 def test_bootstrap_uses_pinned_package_specs() -> None:
     setup = pytest.importorskip("aap_demo.setup")
     assert setup.PIPX_SPEC == "pipx==1.7.1"
-    assert setup.PACKAGE_SPEC == "aap-demo==2.0.0rc3"
+
+
+def test_bootstrap_package_spec_tracks_checkout_version(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    version_file = manager.repo_root / "src" / "aap_demo" / "__init__.py"
+    version_file.write_text('__version__ = "2.0.0rc4"\n', encoding="utf-8")
+
+    assert manager._package_spec() == "aap-demo==2.0.0rc4"
 
 
 def _manager(
@@ -38,6 +45,9 @@ def _manager(
     home.mkdir()
     repo.mkdir()
     (repo / "aap-demo.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    package_dir = repo / "src" / "aap_demo"
+    package_dir.mkdir(parents=True)
+    (package_dir / "__init__.py").write_text('__version__ = "2.0.0rc3"\n', encoding="utf-8")
     with patch.dict(os.environ, {"PIPX_BIN_DIR": str(home / ".local" / "bin")}):
         return setup.SetupManager(
             repo_root=repo,
