@@ -6,6 +6,9 @@ on:
     branches: [main, master]
     types: [opened, synchronize, reopened, edited]
 
+permissions:
+  contents: read
+
 jobs:
   metadata:
     name: PR Metadata Check
