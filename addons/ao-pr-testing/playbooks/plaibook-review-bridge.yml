@@ -104,8 +104,9 @@
         fail_msg: >-
           The plaibook source ({{ bridge_source_branch }}) needs collections the
           execution environment does not have: {{ bridge_missing | join(', ') }}.
-          The image and the source are out of step, usually because a plaibook
-          change merged and its image has not published yet. Rerun later.
+          The image and the source are out of step: set
+          AO_PR_TESTING_PLAIBOOK_RELEASE instead of overriding the image or the
+          source alone.
 
     # Ollama's OpenAI-compatible endpoint only accepts a scalar JSON-schema
     # type. The upstream verification schema uses [string, null] for an

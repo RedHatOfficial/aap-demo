@@ -30,9 +30,9 @@ The addon owns:
    ServiceAccount for explicit operator-led MCP inspection.
 3. An AAP Project and two Job Templates: one local plaibook-result bridge and
    one publication-only template, synchronized on launch and executed with the
-   upstream `ghcr.io/aknochow/plaibook-ee:latest` image. The bridge fetches the public
-   `https://github.com/aknochow/ansible-plaibook.git` source at runtime from a
-   tested immutable revision by default,
+   upstream `ghcr.io/aknochow/plaibook-ee:<release>` image. The bridge fetches the public
+   `https://github.com/aknochow/ansible-plaibook.git` source at runtime at the
+   matching `v<release>` tag,
    invokes its `review.yml`, reads the run-scoped JSON summary, and publishes
    the review and publication payload through Ansible `set_stats`. The review receives
    `review_type=pr`, `post_results=false`, and a runtime `review_targets_raw`
@@ -45,7 +45,7 @@ The addon owns:
    - a separate publication node that consumes the bridge's `artifacts` and
      retries GitHub delivery without rerunning the model review.
 5. A public AAP execution environment registration for the upstream
-   `ghcr.io/aknochow/plaibook-ee:latest` image, managed idempotently by the
+   `ghcr.io/aknochow/plaibook-ee:<release>` image, managed idempotently by the
    addon. The upstream image supplies the OpenShell, Claude, Gemini, OpenAI,
    Cursor, Kubernetes, and supporting Ansible collections required by the
    review. The image name and EE name are overrideable through
@@ -101,7 +101,7 @@ documentation.
 The implementation provisions the following AAP resources idempotently:
 
 - execution environment `plaibook-ee`, using the public upstream
-  `ghcr.io/aknochow/plaibook-ee:latest` image;
+  `ghcr.io/aknochow/plaibook-ee:<release>` image;
 - project `aap-demo Plaibook Review`, synchronized from the aap-demo bridge
   repository; and
 - Job Template `aap-demo | Plaibook PR Review` running
@@ -129,10 +129,15 @@ The dev profile intentionally runs without an OpenShell sandbox. Missing
 checkout, runner, permission, or run-scoped result remains blocked; the AAP EE
 is the execution boundary for this local-only workflow.
 
-The plaibook source defaults to commit
-`b6cf163c427749074c56ea3e3850688a06c70274`, which was the last revision
-verified by the successful PR 137 run. The source ref remains overrideable for
-deliberate upstream testing, but mutable `main` is not the default. The bridge
+The image and the source come from one plaibook release
+(`AO_PR_TESTING_PLAIBOOK_RELEASE`, `0.1.35` by default): the
+`plaibook-ee:<release>` image and the `v<release>` source tag, which plaibook's
+release workflow builds from the same commit. They are bumped together. An
+earlier default pinned the source to commit `b6cf163` while the image followed
+`:latest`; when plaibook removed the Cursor provider, the old `review.yml`
+named a collection the image no longer had and every run failed at parse time.
+Before the nested run, the bridge checks that the image has every collection
+the source's `collections-requirements.yml` lists. The bridge
 Job Template defaults to a 1800-second timeout so a hung upstream review fails
 boundedly instead of holding an AAP worker indefinitely.
 
