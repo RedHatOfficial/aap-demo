@@ -532,6 +532,19 @@ def test_nipio_restart_stays_under_the_domain_step(app_ctx, tmp_path) -> None:
         "Waiting for the MicroShift API",
     ]
     assert "Restarting MicroShift with the nip.io domain" in app_ctx.console.stdout
+    assert any(call.argv[-1] == "sudo systemctl restart microshift" for call in runner.calls)
+    assert all("rm -rf" not in call.argv[-1] for call in runner.calls)
+
+
+def test_failed_domain_restart_stops_before_api_checks(app_ctx, tmp_path) -> None:
+    def ssh_result(argv):
+        failed = argv[-1] == "sudo systemctl restart microshift"
+        return CompletedCommand(argv=argv, returncode=1 if failed else 0)
+
+    app_ctx.runner = FakeRunner().register("ssh", ssh_result)
+    with pytest.raises(AapDemoError, match="Could not restart MicroShift"):
+        bootstrap._configure_nipio(app_ctx, tmp_path / "id_ecdsa", sleep=lambda _: None)
+    assert len(app_ctx.runner.calls) == 2
 
 
 def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
