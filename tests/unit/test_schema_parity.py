@@ -97,6 +97,43 @@ def test_flag_appears_in_help(section_name: str, key: str, prop: dict) -> None:
     pytest.fail(f"{flag} is not reachable from any --help")
 
 
+NEGATED = [
+    (s, k, p)
+    for s, k, p in FLAGGED
+    if any(f.startswith("--no-") for f in schema.cli_flag(p, k) or [])
+]
+
+
+def test_there_are_negated_flags_to_check() -> None:
+    assert NEGATED
+
+
+@pytest.mark.parametrize(
+    ("section_name", "key", "prop"),
+    [pytest.param(s, k, p, id=f"{s}.{k}") for s, k, p in NEGATED],
+)
+def test_negated_flag_turns_a_default_on_setting_off(
+    section_name: str, key: str, prop: dict
+) -> None:
+    """A boolean defaulting to false becomes store_true, so a --no-* flag would turn it on."""
+    assert prop.get("type") == "boolean" and prop.get("default") is True, (
+        f"{section_name}.{key}: a --no-* flag needs a boolean that defaults to true"
+    )
+
+
+@pytest.mark.parametrize(
+    ("section_name", "key", "prop"),
+    [pytest.param(s, k, p, id=f"{s}.{k}") for s, k, p in NEGATED],
+)
+def test_negated_flag_help_describes_turning_off(section_name: str, key: str, prop: dict) -> None:
+    """``description`` says what the setting does; a --no-* flag must not reuse it."""
+    help_text = schema.cli_help(prop)
+    assert help_text != prop.get("description"), (
+        f"{section_name}.{key}: give the --no-* flag its own text in x-cli: {{help: ...}}"
+    )
+    assert help_text and help_text.startswith("Do not ")
+
+
 @pytest.mark.parametrize(
     ("section_name", "key", "prop"),
     [pytest.param(s, k, p, id=f"{s}.{k}") for s, k, p in PROPERTIES],

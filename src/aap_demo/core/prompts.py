@@ -15,7 +15,7 @@ from __future__ import annotations
 import importlib
 import sys
 import time
-from typing import Any, Callable, Mapping, Optional, Tuple
+from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
 
 from aap_demo.core.errors import AapDemoError
 
@@ -139,3 +139,25 @@ def confirm(question: str, *, read: Callable[[str], str] = input) -> bool:
 
 
 __all__ = ["can_ask", "confirm", "timed_continue", "vm_size"]
+
+
+def choose(
+    question: str,
+    options: Sequence[str],
+    *,
+    default: str,
+    read: Callable[[str], str] = input,
+) -> Optional[str]:
+    """One of ``options`` (case-insensitive). Enter picks ``default``; end of input is None."""
+    allowed = {option.lower() for option in options}
+    while True:
+        try:
+            answer = read(question).strip().lower()
+        except EOFError:
+            return None
+        if not answer:
+            return default
+        if answer in allowed:
+            return answer
+        if answer[:1] in allowed:
+            return answer[:1]

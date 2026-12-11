@@ -125,16 +125,6 @@ function Install-Oc {
   }
 }
 
-function Install-OperatorSdk {
-  if (Test-CommandExists 'operator-sdk') {
-    Write-Ok 'operator-sdk already on PATH'
-    return
-  }
-
-  Write-Ok 'operator-sdk not installed on Windows host (no official Windows binary)'
-  Write-Info 'OLM is installed on the CRC Linux VM automatically during aap-demo create'
-}
-
 function Get-UserPathEntries {
   $raw = [Environment]::GetEnvironmentVariable('Path', 'User')
   if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
@@ -162,6 +152,23 @@ function Remove-UserPathEntry {
   [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'User')
 }
 
+function Invoke-Completion([string]$Action) {
+  # The Python command owns the script and the profile line, as on every shell.
+  # The launcher is called by path: this session's PATH may predate the install.
+  $launcher = Join-Path $BinDir 'aap-demo.exe'
+  if (-not (Test-Path -LiteralPath $launcher)) { return $false }
+  & $launcher completion powershell $Action | Out-Null
+  return ($LASTEXITCODE -eq 0)
+}
+
+function Install-ShellCompletion {
+  if (Invoke-Completion '--install') {
+    Write-Ok 'Tab completion for aap-demo added to your PowerShell profile'
+  } else {
+    Write-Warn 'Could not add tab completion. Run: aap-demo completion powershell --install'
+  }
+}
+
 function Test-Prerequisites {
   $missing = [System.Collections.Generic.List[string]]::new()
   $warnings = [System.Collections.Generic.List[string]]::new()
@@ -176,10 +183,6 @@ function Test-Prerequisites {
     if (-not (Test-CommandExists $tool)) {
       $warnings.Add($tool)
     }
-  }
-
-  if (-not (Test-CommandExists 'operator-sdk')) {
-    $warnings.Add('operator-sdk (not required on Windows; OLM installs via CRC VM during create)')
   }
 
   return [PSCustomObject]@{
@@ -268,7 +271,7 @@ exit /b %ERRORLEVEL%
     Write-Ok 'PATH already contains %USERPROFILE%\.local\bin'
   }
 
-  Install-OperatorSdk
+  Install-ShellCompletion
   Ensure-PullSecretHint
 
   Write-Host ''
@@ -296,6 +299,11 @@ function Uninstall-AapDemo {
   Remove-Item -LiteralPath $CmdShim -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $LegacyShim -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $RepoMarker -Force -ErrorAction SilentlyContinue
+
+  # Before pipx removes the command that knows where the profile line is.
+  if (Invoke-Completion '--uninstall') {
+    Write-Ok 'Removed aap-demo tab completion from your PowerShell profile'
+  }
 
   if (Test-Path -LiteralPath $PipxOwnedMarker) {
     $python = Get-PythonCommand

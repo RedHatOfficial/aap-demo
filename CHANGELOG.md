@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The PyPI publish workflow uses `pypa/gh-action-pypi-publish` v1.14.3, which fixes the critical
+  advisory GHSA-5xjx-3w67-w9x9 (a revoked CA in Sigstore's trust chain for Trusted Publishing). From #419.
 - `ao-pr-testing`: the plaibook review job failed on every run with "couldn't resolve module/action
   'aknochow.cursor.bridge'", because the source was pinned to a September commit while the
   `plaibook-ee:latest` image moved on. The addon now pins one plaibook release, `0.1.35` by default

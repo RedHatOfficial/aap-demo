@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import shlex
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -17,30 +16,16 @@ PEM_LEAF = ""
 PEM_CA = ""
 
 
-def _cert(tmp_path: Path, name: str) -> str:
-    cert = tmp_path / f"{name}.crt"
-    key = tmp_path / f"{name}.key"
-    subprocess.run(
-        [
-            "openssl",
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-keyout",
-            str(key),
-            "-out",
-            str(cert),
-            "-subj",
-            f"/CN={name}",
-            "-days",
-            "1",
-        ],
-        check=True,
-        capture_output=True,
-    )
-    return cert.read_text(encoding="utf-8")
+CERTS = Path(__file__).resolve().parents[1] / "fixtures" / "certs"
+
+
+def _cert(_tmp_path: Path, name: str) -> str:
+    """A fixed self-signed certificate with ``CN=<name>``. No openssl needed, so it runs anywhere.
+
+    The private keys were discarded when these were made. The tests only read
+    and compare certificates.
+    """
+    return (CERTS / f"{name}.crt").read_text(encoding="utf-8")
 
 
 def test_fetch_keeps_the_last_certificate_in_the_router_chain(
@@ -515,3 +500,144 @@ def test_a_failed_browser_import_is_a_warning_with_the_command(
 
     assert f"certutil -d {shlex.quote(f'sql:{database}')} -A" in app_ctx.console.stderr
     assert "Ingress CA trusted" not in app_ctx.console.stdout
+
+
+# --- Windows: the current user's Root store ---------------------------------
+
+CU = ingress_ca.WINDOWS_CERTUTIL
+
+
+class _WindowsRoot:
+    """certutil against a fake Root store: thumbprint -> subject CN."""
+
+    def __init__(self, user=None, machine=None, *, accept: bool = True) -> None:
+        self.user = dict(user or {})
+        self.machine = dict(machine or {})
+        self.accept = accept
+        self.calls = []
+
+    def run(self, argv, **kwargs):
+        argv = list(argv)
+        self.calls.append((argv, kwargs.get("timeout")))
+        assert argv[0] == CU, argv
+        scope, rest = (self.user, argv[2:]) if argv[1] == "-user" else (self.machine, argv[1:])
+        verb, _store, target = rest
+        if verb == "-addstore":
+            if not self.accept:
+                return CompletedCommand(argv=argv, returncode=1)
+            pem = Path(target).read_text(encoding="utf-8")
+            scope[ingress_ca._thumbprint(pem)] = "ingress-ca"
+            return CompletedCommand(argv=argv, returncode=0)
+        if verb == "-delstore":
+            scope.pop(target, None)
+            return CompletedCommand(argv=argv, returncode=0)
+        matches = [(t, s) for t, s in scope.items() if target in (t, s)]
+        if not matches:
+            return CompletedCommand(argv=argv, returncode=17)
+        blocks = "".join(
+            f"================ Certificate {i} ================\n"
+            f"Subject: CN={subject}\n"
+            f"Cert Hash(sha1): {' '.join(t[j : j + 2] for j in range(0, 40, 2))}\n"
+            for i, (t, subject) in enumerate(matches)
+        )
+        return CompletedCommand(argv=argv, returncode=0, stdout="Root\n" + blocks)
+
+    def ran(self, *verb: str) -> list:
+        return [
+            (argv, timeout)
+            for argv, timeout in self.calls
+            if list(argv[1 : 1 + len(verb)]) == list(verb)
+        ]
+
+
+def _windows(app_ctx: AppContext, store: _WindowsRoot, monkeypatch, *, interactive: bool, pem: str):
+    app_ctx.runner = store
+    monkeypatch.setattr(ingress_ca.prompts, "can_ask", lambda env: interactive)
+    monkeypatch.setattr(ingress_ca, "fetch_cluster_ca", lambda ctx: pem)
+
+
+def test_windows_reads_trust_from_the_user_or_machine_root_store(
+    app_ctx: AppContext, tmp_path: Path, monkeypatch
+) -> None:
+    ca = _cert(tmp_path, "ingress-ca")
+    path = app_ctx.paths.ingress_ca
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(ca, encoding="utf-8")
+    thumb = ingress_ca._thumbprint(ca)
+
+    for store, expected in (
+        (_WindowsRoot(user={thumb: "ingress-ca"}), True),
+        (_WindowsRoot(machine={thumb: "ingress-ca"}), True),
+        (_WindowsRoot(), False),
+    ):
+        _windows(app_ctx, store, monkeypatch, interactive=False, pem=ca)
+        assert ingress_ca.system_trusts(app_ctx, path, system="Windows") is expected
+
+
+def test_windows_never_opens_the_confirm_dialog_without_a_terminal(
+    app_ctx: AppContext, tmp_path: Path, monkeypatch
+) -> None:
+    store = _WindowsRoot()
+    _windows(app_ctx, store, monkeypatch, interactive=False, pem=_cert(tmp_path, "ingress-ca"))
+
+    assert ingress_ca.install(app_ctx, system="Windows") is False
+    assert store.ran("-user", "-addstore") == []
+    assert "certutil.exe -user -addstore Root" in app_ctx.console.stderr
+    assert "nss-tools" not in app_ctx.console.stderr
+    assert "no known CA trust directory" not in app_ctx.console.stderr
+
+
+def test_windows_adds_the_ca_and_removes_only_older_ingress_cas(
+    app_ctx: AppContext, tmp_path: Path, monkeypatch
+) -> None:
+    old, unrelated = "ab" * 20, "cd" * 20
+    store = _WindowsRoot(user={old: "ingress-ca", unrelated: "ingress-ca-something-else"})
+    ca = _cert(tmp_path, "ingress-ca")
+    _windows(app_ctx, store, monkeypatch, interactive=True, pem=ca)
+
+    assert ingress_ca.install(app_ctx, system="Windows") is True
+
+    [(_, timeout)] = store.ran("-user", "-addstore")
+    assert timeout == ingress_ca.WINDOWS_CONFIRM_TIMEOUT
+    assert [argv[-1] for argv, _ in store.ran("-user", "-delstore")] == [old]
+    assert set(store.user) == {ingress_ca._thumbprint(ca), unrelated}
+
+
+def test_windows_declined_dialog_is_a_warning_with_the_command(
+    app_ctx: AppContext, tmp_path: Path, monkeypatch
+) -> None:
+    store = _WindowsRoot(accept=False)
+    _windows(app_ctx, store, monkeypatch, interactive=True, pem=_cert(tmp_path, "ingress-ca"))
+
+    assert ingress_ca.install(app_ctx, system="Windows") is False
+    assert "Windows did not add it" in app_ctx.console.stderr
+    assert store.ran("-user", "-delstore") == []
+
+
+def test_windows_status_names_the_windows_store(
+    app_ctx: AppContext, tmp_path: Path, monkeypatch
+) -> None:
+    ca = _cert(tmp_path, "ingress-ca")
+    path = app_ctx.paths.ingress_ca
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(ca, encoding="utf-8")
+    store = _WindowsRoot(user={ingress_ca._thumbprint(ca): "ingress-ca"})
+    _windows(app_ctx, store, monkeypatch, interactive=False, pem=ca)
+
+    status = ingress_ca.describe(app_ctx, system="Windows")
+    assert status["system_trust"] == "trusted"
+    assert status["browser_trust"] == "trusted (Windows certificate store)"
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_trust_step_only_checks_off_a_trusted_ca(app_ctx: AppContext, monkeypatch, trusted) -> None:
+    monkeypatch.setattr(ingress_ca, "install", lambda ctx, **_kw: trusted)
+    app_ctx.console.tasks([ingress_ca.TRUST_STEP, "Next"])
+    assert ingress_ca.trust_step(app_ctx) is trusted
+    task = app_ctx.console._tasks[0]
+    assert (task.state == "done") is trusted
+
+
+def test_every_system_has_a_complete_trust_store() -> None:
+    assert set(ingress_ca.TRUST_STORES) >= {"Darwin", "Linux", "Windows"}
+    assert ingress_ca._store("FreeBSD") is ingress_ca.TRUST_STORES["Linux"]

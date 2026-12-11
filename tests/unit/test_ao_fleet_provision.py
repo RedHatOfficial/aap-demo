@@ -1,7 +1,6 @@
 """AO provisioning forwards the selected Fleet target to the AAP adapter."""
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -9,7 +8,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def run_provision(
-    exit_code, missing_aap=False, missing_ao=False, service_ready=False, manual_ready=False
+    bash, exit_code, missing_aap=False, missing_ao=False, service_ready=False, manual_ready=False
 ):
     source = (REPO / "addons/ao/deploy.sh").read_text(encoding="utf-8")
     function = source.split("\nprovision_aap_demos() {", 1)[1].split("\n\nAO_PULL_SECRET_NAME=", 1)[
@@ -47,7 +46,7 @@ provision_aap_demos() {\n"""
         + "\nprovision_aap_demos\n"
     )
     return subprocess.run(
-        [shutil.which("bash") or "bash", "-c", script],
+        [bash, "-c", script],
         env={
             **os.environ,
             "AAP_DEMO_FLEET_HOST": "fleet-ubi9",
@@ -62,34 +61,34 @@ provision_aap_demos() {\n"""
     )
 
 
-def test_ao_provisioner_receives_selected_fleet_host():
-    result = run_provision(0)
+def test_ao_provisioner_receives_selected_fleet_host(bash):
+    result = run_provision(bash, 0)
     assert result.returncode == 0
     assert "<--fleet-host>\n<fleet-ubi9>" in result.stdout
     assert "</addon/scripts/fleet-workflow.py>" in result.stdout
 
 
-def test_ao_provisioning_failure_stops_fleet_setup():
-    result = run_provision(1)
+def test_ao_provisioning_failure_stops_fleet_setup(bash):
+    result = run_provision(bash, 1)
     assert result.returncode != 0
 
 
-def test_missing_aap_credentials_stop_fleet_setup():
-    result = run_provision(0, missing_aap=True)
+def test_missing_aap_credentials_stop_fleet_setup(bash):
+    result = run_provision(bash, 0, missing_aap=True)
     assert result.returncode != 0
 
 
-def test_missing_ao_credentials_stop_fleet_setup():
-    result = run_provision(0, missing_ao=True)
+def test_missing_ao_credentials_stop_fleet_setup(bash):
+    result = run_provision(bash, 0, missing_ao=True)
     assert result.returncode != 0
 
 
-def test_service_workflow_is_enabled_only_if_its_template_was_created():
-    assert "<--include-service>" in run_provision(0, service_ready=True).stdout
-    assert "<--include-service>" not in run_provision(0, service_ready=False).stdout
+def test_service_workflow_is_enabled_only_if_its_template_was_created(bash):
+    assert "<--include-service>" in run_provision(bash, 0, service_ready=True).stdout
+    assert "<--include-service>" not in run_provision(bash, 0, service_ready=False).stdout
 
 
-def test_disk_workflow_readiness_is_independent_of_service_workflow():
-    result = run_provision(0, service_ready=False, manual_ready=True)
+def test_disk_workflow_readiness_is_independent_of_service_workflow(bash):
+    result = run_provision(bash, 0, service_ready=False, manual_ready=True)
     assert "<--include-disk-demo-101>" in result.stdout
     assert "<--include-service>" not in result.stdout

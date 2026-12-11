@@ -10,7 +10,9 @@ properties:
     default: true
     title: Install ingress CA
     description: Import the cluster ingress CA into the OS trust store.
-    x-cli: {flag: "--no-install-ca"}
+    x-cli:
+      flag: "--no-install-ca"
+      help: Do not import the cluster ingress CA into the OS trust store.
     x-env: AAP_DEMO_TRUST_CA
     x-config: trust.install_ca
     x-gui: {group: trust, widget: switch}

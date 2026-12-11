@@ -8,13 +8,15 @@ the VM's network, and (on macOS) the SSH forward it serves on 127.0.0.1:2222.
 
 from __future__ import annotations
 
+import ntpath
 import os
 import platform
+import posixpath
 import shutil
 import socket
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo.infra import crc as infra_crc
 
@@ -22,6 +24,20 @@ from aap_demo.infra import crc as infra_crc
 SSH_FORWARD = ("127.0.0.1", 2222)
 #: Bound on ``crc version`` and ``ps`` so a stuck host cannot hang diagnose.
 PROBE_TIMEOUT_SECONDS = 6.0
+#: How to list running crc processes with their command lines, per OS.
+#: Every other OS has ``ps``. Windows has no ``ps``, so ask CIM, and only for
+#: crc.exe: the daemon and any ``crc start`` or ``stop`` all run as crc.exe.
+DEFAULT_PROCESS_LISTER: Tuple[str, ...] = ("ps", "-axo", "command=")
+PROCESS_LISTERS: Dict[str, Tuple[str, ...]] = {
+    "Windows": (
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process -Filter \"Name='crc.exe'\" "
+        "| ForEach-Object { $_.CommandLine }",
+    ),
+}
 FIX_HINT = (
     "Check for a running 'crc start' and let it finish. If CRC is not set up, "
     "run 'crc setup', check 'crc status', then run 'aap-demo start'."
@@ -38,14 +54,17 @@ class HostProbe:
     status: Callable[[], Dict[str, Any]]
     machine_exists: Callable[[], bool]
     #: Command lines of running ``crc daemon`` processes, or None when the
-    #: host has no ``ps`` to ask (Windows).
+    #: processes could not be listed.
     daemons: Callable[[], Optional[List[str]]]
     port_open: Callable[[str, int], bool]
     resolve: Callable[[str], str] = os.path.realpath
     active_operation: Callable[[], bool] = lambda: False
 
     @classmethod
-    def live(cls, runner: Any, home: Path) -> "HostProbe":
+    def live(cls, runner: Any, home: Path, *, system: Optional[str] = None) -> "HostProbe":
+        system = system or platform.system()
+        lister = list(PROCESS_LISTERS.get(system, DEFAULT_PROCESS_LISTER))
+
         def version() -> str:
             try:
                 result = runner.run(["crc", "version"], timeout=PROBE_TIMEOUT_SECONDS)
@@ -53,30 +72,25 @@ class HostProbe:
                 return ""
             return result.stdout if result.ok else ""
 
-        def daemons() -> Optional[List[str]]:
-            if shutil.which("ps") is None:
+        def processes() -> Optional[str]:
+            if shutil.which(lister[0]) is None:
                 return None
             try:
-                result = runner.run(["ps", "-axo", "command="], timeout=PROBE_TIMEOUT_SECONDS)
-            except Exception:  # noqa: BLE001 - a hung or failing ps must not hang diagnose
+                result = runner.run(lister, timeout=PROBE_TIMEOUT_SECONDS)
+            except Exception:  # noqa: BLE001 - a hung or failing lister must not hang diagnose
                 return None
-            if not result.ok:
-                return None
-            return daemon_lines(result.stdout)
+            return result.stdout if result.ok else None
+
+        def daemons() -> Optional[List[str]]:
+            listing = processes()
+            return None if listing is None else daemon_lines(listing)
 
         def active_operation() -> bool:
-            if shutil.which("ps") is None:
-                return False
-            try:
-                result = runner.run(["ps", "-axo", "command="], timeout=PROBE_TIMEOUT_SECONDS)
-            except Exception:  # noqa: BLE001 - a hung ps must not hang diagnose
-                return False
-            if not result.ok:
-                return False
-            return any(_is_crc_operation(line) for line in result.stdout.splitlines())
+            listing = processes() or ""
+            return any(_is_crc_operation(line) for line in listing.splitlines())
 
         return cls(
-            system=platform.system(),
+            system=system,
             which_crc=lambda: shutil.which("crc"),
             crc_version=version,
             status=lambda: infra_crc.status_json(runner),
@@ -87,20 +101,50 @@ class HostProbe:
         )
 
 
+def split_command(line: str) -> Tuple[str, List[str]]:
+    """A process command line as (program, arguments).
+
+    Windows quotes a program path that has spaces, for example
+    ``"C:\\Program Files\\Red Hat OpenShift Local\\crc.exe" daemon``.
+    """
+    line = line.strip()
+    if line.startswith('"'):
+        program, _, rest = line[1:].partition('"')
+        return program, rest.split()
+    parts = line.split()
+    return (parts[0], parts[1:]) if parts else ("", [])
+
+
+def _is_crc(program: str) -> bool:
+    # ntpath.basename splits on both / and \, so one rule serves every OS.
+    return ntpath.basename(program).lower() in {"crc", "crc.exe"}
+
+
+def _crc_subcommand(line: str) -> str:
+    program, args = split_command(line)
+    return args[0] if args and _is_crc(program) else ""
+
+
 def daemon_lines(ps_output: str) -> List[str]:
-    """``ps`` command lines whose program is ``crc`` running ``daemon``."""
-    found = []
-    for line in ps_output.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and os.path.basename(parts[0]) == "crc" and parts[1] == "daemon":
-            found.append(line.strip())
-    return found
+    """Process command lines whose program is ``crc`` running ``daemon``."""
+    return [line.strip() for line in ps_output.splitlines() if _crc_subcommand(line) == "daemon"]
 
 
 def _is_crc_operation(line: str) -> bool:
     """Whether a process line is an in-progress ``crc start`` or ``stop``."""
-    parts = line.split()
-    return len(parts) >= 2 and os.path.basename(parts[0]) == "crc" and parts[1] in {"start", "stop"}
+    return _crc_subcommand(line) in {"start", "stop"}
+
+
+def _is_absolute(path: str) -> bool:
+    # Either form: a test or a report may describe a host other than this one.
+    return posixpath.isabs(path) or ntpath.isabs(path)
+
+
+def _same_file(a: str, b: str, system: str) -> bool:
+    # Windows ignores case: which() can say crc.EXE where the process says crc.exe.
+    if system == "Windows":
+        return ntpath.normcase(a) == ntpath.normcase(b)
+    return a == b
 
 
 def _port_open(host: str, port: int) -> bool:
@@ -149,7 +193,7 @@ def check(probe: HostProbe, rec: Any) -> HostFindings:
 
     lines = probe.daemons()
     if lines is None:
-        rec.info("crc daemon: not checked on this platform")
+        rec.info("crc daemon: could not list running processes")
     elif not lines:
         if exists:
             failed = True
@@ -157,12 +201,13 @@ def check(probe: HostProbe, rec: Any) -> HostFindings:
         else:
             rec.info("crc daemon is not running (no VM yet)")
     else:
-        # `crc setup` links ~/.crc/bin/crc to the crc it ran from, and the
-        # daemon runs through that link. A link left from another install
-        # (bash, an older pkg, a removed binary) gives the VM a stale daemon.
-        program = lines[0].split()[0]
+        # On macOS and Linux `crc setup` links ~/.crc/bin/crc to the crc it ran
+        # from, and the daemon runs through that link. A link left from another
+        # install (bash, an older pkg, a removed binary) gives the VM a stale
+        # daemon. On Windows the daemon runs crc.exe from where it is installed.
+        program = split_command(lines[0])[0]
         daemon_target, crc_target = probe.resolve(program), probe.resolve(crc)
-        if os.path.isabs(program) and daemon_target != crc_target:
+        if _is_absolute(program) and not _same_file(daemon_target, crc_target, probe.system):
             failed = True
             rec.fail(
                 f"crc daemon runs {program} ({daemon_target}), "
