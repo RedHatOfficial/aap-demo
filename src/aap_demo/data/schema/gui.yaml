@@ -34,7 +34,9 @@ properties:
     default: true
     title: Open browser
     description: Open a browser window when the GUI server starts.
-    x-cli: {flag: "--no-browser"}
+    x-cli:
+      flag: "--no-browser"
+      help: Do not open a browser window when the GUI server starts.
     x-config: gui.open_browser
     x-gui: {group: gui, widget: switch}
     x-order: 30

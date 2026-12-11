@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from aap_demo.core.errors import AapDemoError
+from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.exec.download import CONNECT_TIMEOUT_SECONDS, SPEED_LIMIT_BYTES, SPEED_TIME_SECONDS
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 from aap_demo.infra import crc_install
@@ -135,3 +135,227 @@ def test_install_file_gives_the_target_a_new_inode(tmp_path: Path) -> None:
     # A hard link to the old inode keeps the old bytes only after a rename.
     assert earlier.read_text() == "old"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["crc", "earlier", "new"]
+
+
+# --- Windows: the MSI needs administrator rights, so the person chooses ---
+
+_MSI = b"msi payload"
+
+
+def _windows_zip() -> bytes:
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr("crc-windows-amd64.msi", _MSI)
+    return buffer.getvalue()
+
+
+def _windows(app_ctx, fake_runner: FakeRunner, tmp_path: Path, *, msi_exit: int = 0) -> Path:
+    """A Windows host whose Program Files is under tmp_path. Returns CRC's install dir."""
+    blob = _windows_zip()
+    digest = hashlib.sha256(blob).hexdigest()
+    filename = "crc-windows-installer.zip"
+    app_ctx.env.update(
+        {
+            "HOME": str(tmp_path),
+            "AAP_DEMO_CRC_INSTALL_OS": "Windows",
+            "AAP_DEMO_CRC_INSTALL_MACHINE": "AMD64",
+            "ProgramW6432": str(tmp_path / "Program Files"),
+        }
+    )
+    installed = crc_install.windows_install_dir(app_ctx.env)
+
+    def curl(argv):
+        dest = Path(argv[argv.index("-o") + 1])
+        if argv[-1].endswith("sha256sum.txt"):
+            dest.write_text(f"{digest}  {filename}\n", encoding="utf-8")
+        else:
+            dest.write_bytes(blob)
+        return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
+
+    def msiexec(argv):
+        if msi_exit in (0, 3010):
+            installed.mkdir(parents=True, exist_ok=True)
+            (installed / "crc.exe").write_bytes(b"MZ")
+        return CompletedCommand(argv=tuple(argv), returncode=msi_exit, stdout="")
+
+    fake_runner.register("curl", curl)
+    fake_runner.register("powershell", msiexec)
+    return installed
+
+
+def _answers(monkeypatch, *answers):
+    """Script the person's answers to prompts.choose, in order."""
+    queue = list(answers)
+    asked = []
+
+    def choose(question, options, *, default, read=None):
+        asked.append(question)
+        return queue.pop(0)
+
+    monkeypatch.setattr(crc_install.prompts, "choose", choose)
+    return asked
+
+
+def test_windows_yes_runs_the_msi_elevated_and_prefers_program_files(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    installed = _windows(app_ctx, fake_runner, tmp_path)
+    app_ctx.assume_yes = True
+
+    result = crc_install.install_managed_release(
+        app_ctx, current=r"C:\old\crc.exe", current_version="2.63.0"
+    )
+
+    assert result == installed
+    assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(installed)
+    script = fake_runner.calls[-1].argv[-1]
+    assert "-Verb RunAs" in script and "msiexec.exe" in script
+    assert "crc-windows-amd64.msi" in script and "/passive" in script
+    assert any(p.read_bytes() == _MSI for p in tmp_path.rglob("crc-windows-amd64.msi"))
+    # Nothing is unpacked into the profile: the MSI owns crc.exe and its services.
+    assert not (tmp_path / ".local" / "bin" / "crc.exe").exists()
+
+
+def test_windows_first_install_asks_to_sign_out_before_continuing(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    _windows(app_ctx, fake_runner, tmp_path)
+    app_ctx.assume_yes = True
+
+    with pytest.raises(PrerequisiteError, match="Sign out of Windows") as caught:
+        crc_install.install_managed_release(app_ctx, current=None)
+
+    assert "crc-users" in (caught.value.hint or "")
+    assert "aap-demo create" in (caught.value.hint or "")
+
+
+def test_windows_restart_required_also_stops_for_a_sign_in(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    _windows(app_ctx, fake_runner, tmp_path, msi_exit=3010)
+    app_ctx.assume_yes = True
+
+    with pytest.raises(PrerequisiteError, match="Sign out of Windows"):
+        crc_install.install_managed_release(app_ctx, current=r"C:\old\crc.exe")
+
+
+def test_windows_installer_failure_points_at_its_log(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    _windows(app_ctx, fake_runner, tmp_path, msi_exit=1603)
+    app_ctx.assume_yes = True
+
+    with pytest.raises(AapDemoError, match="msiexec exit 1603") as caught:
+        crc_install.install_managed_release(app_ctx, current=r"C:\old\crc.exe")
+
+    assert "crc-msi-install.log" in (caught.value.hint or "")
+
+
+def test_windows_without_a_terminal_prints_the_steps_and_downloads_nothing_big(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    _windows(app_ctx, fake_runner, tmp_path)
+    monkeypatch.setattr(crc_install.prompts, "can_ask", lambda env: False)
+
+    with pytest.raises(PrerequisiteError, match="then run aap-demo create again") as caught:
+        crc_install.install_managed_release(app_ctx, current=r"C:\old\crc.exe", ready=lambda: True)
+
+    hint = caught.value.hint or ""
+    release = managed_crc_release()
+    assert crc_install.mirror_url(release, "crc-windows-installer.zip") in hint
+    assert "Get-FileHash" in hint and hashlib.sha256(_windows_zip()).hexdigest().upper() in hint
+    assert "Sign out" not in hint  # CRC was installed before
+    assert not fake_runner.called("powershell")
+    assert all(c.argv[-1].endswith("sha256sum.txt") for c in fake_runner.calls)
+
+
+def test_windows_install_it_yourself_then_retry_continues_create(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    installed = _windows(app_ctx, fake_runner, tmp_path)
+    monkeypatch.setattr(crc_install.prompts, "can_ask", lambda env: True)
+    asked = _answers(monkeypatch, "2", "r", "r")
+    checks = iter([False, True])
+
+    def ready() -> bool:
+        # The first retry comes before the person has run the MSI; then they run it.
+        found = next(checks)
+        installed.mkdir(parents=True, exist_ok=True)
+        (installed / "crc.exe").write_bytes(b"MZ")
+        return found
+
+    result = crc_install.install_managed_release(
+        app_ctx, current=r"C:\old\crc.exe", current_version="2.63.0", ready=ready
+    )
+
+    assert result == installed
+    assert len(asked) == 3 and "retry" in asked[1]
+    assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(installed)
+    assert not fake_runner.called("powershell")
+    lines = " ".join(app_ctx.console.stdout_lines)
+    assert "not installed yet" in lines and "found" in lines
+
+
+def test_windows_quit_from_the_retry_prompt_stops_with_the_steps(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    _windows(app_ctx, fake_runner, tmp_path)
+    monkeypatch.setattr(crc_install.prompts, "can_ask", lambda env: True)
+    _answers(monkeypatch, "2", "q")
+
+    with pytest.raises(PrerequisiteError, match="then run aap-demo create again"):
+        crc_install.install_managed_release(app_ctx, current=r"C:\old\crc.exe", ready=lambda: False)
+
+
+def test_windows_declined_permission_prompt_offers_install_it_yourself(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    _windows(app_ctx, fake_runner, tmp_path, msi_exit=1223)
+    monkeypatch.setattr(crc_install.prompts, "can_ask", lambda env: True)
+    asked = _answers(monkeypatch, "1", None)  # install now; then end of input at retry
+
+    with pytest.raises(PrerequisiteError, match="then run aap-demo create again"):
+        crc_install.install_managed_release(app_ctx, current=r"C:\old\crc.exe", ready=lambda: False)
+
+    assert fake_runner.called("powershell")
+    assert len(asked) == 2 and "retry" in asked[1]
+
+
+def test_linux_never_asks_because_it_needs_no_administrator(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    def no_prompt(*_args, **_kwargs):
+        raise AssertionError("Linux install must not prompt")
+
+    monkeypatch.setattr(crc_install.prompts, "choose", no_prompt)
+    blob = _tarball()
+    digest = hashlib.sha256(blob).hexdigest()
+    app_ctx.env.update(
+        {
+            "HOME": str(tmp_path),
+            "AAP_DEMO_CRC_INSTALL_OS": "Linux",
+            "AAP_DEMO_CRC_INSTALL_MACHINE": "x86_64",
+        }
+    )
+
+    def curl(argv):
+        dest = Path(argv[argv.index("-o") + 1])
+        if argv[-1].endswith("sha256sum.txt"):
+            dest.write_text(f"{digest}  crc-linux-amd64.tar.xz\n", encoding="utf-8")
+        else:
+            dest.write_bytes(blob)
+        return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
+
+    fake_runner.register("curl", curl)
+    install_dir = crc_install.install_managed_release(app_ctx, current=None, ready=lambda: False)
+    assert (install_dir / "crc").is_file()
+
+
+def test_elevated_msiexec_quotes_paths_for_powershell() -> None:
+    argv = crc_install.elevated_msiexec_argv(Path("C:/Users/o'brien/crc.msi"), Path("C:/l.log"))
+    script = argv[-1]
+    assert argv[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+    assert "o''brien" in script  # single quote doubled inside a PowerShell literal
+    assert "catch { exit 1223 }" in script
