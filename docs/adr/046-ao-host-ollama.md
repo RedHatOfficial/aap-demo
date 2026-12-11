@@ -55,7 +55,9 @@ The `ollama` provider means an Ollama server that the user runs on the host. aap
 does not install Ollama and does not pull models. The user installs Ollama, chooses
 a model, pulls it and accepts its license.
 
-`ollama` stays the default provider. `external` and `none` are unchanged.
+`none` is the default provider in the Python command, matching its provider
+prompt. Users can choose `ollama` or `external` explicitly; a saved choice is
+preserved until they change it.
 
 ### `enable ao` with the `ollama` provider
 

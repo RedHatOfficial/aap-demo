@@ -19,8 +19,15 @@ PEM_CA = ""
 CERTS = Path(__file__).resolve().parents[1] / "fixtures" / "certs"
 
 
-def test_automatic_ca_trust_is_opt_in(app_ctx: AppContext) -> None:
-    assert ingress_ca._enabled(app_ctx) is False
+@pytest.fixture(autouse=True)
+def _enable_ca_imports_for_tests(request, app_ctx: AppContext) -> None:
+    """Most tests exercise the import path; the default test keeps the real setting."""
+    if request.node.name != "test_automatic_ca_trust_is_enabled_by_default":
+        app_ctx.config.set("trust.install_ca", True)
+
+
+def test_automatic_ca_trust_is_enabled_by_default(app_ctx: AppContext) -> None:
+    assert ingress_ca._enabled(app_ctx) is True
 
 
 def _cert(_tmp_path: Path, name: str) -> str:

@@ -24,7 +24,7 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, UsageError
 
 PROVIDERS = ("ollama", "external", "none")
-DEFAULT_PROVIDER = "ollama"
+DEFAULT_PROVIDER = "none"
 PROMPT_DEFAULT_PROVIDER = "none"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_EXTERNAL_MODEL = "gpt-6-luna"
@@ -114,6 +114,8 @@ def settings(ctx: AppContext) -> Settings:
             base_url=str(ctx.env.get("AO_LLM_BASE_URL") or "").strip() or host_ollama.CLUSTER_URL,
             model=host_ollama.requested_model(ctx),
         )
+    if provider == "none":
+        return Settings(provider=provider, base_url="", model="")
     model = _value(ctx, "llm_model", legacy) or DEFAULT_EXTERNAL_MODEL
     if model == "luna":
         model = DEFAULT_EXTERNAL_MODEL

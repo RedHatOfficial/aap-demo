@@ -10,8 +10,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import pytest
-
 from aap_demo.core import bash_v1, migration, self_update
 from aap_demo.core.paths import resolve_paths
 from aap_demo.core.secrets import InMemorySecretStore
@@ -39,15 +37,13 @@ def test_windows_installer_only_bootstraps_python_and_invokes_setup() -> None:
     assert "function Install-AapDemo" not in installer
 
 
-def test_bash_v1_launcher_collides_and_renames_to_aap_demo_v1(
-    tmp_path: Path, create_symlink
-) -> None:
+def test_bash_v1_launcher_collides_and_renames_to_aap_demo_v1(tmp_path: Path, symlinks) -> None:
     script = tmp_path / "aap-demo.sh"
     script.write_text("#!/usr/bin/env bash\n# aap-demo v1\n", encoding="utf-8")
     bindir = tmp_path / ".local" / "bin"
     bindir.mkdir(parents=True)
     launcher = bindir / "aap-demo"
-    create_symlink(launcher, script)
+    launcher.symlink_to(script)
     python_entry = tmp_path / "pipx" / "aap-demo"
     python_entry.parent.mkdir()
     python_entry.write_text("#!/usr/bin/env python3\nimport aap_demo\n", encoding="utf-8")

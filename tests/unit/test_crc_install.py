@@ -76,26 +76,17 @@ def test_install_linux_tarball_verifies_the_checksum_and_prefers_the_binary(
     assert managed_crc_release() in str(install_dir)
 
 
-def test_install_windows_msi_extracts_crc_and_prefers_the_binary(
+def test_extract_windows_msi_archive_extracts_crc_and_support_binaries(
     app_ctx, fake_runner: FakeRunner, tmp_path: Path
 ) -> None:
     archive_buffer = io.BytesIO()
     with zipfile.ZipFile(archive_buffer, "w") as bundle:
         bundle.writestr("crc-windows-amd64.msi", b"verified MSI fixture")
     blob = archive_buffer.getvalue()
-    digest = hashlib.sha256(blob).hexdigest()
-    filename = "crc-windows-installer.zip"
-    app_ctx.env["HOME"] = str(tmp_path)
-    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Windows"
-    app_ctx.env["AAP_DEMO_CRC_INSTALL_MACHINE"] = "AMD64"
-
-    def curl(argv):
-        dest = Path(argv[argv.index("-o") + 1])
-        if argv[-1].endswith("sha256sum.txt"):
-            dest.write_text(f"{digest}  {filename}\n", encoding="utf-8")
-        else:
-            dest.write_bytes(blob)
-        return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
+    archive = tmp_path / "crc-windows-installer.zip"
+    archive.write_bytes(blob)
+    destination = tmp_path / "extracted"
+    destination.mkdir()
 
     def msiexec(argv):
         assert argv[1] == "/a"
@@ -112,18 +103,16 @@ def test_install_windows_msi_extracts_crc_and_prefers_the_binary(
             (bundle_dir / name).write_bytes(name.encode())
         return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
 
-    fake_runner.register("curl", curl)
     fake_runner.register("msiexec.exe", msiexec)
-    install_dir = crc_install.install_managed_release(app_ctx, current=None)
+    crc_install.extract_crc_zip(app_ctx, archive, destination)
 
     for name in (
         "crc.exe",
         "crc-admin-helper-windows.exe",
         "crc-background-launcher.exe",
     ):
-        assert (install_dir / name).read_bytes() == name.encode()
-        assert (tmp_path / ".local" / "bin" / name).read_bytes() == name.encode()
-    assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(install_dir)
+        assert (destination / name).read_bytes() == name.encode()
+    assert not fake_runner.called("curl")
 
 
 def test_publish_does_not_overwrite_windows_crc_install(

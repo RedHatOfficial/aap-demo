@@ -7,7 +7,7 @@ title: Trust
 properties:
   install_ca:
     type: boolean
-    default: false
+    default: true
     title: Install ingress CA
     description: Import the cluster ingress CA into the OS trust store.
     x-cli:

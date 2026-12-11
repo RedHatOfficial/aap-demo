@@ -342,15 +342,14 @@ def test_shared_kubeconfig_is_not_replaced_after_unreachable_api(
     assert not fake_runner.called("ssh")
 
 
-@pytest.mark.usefixtures("symlinks")
 def test_managed_kubeconfig_symlink_is_not_replaced_after_failed_probe(
-    app_ctx, fake_runner, have_kubectl, tmp_path, monkeypatch, create_symlink
+    app_ctx, fake_runner, have_kubectl, tmp_path, monkeypatch, symlinks
 ):
     target = tmp_path / "shared.yaml"
     target.write_text("apiVersion: v1\ncontexts: [other]\n")
     managed = app_ctx.paths.kubeconfig
     managed.parent.mkdir(parents=True, exist_ok=True)
-    create_symlink(managed, target)
+    managed.symlink_to(target)
     fake_runner.ok("kubectl --kubeconfig", stdout="https://127.0.0.1:6443")
     fake_runner.fail("kubectl cluster-info")
     monkeypatch.setattr(preflight.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")

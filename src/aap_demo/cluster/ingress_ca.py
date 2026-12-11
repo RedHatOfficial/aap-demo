@@ -58,7 +58,7 @@ def fingerprint(pem: str) -> str:
 
 
 def _enabled(ctx: AppContext) -> bool:
-    return bool(ctx.config.get("trust.install_ca", False))
+    return bool(ctx.config.get("trust.install_ca", True))
 
 
 def fetch_cluster_ca(ctx: AppContext) -> Optional[str]:

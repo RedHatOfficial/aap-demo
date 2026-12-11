@@ -32,6 +32,7 @@ OPENSHIFT_API_URL=https://api.invalid CLUSTER_DOMAIN=apps.invalid AAP_HOST=aap.i
   AAP_HOST_URL=https://aap.invalid AAP_PASSWORD="" ARCH=amd64 generate_vars_file
 """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APME_", "GITHUB_", "QUAY_"))}
+    env["HOME"] = tmp_path.as_posix()
     env["APME_PYTHON_BIN"] = Path(sys.executable).as_posix()
     subprocess.run(
         [bash, "-c", script, "test", addon.as_posix(), mode],

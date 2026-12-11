@@ -1,25 +1,14 @@
-"""``cluster/olm.py`` and ``exec/operator_sdk.py`` — install, idempotency, CSV waits."""
+"""``cluster/olm.py`` — install from packaged manifests, idempotency, CSV waits."""
 
 from __future__ import annotations
-
-import os
-from typing import Optional
 
 import pytest
 
 from aap_demo.cluster import olm
-from aap_demo.core.errors import AapDemoError, PrerequisiteError
-from aap_demo.exec import operator_sdk as sdk
+from aap_demo.core.errors import AapDemoError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 NS = "aap-operator"
-
-
-def _which(*present: str):
-    def which(name: str) -> Optional[str]:
-        return f"/usr/bin/{name}" if name in present else None
-
-    return which
 
 
 class Clock:
@@ -34,290 +23,219 @@ class Clock:
 
 
 # ---------------------------------------------------------------------------
-# ensure_installed
+# ensure_installed (ADR-049)
 # ---------------------------------------------------------------------------
 
 
-def test_already_installed_short_circuits_on_the_subscription_crd(app_ctx, monkeypatch) -> None:
-    """Bash's idempotency check is the CRD, not a namespace or a pod."""
-    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
+def _fresh_cluster(runner: FakeRunner, *, phase: str = "Succeeded") -> FakeRunner:
+    runner.ok("kubectl cluster-info")
+    runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
+    runner.ok("kubectl apply -f - --server-side")
+    runner.ok("kubectl wait")
+    runner.ok(["kubectl", "get", "csv", "packageserver"], stdout=phase)
+    runner.ok("kubectl delete catsrc")
+    return runner
+
+
+def _applied(runner: FakeRunner) -> list:
+    return [c for c in runner.calls if c.argv[:3] == ("kubectl", "apply", "-f")]
+
+
+def test_packaged_manifests_match_their_pinned_checksums() -> None:
+    crds = olm.upstream_manifest("crds.yaml")
+    assert "name: subscriptions.operators.coreos.com" in crds
+    assert "kind: Deployment" in olm.upstream_manifest("olm.yaml")
+
+
+def test_a_changed_manifest_is_refused(monkeypatch) -> None:
+    monkeypatch.setitem(olm.OLM_MANIFEST_SHA256, "olm.yaml", "0" * 64)
+    with pytest.raises(AapDemoError) as excinfo:
+        olm.upstream_manifest("olm.yaml")
+    assert "checksum" in excinfo.value.message
+
+
+def test_operatorhub_catalog_is_left_out_of_the_applied_manifest() -> None:
+    """It pulls catalog:latest and cannot start on MicroShift."""
+    assert olm.OPERATORHUB_CATALOG in olm.upstream_manifest("olm.yaml")
+    kept = olm.controller_documents()
+    assert not any(doc["kind"] == "CatalogSource" for doc in kept)
+    assert any(
+        doc["kind"] == "ClusterServiceVersion" and doc["metadata"]["name"] == "packageserver"
+        for doc in kept
+    )
+
+
+def test_the_configmap_registry_image_is_pinned_to_a_digest() -> None:
+    """OLM 0.28.0 names it by the mutable ``latest`` tag."""
+    assert "configmap-operator-registry:latest" in olm.upstream_manifest("olm.yaml")
+    args = [
+        arg
+        for doc in olm.controller_documents()
+        if doc["kind"] == "Deployment"
+        for container in doc["spec"]["template"]["spec"]["containers"]
+        for arg in container.get("args") or []
+    ]
+    assert f"--configmapServerImage={olm.CONFIGMAP_SERVER_IMAGE}" in args
+    assert "@sha256:" in olm.CONFIGMAP_SERVER_IMAGE
+    assert not any(":latest" in str(arg) for arg in args)
+
+
+def test_the_namespaces_we_create_carry_our_label() -> None:
+    namespaces = [doc for doc in olm.controller_documents() if doc["kind"] == "Namespace"]
+    assert sorted(doc["metadata"]["name"] for doc in namespaces) == ["olm", "operators"]
+    for doc in namespaces:
+        assert doc["metadata"]["labels"][olm.MANAGED_BY_LABEL] == "aap-demo"
+
+
+def test_already_installed_short_circuits_on_the_subscription_crd(app_ctx) -> None:
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok("operator-sdk olm status", stdout="  Version: v0.28.0\n")
+    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE], stdout="aap-demo")
+    runner.ok(["kubectl", "get", "csv", "packageserver"], stdout="Succeeded")
     app_ctx.runner = runner
 
-    assert olm.ensure_installed(app_ctx, which=_which("operator-sdk", "kubectl")) is True
-    assert not runner.called("operator-sdk olm install")
+    assert olm.ensure_installed(app_ctx) is True
+    assert not _applied(runner)
     assert "already installed" in app_ctx.console.stdout
 
 
-def test_fresh_install_removes_the_operatorhubio_catalog(app_ctx, monkeypatch) -> None:
-    """That CatalogSource cannot start on MicroShift, so bash deletes it every time."""
-    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
-    runner = FakeRunner()
-    runner.ok("kubectl cluster-info")
-    runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok("operator-sdk olm install")
-    runner.ok("kubectl delete catsrc")
-    app_ctx.runner = runner
-
-    assert olm.ensure_installed(app_ctx, which=_which("operator-sdk", "kubectl")) is True
-    assert runner.called("kubectl delete catsrc operatorhubio-catalog -n olm")
-
-
-def test_install_reporting_failure_but_leaving_the_crds_is_treated_as_success(
-    app_ctx, monkeypatch
-) -> None:
-    """``operator-sdk olm install`` times out aggressively on installs that worked."""
-    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
-    crd_checks = iter([1, 0])
-    runner = FakeRunner()
-    runner.ok("kubectl cluster-info")
-    runner.register(
-        ["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD],
-        lambda argv: CompletedCommand(argv=argv, returncode=next(crd_checks, 0)),
-    )
-    runner.fail("operator-sdk olm install")
-    runner.ok("kubectl delete catsrc")
-    app_ctx.runner = runner
-
-    assert olm.ensure_installed(app_ctx, which=_which("operator-sdk", "kubectl")) is True
-    assert "likely succeeded despite timeout" in app_ctx.console.stdout
-
-
-def test_partial_install_is_cleaned_up_and_fatal(app_ctx, monkeypatch) -> None:
-    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
-    runner = FakeRunner()
-    runner.ok("kubectl cluster-info")
-    runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.fail("operator-sdk olm install", stderr="dial tcp: lookup api.github.com")
-    runner.ok("kubectl delete namespace")
-    app_ctx.runner = runner
-
-    with pytest.raises(AapDemoError) as excinfo:
-        olm.ensure_installed(
-            app_ctx, which=_which("operator-sdk", "kubectl"), sleep=lambda _s: None
-        )
-    assert "OLM installation failed" in excinfo.value.message
-    assert "enable olm" not in (excinfo.value.hint or "")
-    assert runner.called("kubectl delete namespace olm")
-    assert runner.called("kubectl delete namespace operators")
-    assert "lookup api.github.com" in (excinfo.value.hint or "")
-    installs = [c for c in runner.calls if c.argv[:3] == ("operator-sdk", "olm", "install")]
-    assert len(installs) == 1 + olm.OLM_INSTALL_RETRIES
-
-
-def test_a_brief_install_failure_is_retried(app_ctx, monkeypatch) -> None:
-    monkeypatch.setattr(olm.platform, "system", lambda: "Linux")
-    results = iter([1, 0])
-    runner = FakeRunner()
-    runner.ok("kubectl cluster-info")
-    runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok("kubectl delete")
-    runner.register(
-        ["operator-sdk", "olm", "install"],
-        lambda argv, **_: CompletedCommand(argv=tuple(argv), returncode=next(results)),
-    )
-    app_ctx.runner = runner
-    slept = []
-    assert olm.ensure_installed(
-        app_ctx, which=_which("operator-sdk", "kubectl"), sleep=slept.append
-    )
-    assert slept == [olm.OLM_INSTALL_RETRY_SECONDS]
-
-
-def test_unreachable_cluster_fails_before_touching_operator_sdk(app_ctx) -> None:
-    runner = FakeRunner().fail("kubectl cluster-info")
-    app_ctx.runner = runner
-    with pytest.raises(AapDemoError) as excinfo:
-        olm.ensure_installed(app_ctx, which=_which("kubectl"))
-    assert "not connected to cluster" in excinfo.value.message
-    assert not runner.called("operator-sdk")
-
-
-def test_windows_installs_olm_from_manifests_without_operator_sdk(app_ctx) -> None:
-    if os.name != "nt":
-        pytest.skip("Windows OLM install path")
-    runner = FakeRunner()
-    runner.ok("kubectl cluster-info")
-    runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok(
-        [
-            "kubectl",
-            "apply",
-            "--server-side",
-            "-f",
-            "https://github.com/operator-framework/operator-lifecycle-manager/releases/latest/download/crds.yaml",
-        ]
-    )
-    runner.ok(
-        [
-            "kubectl",
-            "wait",
-            "--for=condition=Established",
-            "--timeout=120s",
-            f"crd/{olm.SUBSCRIPTION_CRD}",
-        ]
-    )
-    runner.ok(
-        [
-            "kubectl",
-            "apply",
-            "--server-side",
-            "-f",
-            "https://github.com/operator-framework/operator-lifecycle-manager/releases/latest/download/olm.yaml",
-        ]
-    )
-    runner.ok("kubectl rollout status")
-    runner.ok("kubectl delete catsrc")
-    app_ctx.runner = runner
-
-    assert olm.ensure_installed(app_ctx, which=_which("operator-sdk", "kubectl")) is True
-    assert not runner.called("operator-sdk")
-
-
-def test_olm_manifest_source_is_version_pinned() -> None:
-    assert "/latest/" not in olm.OLM_RELEASE_URL
-    assert "/download/v" in olm.OLM_RELEASE_URL
-
-
-def test_windows_existing_crd_with_missing_controller_retries_manifests(
-    app_ctx, monkeypatch
-) -> None:
-    monkeypatch.setattr(olm.platform, "system", lambda: "Windows")
-    crds_url = f"{olm.OLM_RELEASE_URL}/crds.yaml"
-    olm_url = f"{olm.OLM_RELEASE_URL}/olm.yaml"
-    catalog_statuses = iter(
-        [
-            CompletedCommand(argv=(), returncode=1),
-            CompletedCommand(argv=(), returncode=0),
-        ]
-    )
+def test_an_unready_olm_that_is_not_ours_is_left_alone(app_ctx) -> None:
+    """No label: another tool's OLM, which aap-demo must not overwrite."""
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
+    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE], stdout="")
+    runner.ok(["kubectl", "get", "csv", "packageserver"], stdout="Installing")
+    app_ctx.runner = runner
+
+    assert olm.ensure_installed(app_ctx) is True
+    assert not _applied(runner)
+
+
+def test_openshifts_own_olm_is_left_alone(app_ctx) -> None:
+    """OpenShift ships OLM in openshift-operator-lifecycle-manager, not olm."""
+    runner = FakeRunner()
+    runner.ok("kubectl cluster-info")
+    runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
+    runner.fail(["kubectl", "get", "namespace", olm.OLM_NAMESPACE])
+    app_ctx.runner = runner
+
+    assert olm.ensure_installed(app_ctx) is True
+    assert not _applied(runner)
+
+
+def test_fresh_install_applies_crds_then_controllers_server_side(app_ctx) -> None:
+    runner = _fresh_cluster(FakeRunner())
+    app_ctx.runner = runner
+
+    assert olm.ensure_installed(app_ctx, sleep=lambda _s: None) is True
+    namespaces, crds, controllers = _applied(runner)
+    assert "kind: Namespace" in namespaces.input
+    assert "CustomResourceDefinition" not in namespaces.input
+    assert "--server-side" in crds.argv
+    assert "CustomResourceDefinition" in crds.input
+    assert "olm-operator" in controllers.input
+    assert olm.OPERATORHUB_CATALOG not in controllers.input
+    established = runner.index_of(["kubectl", "wait", "--for=condition=Established"])
+    assert runner.calls.index(crds) < established < runner.calls.index(controllers)
+    assert runner.called("kubectl delete catsrc operatorhubio-catalog -n olm --ignore-not-found")
+    assert not runner.called("operator-sdk")
+
+
+def test_every_olm_crd_is_waited_for(app_ctx) -> None:
+    runner = _fresh_cluster(FakeRunner())
+    app_ctx.runner = runner
+
+    olm.ensure_installed(app_ctx, sleep=lambda _s: None)
+    wait = runner.calls[runner.index_of(["kubectl", "wait", "--for=condition=Established"])]
+    names = olm.crd_names()
+    assert len(names) == 8 and olm.SUBSCRIPTION_CRD in names
+    assert [a for a in wait.argv if a.startswith("crd/")] == [f"crd/{n}" for n in names]
+
+
+def test_crds_that_never_establish_stop_the_install(app_ctx) -> None:
+    runner = FakeRunner()
+    runner.fail(
+        ["kubectl", "wait", "--for=condition=Established"], stderr="timed out waiting for crd"
+    )
+    app_ctx.runner = _fresh_cluster(runner)
+
+    with pytest.raises(AapDemoError) as excinfo:
+        olm.ensure_installed(app_ctx, sleep=lambda _s: None)
+    assert "were not established" in excinfo.value.message
+    assert "timed out waiting for crd" in (excinfo.value.hint or "")
+    assert len(_applied(runner)) == 2  # namespaces and CRDs, never the controllers
+
+
+def test_an_install_that_stopped_part_way_is_applied_again(app_ctx) -> None:
+    phases = iter(["Installing", "Succeeded"])
+    runner = FakeRunner()
+    runner.ok("kubectl cluster-info")
+    runner.ok(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
+    runner.ok(["kubectl", "get", "namespace", olm.OLM_NAMESPACE], stdout="aap-demo")
     runner.register(
-        ["kubectl", "rollout", "status", "deployment/catalog-operator"],
-        lambda _argv: next(catalog_statuses),
+        ["kubectl", "get", "csv", "packageserver"],
+        lambda argv, **_: CompletedCommand(argv=tuple(argv), returncode=0, stdout=next(phases)),
     )
-    runner.ok("kubectl rollout status deployment/olm-operator")
-    runner.ok(["kubectl", "apply", "--server-side", "-f", crds_url])
-    runner.ok(
-        [
-            "kubectl",
-            "wait",
-            "--for=condition=Established",
-            "--timeout=120s",
-            f"crd/{olm.SUBSCRIPTION_CRD}",
-        ]
-    )
-    runner.ok(["kubectl", "apply", "--server-side", "-f", olm_url])
+    runner.ok("kubectl apply -f - --server-side")
+    runner.ok("kubectl wait")
     runner.ok("kubectl delete catsrc")
     app_ctx.runner = runner
 
-    assert olm.ensure_installed(app_ctx, which=_which("kubectl")) is True
-    assert runner.called(["kubectl", "apply", "--server-side", "-f", crds_url])
-    assert runner.called(["kubectl", "apply", "--server-side", "-f", olm_url])
+    assert olm.ensure_installed(app_ctx, sleep=lambda _s: None) is True
+    assert len(_applied(runner)) == 3
 
 
-def test_windows_manifest_failure_after_crd_does_not_report_success(app_ctx, monkeypatch) -> None:
-    monkeypatch.setattr(olm.platform, "system", lambda: "Windows")
-    crds_url = f"{olm.OLM_RELEASE_URL}/crds.yaml"
-    olm_url = f"{olm.OLM_RELEASE_URL}/olm.yaml"
+def test_a_brief_apply_failure_is_retried(app_ctx) -> None:
+    results = iter([1, 0, 0, 0])
+    runner = _fresh_cluster(FakeRunner())
+    runner._rules.insert(
+        0,
+        (
+            ("kubectl", "apply", "-f", "-", "--server-side"),
+            lambda argv, **_: CompletedCommand(argv=tuple(argv), returncode=next(results)),
+        ),
+    )
+    app_ctx.runner = runner
+    slept = []
+    assert olm.ensure_installed(app_ctx, sleep=slept.append) is True
+    assert slept == [olm.OLM_APPLY_RETRY_SECONDS]
+
+
+def test_an_apply_that_keeps_failing_is_fatal_with_kubectls_error(app_ctx) -> None:
     runner = FakeRunner()
     runner.ok("kubectl cluster-info")
     runner.fail(["kubectl", "get", "crd", olm.SUBSCRIPTION_CRD])
-    runner.ok(["kubectl", "apply", "--server-side", "-f", crds_url])
-    runner.ok(
-        [
-            "kubectl",
-            "wait",
-            "--for=condition=Established",
-            "--timeout=120s",
-            f"crd/{olm.SUBSCRIPTION_CRD}",
-        ]
-    )
-    runner.fail(
-        ["kubectl", "apply", "--server-side", "-f", olm_url],
-        stderr="controller manifest rejected",
-    )
+    runner.fail("kubectl apply", stderr="the server rejected our request")
     app_ctx.runner = runner
 
-    with pytest.raises(AapDemoError, match="OLM installation failed"):
-        olm.ensure_installed(app_ctx, which=_which("kubectl"), sleep=lambda _seconds: None)
-
-    assert len(
-        [call for call in runner.calls if call.argv[:3] == ("kubectl", "apply", "--server-side")]
-    ) == (2 * (olm.OLM_INSTALL_RETRIES + 1))
-    assert not runner.called(["kubectl", "delete", "namespace", olm.OLM_NAMESPACE])
-    assert not runner.called(["kubectl", "delete", "namespace", olm.OPERATORS_NAMESPACE])
-    assert "Leaving OLM namespaces intact" in app_ctx.console.stdout
-
-
-# ---------------------------------------------------------------------------
-# operator-sdk auto-install
-# ---------------------------------------------------------------------------
-
-
-def test_operator_sdk_already_on_path_is_not_downloaded(app_ctx) -> None:
-    runner = FakeRunner()
-    app_ctx.runner = runner
-    assert sdk.ensure_available(app_ctx, which=_which("operator-sdk")).name == "operator-sdk"
-    assert runner.calls == []
-
-
-def _linux(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sdk.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(sdk.platform, "machine", lambda: "x86_64")
-
-
-def test_operator_sdk_is_downloaded_to_local_bin(app_ctx, tmp_path, monkeypatch) -> None:
-    _linux(monkeypatch)
-    app_ctx.env = {"HOME": str(tmp_path), "PATH": "/usr/bin"}
-    runner = FakeRunner()
-    runner.register(
-        "curl",
-        lambda argv: _write_and_ok(argv, tmp_path / ".local" / "bin" / "operator-sdk"),
-    )
-    runner.fail("sudo -n true")
-    app_ctx.runner = runner
-
-    path = sdk.ensure_available(app_ctx, which=_which())
-    assert path == tmp_path / ".local" / "bin" / "operator-sdk"
-    if os.name != "nt":
-        assert path.stat().st_mode & 0o111
-    assert sdk.SDK_VERSION in runner.commands[0]
-    assert "Add to PATH" in app_ctx.console.stdout
-
-
-def test_operator_sdk_download_failure_is_fatal_with_the_url(
-    app_ctx, tmp_path, monkeypatch
-) -> None:
-    _linux(monkeypatch)
-    app_ctx.env = {"HOME": str(tmp_path)}
-    app_ctx.runner = FakeRunner().fail("curl")
     with pytest.raises(AapDemoError) as excinfo:
-        sdk.ensure_available(app_ctx, which=_which())
-    hint = excinfo.value.hint or ""
-    assert "Retry" in hint
-    assert sdk.download_url("Linux", "x86_64") in hint
-    command = app_ctx.runner.commands[0]
-    assert "--connect-timeout 30" in command
-    assert "--speed-time 60" in command
+        olm.ensure_installed(app_ctx, sleep=lambda _s: None)
+    assert excinfo.value.message == "Could not apply OLM namespaces"
+    assert "the server rejected our request" in (excinfo.value.hint or "")
+    assert len(_applied(runner)) == 1 + olm.OLM_APPLY_RETRIES
 
 
-def test_unsupported_platform_is_a_prerequisite_error() -> None:
-    with pytest.raises(PrerequisiteError):
-        sdk.platform_slug("Plan9", "x86_64")
-    with pytest.raises(PrerequisiteError):
-        sdk.platform_slug("Linux", "mips")
+def test_olm_that_never_becomes_ready_times_out_with_a_next_step(app_ctx) -> None:
+    runner = _fresh_cluster(FakeRunner(), phase="Installing")
+    app_ctx.runner = runner
+    slept = []
+
+    with pytest.raises(AapDemoError) as excinfo:
+        olm.ensure_installed(app_ctx, sleep=slept.append)
+    assert "did not become ready" in excinfo.value.message
+    assert "kubectl get pods -n olm" in (excinfo.value.hint or "")
+    assert len(slept) == olm.OLM_READY_ATTEMPTS
 
 
-def test_download_url_shape() -> None:
-    assert sdk.download_url("Darwin", "arm64").endswith(
-        f"{sdk.SDK_VERSION}/operator-sdk_darwin_arm64"
-    )
+def test_unreachable_cluster_fails_before_applying_anything(app_ctx) -> None:
+    runner = FakeRunner().fail("kubectl cluster-info")
+    app_ctx.runner = runner
+    with pytest.raises(AapDemoError) as excinfo:
+        olm.ensure_installed(app_ctx)
+    assert "not connected to cluster" in excinfo.value.message
+    assert not _applied(runner)
 
 
 # ---------------------------------------------------------------------------
@@ -377,12 +295,6 @@ def test_manifests_are_applied_on_stdin_not_from_a_temp_file(app_ctx) -> None:
     olm.apply_subscription(app_ctx, NS, "stable-2.7")
     assert [c.argv for c in runner.calls] == [("kubectl", "apply", "-f", "-")] * 3
     assert all("kind:" in (c.input or "") for c in runner.calls)
-
-
-def _write_and_ok(argv, dest):
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text("#!/bin/sh\n")
-    return CompletedCommand(argv=argv, returncode=0)
 
 
 @pytest.mark.parametrize(

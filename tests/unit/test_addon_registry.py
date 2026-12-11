@@ -32,6 +32,8 @@ def test_kinds_and_listed_names() -> None:
     assert get("monitoring").kind == "native"
     assert get("prometheus") is get("monitoring")
     assert get("product-demos").kind == "legacy"
+    assert get("ollama").kind == "native"
+    assert get("ollama").public is False
     assert names() == [
         "ao",
         "apme-eap",

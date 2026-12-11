@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import (
     Any,
     Callable,
@@ -79,6 +80,8 @@ class CommandRunner(Protocol):
         argv: Sequence[str],
         *,
         input: Optional[str] = None,
+        stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
@@ -106,6 +109,8 @@ class SubprocessRunner:
         argv: Sequence[str],
         *,
         input: Optional[str] = None,
+        stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
@@ -115,7 +120,11 @@ class SubprocessRunner:
         detach: bool = False,
     ) -> CompletedCommand:
         args = [str(a) for a in argv]
+        if input is not None and stdin_path is not None:
+            raise ValueError("input and stdin_path cannot both be provided")
         if sink is not None:
+            if stdin_path is not None or stdout_path is not None:
+                raise ValueError("file-backed stdin/stdout cannot be combined with streaming logs")
             result = self._run_streaming(
                 args, env=env, cwd=cwd, sink=sink, timeout=timeout, detach=detach
             )
@@ -123,6 +132,8 @@ class SubprocessRunner:
             result = self._run_captured(
                 args,
                 input=input,
+                stdin_path=stdin_path,
+                stdout_path=stdout_path,
                 timeout=timeout,
                 env=env,
                 capture=capture,
@@ -138,6 +149,8 @@ class SubprocessRunner:
         args: List[str],
         *,
         input: Optional[str],
+        stdin_path: Optional[Path],
+        stdout_path: Optional[Path],
         timeout: Optional[float],
         env: Optional[Mapping[str, str]],
         capture: bool,
@@ -145,14 +158,30 @@ class SubprocessRunner:
         detach: bool = False,
     ) -> CompletedCommand:
         command = command_argv_for_platform(args)
+        stdin_file = None
+        stdout_file = None
         try:
+            if stdin_path is not None:
+                stdin_file = Path(stdin_path).open("rb")
+            if stdout_path is not None:
+                target = Path(stdout_path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                stdout_file = target.open("wb")
             # A detached child must not read the terminal. Otherwise crc delete
             # waits for a second Enter and the checklist never appears.
             proc = subprocess.run(  # noqa: S603 - argv list, never shell=True
                 command,
-                input=input,
-                stdin=subprocess.DEVNULL if detach and input is None else None,
-                capture_output=capture,
+                input=input if stdin_file is None else None,
+                stdin=(
+                    stdin_file
+                    if stdin_file is not None
+                    else subprocess.DEVNULL
+                    if detach and input is None
+                    else None
+                ),
+                capture_output=capture if stdout_file is None else False,
+                stdout=stdout_file,
+                stderr=subprocess.PIPE if capture and stdout_file is not None else None,
                 text=True,
                 timeout=timeout,
                 env=self._env_for(env),
@@ -166,6 +195,11 @@ class SubprocessRunner:
             ) from exc
         except subprocess.TimeoutExpired as exc:
             raise AapDemoError(f"command timed out after {timeout}s: {' '.join(command)}") from exc
+        finally:
+            if stdin_file is not None:
+                stdin_file.close()
+            if stdout_file is not None:
+                stdout_file.close()
         return CompletedCommand(
             argv=tuple(command),
             returncode=proc.returncode,
@@ -247,6 +281,8 @@ class EnvRunner:
         argv: Sequence[str],
         *,
         input: Optional[str] = None,
+        stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
@@ -261,6 +297,8 @@ class EnvRunner:
         return self.inner.run(
             argv,
             input=input,
+            stdin_path=stdin_path,
+            stdout_path=stdout_path,
             timeout=timeout,
             env=merged,
             check=check,
@@ -278,6 +316,8 @@ Result = Union[CompletedCommand, Callable[..., CompletedCommand], BaseException]
 class Invocation:
     argv: Tuple[str, ...]
     input: Optional[str] = None
+    stdin_path: Optional[Path] = None
+    stdout_path: Optional[Path] = None
     env: Optional[Dict[str, str]] = None
     cwd: Optional[str] = None
     timeout: Optional[float] = None
@@ -328,6 +368,8 @@ class FakeRunner:
         argv: Sequence[str],
         *,
         input: Optional[str] = None,
+        stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
@@ -342,6 +384,8 @@ class FakeRunner:
             Invocation(
                 argv=args,
                 input=input,
+                stdin_path=stdin_path,
+                stdout_path=stdout_path,
                 env=dict(env) if env else None,
                 cwd=cwd,
                 timeout=timeout,
@@ -358,6 +402,11 @@ class FakeRunner:
             stdout=result.stdout,
             stderr=result.stderr,
         )
+        if stdout_path is not None:
+            target = Path(stdout_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(result.stdout, encoding="utf-8")
+            result = CompletedCommand(argv=args, returncode=result.returncode, stderr=result.stderr)
         if sink is not None:
             for line in result.stdout.splitlines():
                 sink.log(line)
