@@ -390,3 +390,56 @@ def test_service_wait_stops_on_scc_admission_failure(app_ctx) -> None:
     )
     assert result.outcome == cs.SCC_FAILURE
     assert "ServiceAccount: redhat-operators" in app_ctx.console.stderr
+
+
+def test_relax_script_moves_the_signature_lookaside_aside_once(tmp_path) -> None:
+    """Relaxed policy and no signature download, so a flaky sigstore cannot fail a pull."""
+    import json
+    import subprocess
+    import sys
+
+    from aap_demo.cluster import catalog_signature as sig
+
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"default": [{"type": "reject"}]}), encoding="utf-8")
+    lookaside = tmp_path / "registry.redhat.io.yaml"
+    lookaside.write_text("docker:\n  registry.redhat.io:\n    sigstore: https://x\n")
+    script = sig._RELAX_SCRIPT.replace(
+        "/etc/containers/policy.json", str(policy).replace("\\", "/")
+    )
+    script = script.replace(sig.LOOKASIDE_CONFIG, str(lookaside).replace("\\", "/"))
+
+    def run() -> str:
+        return subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    assert run() == "CHANGED"
+    rules = json.loads(policy.read_text(encoding="utf-8"))["transports"]["docker"]
+    assert rules["registry.redhat.io"] == [{"type": "insecureAcceptAnything"}]
+    assert not lookaside.exists()
+    assert (tmp_path / ("registry.redhat.io.yaml" + sig.LOOKASIDE_DISABLED_SUFFIX)).is_file()
+    assert run() == "UNCHANGED"
+
+
+def test_relax_script_counts_a_lookaside_alone_as_a_change(tmp_path) -> None:
+    """A VM relaxed by an older aap-demo still gets the lookaside moved and CRI-O reloaded."""
+    import json
+    import subprocess
+    import sys
+
+    from aap_demo.cluster import catalog_signature as sig
+
+    policy = tmp_path / "policy.json"
+    relaxed = {
+        "transports": {"docker": {"registry.redhat.io": [{"type": "insecureAcceptAnything"}]}}
+    }
+    policy.write_text(json.dumps(relaxed), encoding="utf-8")
+    lookaside = tmp_path / "registry.redhat.io.yaml"
+    lookaside.write_text("x\n")
+    script = sig._RELAX_SCRIPT.replace(
+        "/etc/containers/policy.json", str(policy).replace("\\", "/")
+    )
+    script = script.replace(sig.LOOKASIDE_CONFIG, str(lookaside).replace("\\", "/"))
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "CHANGED"

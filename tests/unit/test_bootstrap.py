@@ -307,6 +307,23 @@ def test_create_requires_a_pull_secret(app_ctx, tmp_path) -> None:
         raise AssertionError("missing pull secret must fail")
 
 
+def test_missing_pull_secret_stops_create_before_crc_changes(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    app_ctx.config.set("deploy.pull_secret_path", "")
+    upgraded = []
+    monkeypatch.setattr(
+        bootstrap.infra_crc, "ensure_managed_crc", lambda *a, **k: upgraded.append(1)
+    )
+    with pytest.raises(AapDemoError, match="Pull secret is not set"):
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda _n: "/bin/crc"
+        )
+    assert upgraded == []
+    assert not any(c[:2] in (["crc", "setup"], ["crc", "config"]) for c in runner.commands)
+
+
 def test_create_uses_a_state_pull_secret_without_config(app_ctx, tmp_path) -> None:
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
     app_ctx.config.set("deploy.pull_secret_path", "")
@@ -401,7 +418,8 @@ def test_destroy_refuses_before_the_warning_when_no_cluster_exists(app_ctx, tmp_
     assert not runner.called("crc delete")
 
 
-def test_destroy_waits_before_showing_the_delete_spinner(app_ctx) -> None:
+def test_destroy_waits_before_showing_the_delete_spinner(app_ctx, tmp_path) -> None:
+    app_ctx.env = {"HOME": str(tmp_path)}
     runner = FakeRunner()
     runner.ok(
         "crc status -o json",
@@ -500,22 +518,78 @@ def test_create_starting_an_existing_vm_keeps_the_addon_list(
     assert app_ctx.config.get("addons.enabled") == ["mcp-server", "ao"]
 
 
-def test_destroy_preserves_config_when_delete_fails(app_ctx) -> None:
+def _vm_on_disk(app_ctx, tmp_path) -> Path:
+    app_ctx.env = {"HOME": str(tmp_path)}
+    machine = tmp_path / ".crc" / "machines" / "crc"
+    machine.mkdir(parents=True)
+    (machine / "config.json").write_text("{}")
+    return machine
+
+
+def test_destroy_preserves_config_when_delete_fails(app_ctx, tmp_path) -> None:
+    _vm_on_disk(app_ctx, tmp_path)
     runner = FakeRunner()
     runner.ok(
         "crc status -o json",
         stdout='{"crcStatus": "Stopped", "openshiftVersion": "4.22.13"}',
     )
-    runner.fail("crc delete -f")
-    runner.fail("crc delete")
+    runner.fail(
+        "crc delete -f",
+        stderr="Cannot remove machine: Driver cannot remove machine: machine in invalid state",
+    )
+    runner.ok("crc stop -f")
     app_ctx.runner = runner
     app_ctx.assume_yes = True
-    try:
+    with pytest.raises(AapDemoError) as excinfo:
         bootstrap.destroy(app_ctx, which=lambda _n: "/bin/crc")
-    except AapDemoError as exc:
-        assert "CRC delete failed" in exc.message
-    else:
-        raise AssertionError("failed delete must keep config")
+    assert "CRC delete failed" in excinfo.value.message
+    assert "machine in invalid state" in (excinfo.value.hint or "")
+    assert "CRC cluster deleted" not in app_ctx.console.stdout
+    # One stop, then a second -f delete. Never the bare `crc delete`, which
+    # cannot be answered without a terminal.
+    assert [c for c in runner.commands if c.startswith("crc delete")] == [
+        "crc delete -f",
+        "crc delete -f",
+    ]
+    assert runner.called("crc stop -f")
+
+
+def test_destroy_does_not_report_success_while_the_vm_is_still_there(app_ctx, tmp_path) -> None:
+    """crc exited 0 but the VM remains: the case that printed a false ✓ on Windows."""
+    _vm_on_disk(app_ctx, tmp_path)
+    runner = FakeRunner()
+    runner.ok("crc status -o json", stdout='{"crcStatus": "Running", "openshiftVersion": "4.22"}')
+    runner.ok("crc delete -f")
+    app_ctx.runner = runner
+    app_ctx.assume_yes = True
+    with pytest.raises(AapDemoError, match="VM still exists"):
+        bootstrap.destroy(app_ctx, which=lambda _n: "/bin/crc")
+    assert "CRC cluster deleted" not in app_ctx.console.stdout
+
+
+def test_destroy_retries_after_stopping_a_vm_that_was_still_shutting_down(
+    app_ctx, tmp_path
+) -> None:
+    machine = _vm_on_disk(app_ctx, tmp_path)
+    attempts = {"n": 0}
+
+    def delete(argv):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return CompletedCommand(argv=tuple(argv), returncode=1, stderr="invalid state")
+        (machine / "config.json").unlink()
+        return CompletedCommand(argv=tuple(argv), returncode=0)
+
+    runner = FakeRunner()
+    runner.ok("crc status -o json", stdout='{"crcStatus": "Running", "openshiftVersion": "4.22"}')
+    runner.register("crc delete -f", delete)
+    runner.ok("crc stop -f")
+    app_ctx.runner = runner
+    app_ctx.assume_yes = True
+    only_crc = lambda name: "/bin/crc" if name == "crc" else None  # noqa: E731
+    bootstrap.destroy(app_ctx, sleep=lambda _s: None, which=only_crc)
+    assert attempts["n"] == 2
+    assert "CRC cluster deleted" in app_ctx.console.stdout
 
 
 def test_nipio_restart_stays_under_the_domain_step(app_ctx, tmp_path) -> None:
@@ -989,7 +1063,7 @@ def test_create_checks_health_after_ingress_trust(app_ctx, tmp_path, monkeypatch
 
     _prepare(app_ctx, tmp_path, first_status='{"crcStatus":"Unknown"}')
     events = []
-    monkeypatch.setattr(ingress_ca, "install", lambda ctx: events.append("trust") or True)
+    monkeypatch.setattr(ingress_ca, "install", lambda ctx, **_kw: events.append("trust") or True)
 
     def stable(*args, **kwargs):
         events.append("health")
