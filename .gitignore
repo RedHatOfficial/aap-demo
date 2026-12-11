@@ -42,3 +42,13 @@ must-gather*/
 
 # APME
 addons/apme-eap/apme-portal-deployment*
+
+# Local AI agent configuration (per-user MCP servers and settings; never commit)
+.mcp.json
+.claude/settings.local.json
+.cursor/
+.grok/
+.codex/
+.gemini/
+opencode.json
+opencode.jsonc
