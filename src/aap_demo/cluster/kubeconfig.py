@@ -24,6 +24,7 @@ from typing import Any, Dict
 
 import yaml
 
+from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.exec import ssh as ssh_mod
 
@@ -151,6 +152,17 @@ def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) ->
 def default_kubeconfig_file(home: Path) -> Path:
     """The file ``oc`` and ``kubectl`` read when ``KUBECONFIG`` is unset."""
     return home / ".kube" / "config"
+
+
+def sync_local_context(ctx: AppContext, key: Path) -> Path:
+    """Refresh the managed oc login and select the demo context in the user's files."""
+    managed = sync(ctx.runner, key=key, destination=ctx.paths.kubeconfig)
+    home = Path(ctx.env.get("HOME") or Path.home())
+    default = default_kubeconfig_file(home)
+    for target in dict.fromkeys((ctx.kubeconfig, default)):
+        if target.resolve() != managed.resolve():
+            activate_context(managed, target)
+    return default
 
 
 def activate_context(source: Path, target: Path) -> Path:
