@@ -53,7 +53,7 @@ def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        f"UserKnownHostsFile={os.devnull}",
         "-o",
         "LogLevel=ERROR",
         "-o",
@@ -77,7 +77,7 @@ def interactive_ssh_options(key: Path) -> List[str]:
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        f"UserKnownHostsFile={os.devnull}",
     ]
 
 
