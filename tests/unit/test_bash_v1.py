@@ -164,6 +164,39 @@ def test_bash_help_labels_fleet_as_legacy_qemu_and_points_to_v2() -> None:
     assert "v2 [args...]" in result.stdout
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="json-utils.sh requires a POSIX Bash environment"
+)
+@pytest.mark.parametrize(
+    ("status_json", "expected"),
+    [
+        ('{"diskUsage": 75, "diskSize": 100}', "75"),
+        ('{"diskUse": 25, "diskSize": 100}', "25"),
+    ],
+)
+def test_bash_disk_percent_supports_current_and_legacy_crc_fields(
+    status_json: str, expected: str
+) -> None:
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1"; aap_demo_json_disk_percent "$2"',
+            "bash",
+            str(REPO_ROOT / "includes" / "json-utils.sh"),
+            status_json,
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout.strip() == expected
+
+
 def test_bash_status_has_a_python_v2_fleet_report() -> None:
     source = (REPO_ROOT / "aap-demo.sh").read_text(encoding="utf-8")
 

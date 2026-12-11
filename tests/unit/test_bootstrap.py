@@ -534,6 +534,7 @@ def test_nipio_restart_stays_under_the_domain_step(app_ctx, tmp_path) -> None:
     ]
     assert "Restarting MicroShift with the nip.io domain" in app_ctx.console.stdout
 
+
 def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     """CRC 2.64 setup needs sudo setcap. A failed setup must not continue."""
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')

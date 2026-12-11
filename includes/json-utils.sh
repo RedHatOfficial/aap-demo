@@ -27,19 +27,22 @@ aap_demo_json_value() {
 aap_demo_json_disk_percent() {
   local json="${1:-}"
   if command -v jq >/dev/null 2>&1; then
-    printf '%s' "$json" | jq -r 'if (.diskSize // 0) > 0 then (((.diskUse // 0) / .diskSize * 100) | floor) else 0 end'
+    printf '%s' "$json" | jq -r 'if (.diskSize // 0) > 0 then (((.diskUsage // .diskUse // 0) / .diskSize * 100) | floor) else 0 end'
     return
   fi
   if command -v python3 >/dev/null 2>&1 && python3 -c 'import json' >/dev/null 2>&1; then
-    printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int((d.get("diskUse",0) / (d.get("diskSize",1) or 1)) * 100))'
+    printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(((d.get("diskUsage") or d.get("diskUse",0)) / (d.get("diskSize",1) or 1)) * 100))'
     return
   fi
   if command -v python >/dev/null 2>&1 && python -c 'import json' >/dev/null 2>&1; then
-    printf '%s' "$json" | python -c 'import json,sys; d=json.load(sys.stdin); print(int((d.get("diskUse",0) / (d.get("diskSize",1) or 1)) * 100))'
+    printf '%s' "$json" | python -c 'import json,sys; d=json.load(sys.stdin); print(int(((d.get("diskUsage") or d.get("diskUse",0)) / (d.get("diskSize",1) or 1)) * 100))'
     return
   fi
   local disk_use disk_size
-  disk_use=$(aap_demo_json_value diskUse "$json")
+  disk_use=$(aap_demo_json_value diskUsage "$json")
+  if [[ -z "$disk_use" ]]; then
+    disk_use=$(aap_demo_json_value diskUse "$json")
+  fi
   disk_size=$(aap_demo_json_value diskSize "$json")
   awk -v used="$disk_use" -v total="$disk_size" 'BEGIN { if (total > 0) print int((used / total) * 100); else print 0 }'
 }
