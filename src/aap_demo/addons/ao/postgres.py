@@ -30,13 +30,16 @@ SERVICE_HOST = f"orchestrator-postgres-rw.{NAMESPACE}.svc"
 CA_SECRET = "orchestrator-postgres-ca"  # pragma: allowlist secret
 CA_BUNDLE = "orchestrator-postgres-ca-bundle"
 TLS_SECRET = "orchestrator-postgres-tls"  # pragma: allowlist secret
-DATABASES = ("orchestrator", "temporal", "temporal_visibility")
 #: Secret name -> database, all owned by the ``orchestrator`` role.
 DATABASE_SECRETS = {
+    # New AO operators resolve this default name when the optional
+    # executionPlaneDatabase field is absent. Older CRDs ignore the extra DB.
+    "automation-orchestrator-execution-plane-database": "execution_plane",
     "orchestrator-postgres-secret": "orchestrator",  # pragma: allowlist secret
     "temporal-postgres-secret": "temporal",  # pragma: allowlist secret
     "temporal-visibility-postgres-secret": "temporal_visibility",  # pragma: allowlist secret
 }
+DATABASES = tuple(DATABASE_SECRETS.values())
 #: Names from installs before ADR-043. Their presence needs ``--force``.
 LEGACY_SECRETS = ("orchestrator-pg-credentials", "temporal-pg-credentials")
 IMAGE_FALLBACK = "registry.redhat.io/rhel9/postgresql-15"

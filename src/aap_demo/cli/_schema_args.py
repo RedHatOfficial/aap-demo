@@ -50,6 +50,9 @@ CLI_ONLY_OPTIONS = frozenset(
         "-V",
         # per-command verb modifiers
         "--reset",
+        "--map-groups",
+        "--target",
+        "--apply",
         "--auto-attach-subscription",
         "--clear-credentials",
         "--all",
@@ -62,6 +65,7 @@ CLI_ONLY_OPTIONS = frozenset(
         "--os",
         "--name",
         "--backend",
+        "--image",
         "--extra-vars",
         "-e",
         "--stdin",

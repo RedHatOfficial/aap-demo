@@ -267,6 +267,13 @@ def test_database_secrets_reuse_the_existing_password(app_ctx) -> None:
     applied = json.loads(app_ctx.runner.calls[-1].input or "{}")
     passwords = {item["stringData"]["password"] for item in applied["items"]}
     assert passwords == {"kept-password"}
+    execution = next(
+        item
+        for item in applied["items"]
+        if item["metadata"]["name"] == "automation-orchestrator-execution-plane-database"
+    )
+    assert execution["stringData"]["database"] == "execution_plane"
+    assert "execution_plane" in postgres.DATABASES
     assert {item["metadata"]["name"] for item in applied["items"]} == set(postgres.DATABASE_SECRETS)
 
 

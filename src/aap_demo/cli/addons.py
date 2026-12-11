@@ -11,6 +11,12 @@ from aap_demo.core.output import is_structured, render
 
 
 def enable(ctx: AppContext, args: argparse.Namespace) -> int:
+    if getattr(args, "backend", None) == "qemu":
+        if getattr(args, "addon", None) != "fleet":
+            raise UsageError("--backend qemu selects the Fleet add-on.")
+        from aap_demo.addons.fleet import qemu
+
+        return qemu.run(ctx, args, "enable")
     addon_name = getattr(args, "addon", None)
     if not addon_name:
         available = list(names())
@@ -24,6 +30,12 @@ def enable(ctx: AppContext, args: argparse.Namespace) -> int:
 
 
 def disable(ctx: AppContext, args: argparse.Namespace) -> int:
+    if getattr(args, "backend", None) == "qemu":
+        if getattr(args, "addon", None) != "fleet":
+            raise UsageError("--backend qemu selects the Fleet add-on.")
+        from aap_demo.addons.fleet import qemu
+
+        return qemu.run(ctx, args, "disable")
     addon_name = getattr(args, "addon", None)
     if not addon_name:
         raise UsageError(

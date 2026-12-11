@@ -37,6 +37,12 @@ still run with [the older command](../guides/older-command.md).
 | `update` | Upgrade the pipx install of the command. |
 | `version` | Print the installed version, such as `2.0.0rc3`, and how this copy was installed. A git install adds the commit, as in `2.0.0rc3+g27b505d`, and the `git+...@ref` it came from. |
 | `ocp-version-list` | List the MicroShift versions `create --ocp-version` can build on this host, newest first: the stable version for each OpenShift release, which one is the default, and whether CRC ships it or `create` downloads it. `--all` adds versions aap-demo doesn't support. Needs no cluster. |
+| `storage 120 80` | Save a 120 GB disk and an 80 GB persistent volume pool for the next CRC create. Use `storage --output json` to read the sizes. |
+| `trust-ca` | Fetch the current ingress CA and repair host trust. Follow any OS approval prompt, then rerun to verify trust. |
+| `wire` | Repair route DNS and reconnect installed AAP and AO integrations. |
+| `keycloak configure --target aap` | Preview Gateway OIDC settings. Add `--apply` to save them and `--map-groups` to configure lab roles. Targets are `aap`, `ao`, and `all`. |
+| `enable ao-pr-testing` | Install the PR validation workflow after enabling AO. Requires Helm and kubectl. Use `disable ao-pr-testing` to remove it. |
+| `enable fleet --backend qemu --image PATH` | Start host VMs using a QCOW2 cloud image. Add `--no-import` to use them without AAP. [Host Fleet](../../addons/fleet/README.md) |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
 | `enable product-demos` | Install the Ansible product demos into AAP. Needs `bash`, `curl`, and `jq`. |
@@ -56,8 +62,6 @@ These names exist so old habits are not a mystery, and they stop with "not imple
 
 `addon`, `playbooks`, `gui`, `completion`
 
-`enable` and `disable` accept `fleet` and the product demo addons (`product-demos`,
-`product-demo-satellite`, and a single domain such as `product-demo-linux`). Any other name stops
-with the list of implemented addons. `enable` with no name prints that list.
-
-Use the older command for portal, Automation Orchestrator, and the image cache.
+Run `aap-demo enable` for the installed command's add-on list. See the
+[add-on guide](../guides/addons.md) for prerequisites and the
+[older command guide](../guides/older-command.md) for Bash-only installers.

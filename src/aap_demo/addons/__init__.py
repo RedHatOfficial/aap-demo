@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Dict, Literal, Optional, overload
 
 from aap_demo.addons.ao import AoAddon
+from aap_demo.addons.ao_pr_testing import PrTestingAddon
 from aap_demo.addons.apme_eap import ApmeEapAddon
 from aap_demo.addons.base import Addon
 from aap_demo.addons.fleet import FleetAddon
@@ -45,6 +46,7 @@ _OLLAMA = OllamaCleanup()
 _CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND,)}
 
 _REGISTRY: Dict[str, Addon] = {
+    "ao-pr-testing": PrTestingAddon(),
     _APME_EAP.name: _APME_EAP,
     _FLEET.name: _FLEET,
     _MCP_NATIVE.name: _MCP_NATIVE,

@@ -37,6 +37,8 @@ affected components, selects the complete set of relevant checks, and reports
 missing source, diff, runner, or permissions as blocked. It does not run the
 old disk-percentage workflow or any unrelated AO demo workflow.
 
+The Python installer uses Helm and kubectl on macOS, Linux, and Windows. Enable AAP and AO before installing the workflow.
+
 ## Enable
 
     aap-demo enable ao

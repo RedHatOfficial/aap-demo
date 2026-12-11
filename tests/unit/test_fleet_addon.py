@@ -376,6 +376,7 @@ def _playbook_runs(runner: FakeRunner) -> list:
 def test_registry_lists_fleet_and_product_demos() -> None:
     assert names() == [
         "ao",
+        "ao-pr-testing",
         "apme-eap",
         "eda-playground",
         "fleet",
@@ -910,6 +911,7 @@ def test_enable_without_a_name_json_lists_addons(app_ctx) -> None:
 
     assert json.loads(app_ctx.console.stdout) == [
         "ao",
+        "ao-pr-testing",
         "apme-eap",
         "eda-playground",
         "fleet",

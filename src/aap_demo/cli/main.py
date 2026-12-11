@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Tuple
 
 from aap_demo.cli import addons as addons_cli
 from aap_demo.cli import completion as completion_cli
-from aap_demo.cli import day2, lifecycle, observe, ops
+from aap_demo.cli import day2, lifecycle, maintenance, observe, ops
 from aap_demo.cli import gui as gui_cli
 from aap_demo.cli._schema_args import add_schema_arguments, collect_overrides
 from aap_demo.cluster import preflight
@@ -327,6 +327,46 @@ def build_parser(
 
     _add_config_command(add, sub)
 
+    keycloak = add("keycloak", "Configure Keycloak OIDC consumers")
+    kcsub = keycloak.add_subparsers(dest="keycloak_action", required=True)
+    configure = kcsub.add_parser(
+        "configure", parents=[globals_parser], help="Preview or apply OIDC configuration"
+    )
+    configure.add_argument(
+        "--target",
+        choices=("aap", "ao", "all"),
+        default="all",
+        help="Consumer to configure (default: both)",
+    )
+    configure.add_argument(
+        "--map-groups", action="store_true", help="Map the lab groups to consumer roles"
+    )
+    configure.add_argument(
+        "--apply", action="store_true", help="Apply the plan (default is a read-only preview)"
+    )
+    from aap_demo.addons.keycloak_configure import configure as configure_oidc
+
+    configure.set_defaults(func=configure_oidc)
+    add("trust-ca", "Repair trust for the current ingress CA").set_defaults(
+        func=maintenance.trust_ca
+    )
+    storage = add("storage", "Show CRC disk and PV pool sizes or save sizes for the next create")
+    storage.add_argument("disk", nargs="?", type=int, help="Total CRC disk size in GB (minimum 31)")
+    storage.add_argument(
+        "pv",
+        nargs="?",
+        type=int,
+        help="Persistent volume pool in GB (minimum 15, smaller than disk)",
+    )
+    storage.set_defaults(func=maintenance.storage)
+    wire = add("wire", "Reconcile installed add-on integrations")
+    wire.add_argument(
+        "--auto-attach-subscription",
+        action="store_true",
+        help="Attach a developer subscription if needed",
+    )
+    wire.set_defaults(func=maintenance.wire)
+
     # -- addons -------------------------------------------------------------
     p = add("enable", "Enable an addon (fleet, monitoring, product-demos, ao, ...)")
     p.add_argument("addon", nargs="?", help="Addon name; omit to list available addons")
@@ -335,6 +375,13 @@ def build_parser(
         "--refresh-catalog", action="store_true", help="Refresh the operator catalog first"
     )
     p.add_argument("--no-import", action="store_true", help="Skip registering fleet nodes in AAP")
+    p.add_argument(
+        "--backend",
+        choices=("kube-native", "qemu"),
+        default=argparse.SUPPRESS,
+        help="Fleet backend",
+    )
+    p.add_argument("--image", help="Local or HTTP(S) QCOW2 image for host-QEMU Fleet")
     p.set_defaults(func=addons_cli.enable)
 
     p = add("disable", "Disable an addon")
@@ -342,35 +389,55 @@ def build_parser(
     p.add_argument(
         "--purge-creds", action="store_true", help="Also remove stored addon credentials"
     )
+    p.add_argument(
+        "--backend",
+        choices=("kube-native", "qemu"),
+        default=argparse.SUPPRESS,
+        help="Fleet backend",
+    )
     p.set_defaults(func=addons_cli.disable)
 
     p = add("fleet", "Manage mock Linux nodes registered in AAP")
     p.add_argument(
         "--backend",
-        choices=("kube-native",),
+        choices=("kube-native", "qemu"),
         default="kube-native",
-        help="Fleet backend (Python v2 supports kube-native)",
+        help="Fleet backend (default: kube-native pods)",
     )
     fleet_sub = p.add_subparsers(dest="fleet_action", metavar="<ACTION>")
     fleet_list = fleet_sub.add_parser("list", help="List fleet nodes", parents=[globals_parser])
     fleet_list.add_argument(
-        "--backend", choices=("kube-native",), default=argparse.SUPPRESS, help=argparse.SUPPRESS
+        "--backend",
+        choices=("kube-native", "qemu"),
+        default=argparse.SUPPRESS,
+        help="Fleet backend (default: kube-native)",
     )
     fleet_list.set_defaults(func=_fleet_list)
     fleet_add = fleet_sub.add_parser("add", help="Add one fleet node", parents=[globals_parser])
     fleet_add.add_argument(
-        "--backend", choices=("kube-native",), default=argparse.SUPPRESS, help=argparse.SUPPRESS
+        "--backend",
+        choices=("kube-native", "qemu"),
+        default=argparse.SUPPRESS,
+        help="Fleet backend (default: kube-native)",
     )
-    fleet_add.add_argument("--os", required=True, help="ubi9 or ubi10")
+    fleet_add.add_argument("--os", help="ubi9 or ubi10")
     fleet_add.add_argument("--name", help="Node name (default fleet-<os>)")
+    fleet_add.add_argument("count", type=int, nargs="?", help="QEMU guests to add")
+    fleet_add.add_argument("--image", help="QCOW2 image for host-QEMU Fleet")
+    fleet_add.add_argument(
+        "--no-import", action="store_true", help="Skip AAP registration for QEMU nodes"
+    )
     fleet_add.set_defaults(func=_fleet_add)
     fleet_remove = fleet_sub.add_parser(
         "remove", help="Remove one fleet node", parents=[globals_parser]
     )
     fleet_remove.add_argument(
-        "--backend", choices=("kube-native",), default=argparse.SUPPRESS, help=argparse.SUPPRESS
+        "--backend",
+        choices=("kube-native", "qemu"),
+        default=argparse.SUPPRESS,
+        help="Fleet backend (default: kube-native)",
     )
-    fleet_remove.add_argument("name")
+    fleet_remove.add_argument("name", nargs="?", help="Node name or QEMU removal count (default 1)")
     fleet_remove.set_defaults(func=_fleet_remove)
     fleet_destroy = fleet_sub.add_parser(
         "destroy",
@@ -378,7 +445,10 @@ def build_parser(
         parents=[globals_parser],
     )
     fleet_destroy.add_argument(
-        "--backend", choices=("kube-native",), default=argparse.SUPPRESS, help=argparse.SUPPRESS
+        "--backend",
+        choices=("kube-native", "qemu"),
+        default=argparse.SUPPRESS,
+        help="Fleet backend (default: kube-native)",
     )
     fleet_destroy.set_defaults(func=_fleet_destroy)
     p.set_defaults(func=_fleet_list)
@@ -594,6 +664,9 @@ def _parse(
 #: warning — see :data:`SELF_MANAGED_COMMANDS`.
 CLUSTER_COMMANDS = frozenset(
     {
+        "keycloak",
+        "wire",
+        "trust-ca",
         "status",
         "diagnose",
         "ssh",
@@ -626,24 +699,44 @@ NO_REMOTE_CHECK_COMMANDS = frozenset({"kubeconfig", "ssh", "stop", "redhat-statu
 
 
 def _fleet_list(ctx: AppContext, args: argparse.Namespace) -> int:
+    if args.backend == "qemu":
+        from aap_demo.addons.fleet import qemu
+
+        return qemu.run(ctx, args, "list")
     from aap_demo.addons import get
 
     return int(get("fleet").list(ctx, args) or 0)
 
 
 def _fleet_add(ctx: AppContext, args: argparse.Namespace) -> int:
+    if args.backend == "qemu":
+        from aap_demo.addons.fleet import qemu
+
+        return qemu.run(ctx, args, "add")
     from aap_demo.addons import get
 
+    if not args.os:
+        raise UsageError("The kube-native backend needs --os ubi9 or ubi10.")
     return int(get("fleet").add(ctx, args) or 0)
 
 
 def _fleet_remove(ctx: AppContext, args: argparse.Namespace) -> int:
+    if args.backend == "qemu":
+        from aap_demo.addons.fleet import qemu
+
+        return qemu.run(ctx, args, "remove")
     from aap_demo.addons import get
 
+    if not args.name:
+        raise UsageError("fleet remove needs the kube-native node name.")
     return int(get("fleet").remove(ctx, args) or 0)
 
 
 def _fleet_destroy(ctx: AppContext, args: argparse.Namespace) -> int:
+    if args.backend == "qemu":
+        from aap_demo.addons.fleet import qemu
+
+        return qemu.run(ctx, args, "destroy")
     from aap_demo.addons import get
 
     return int(get("fleet").destroy(ctx, args) or 0)
@@ -651,6 +744,16 @@ def _fleet_destroy(ctx: AppContext, args: argparse.Namespace) -> int:
 
 def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
     """Bash's pre-dispatch ``setup_kubeconfig`` + ``verify_cluster_type``."""
+    backend = getattr(args, "backend", None)
+    if command in {"enable", "disable"} and backend and args.addon != "fleet":
+        raise UsageError("--backend selects the Fleet add-on.")
+    if command == "fleet" and args.fleet_action == "add":
+        if backend == "qemu" and (args.os or args.name):
+            raise UsageError("Host-QEMU Fleet uses numbered nodes and --image for the guest OS.")
+        if backend != "qemu" and (args.count is not None or args.image or args.no_import):
+            raise UsageError("Use fleet add --backend qemu for count, --image, or --no-import.")
+    if command == "enable" and getattr(args, "image", None) and backend != "qemu":
+        raise UsageError("--image needs enable fleet --backend qemu.")
     if _addon_needs_cluster(command, args):
         preflight.setup_kubeconfig(ctx)
         preflight.warn_cluster_state(ctx)
@@ -672,6 +775,9 @@ def _addon_needs_cluster(command: str, args: argparse.Namespace) -> bool:
     """
     from aap_demo.addons import needs_cluster
 
+    if getattr(args, "backend", None) == "qemu":
+        # The host lifecycle works offline. Registration selects the kubeconfig.
+        return False
     if command == "fleet":
         return True
     if command in {"enable", "disable"}:

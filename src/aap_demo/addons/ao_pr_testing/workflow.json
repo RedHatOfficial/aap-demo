@@ -1,0 +1,97 @@
+{
+  "schema_version": "2.0.0",
+  "name": "",
+  "description": "PR-driven validation using a deterministic plaibook AAP bridge that publishes structured review artifacts.",
+  "triggers": [
+    {
+      "id": "trigger_github_pr",
+      "name": "GitHub pull request webhook",
+      "type": "webhook_trigger",
+      "parameters": {
+        "webhook_path": "",
+        "authorized_service_account_ids": [
+          ""
+        ]
+      }
+    },
+    {
+      "id": "trigger_manual_pr",
+      "name": "Run PR validation manually",
+      "type": "manual_trigger",
+      "parameters": {
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "repository",
+            "pull_request_number",
+            "head_sha"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string",
+              "description": "GitHub owner/repository"
+            },
+            "pull_request_number": {
+              "type": "integer"
+            },
+            "pull_request_url": {
+              "type": "string"
+            },
+            "head_sha": {
+              "type": "string"
+            },
+            "base_ref": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "run_plaibook_review",
+      "name": "Run deterministic plaibook PR review",
+      "type": "aap_job_template",
+      "parameters": {
+        "job_template_id": 0,
+        "extra_vars": {
+          "review_type": "pr",
+          "post_results": false,
+          "review_comment_enabled": false,
+          "review_prepare_publication": true,
+          "github_repository": "${trigger.repository}",
+          "github_pull_request_number": "${trigger.pull_request_number}",
+          "review_targets_raw": "https://github.com/${trigger.repository}/pull/${trigger.pull_request_number}"
+        }
+      }
+    },
+    {
+      "id": "publish_plaibook_result",
+      "name": "Publish plaibook result to GitHub",
+      "type": "aap_job_template",
+      "parameters": {
+        "job_template_id": 0,
+        "extra_vars": {
+          "github_repository": "${trigger.repository}",
+          "github_pull_request_number": "${trigger.pull_request_number}",
+          "review_publication_payload": "${run_plaibook_review.artifacts.review_publication_payload}"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "trigger_github_pr",
+      "to": "run_plaibook_review"
+    },
+    {
+      "from": "trigger_manual_pr",
+      "to": "run_plaibook_review"
+    },
+    {
+      "from": "run_plaibook_review",
+      "to": "publish_plaibook_result"
+    }
+  ]
+}

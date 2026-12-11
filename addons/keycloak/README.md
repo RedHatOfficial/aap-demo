@@ -71,7 +71,14 @@ The addon marks its namespace with
 `app.kubernetes.io/managed-by=aap-demo-keycloak` and refuses to deploy to or delete
 an unowned namespace.
 
-`keycloak configure` discovers local routes and configures both consumers through
+Preview and apply Gateway configuration with the Python command:
+
+```text
+aap-demo keycloak configure --target aap
+aap-demo keycloak configure --target aap --map-groups --apply
+```
+
+`aap-demo keycloak configure` discovers local routes and configures both consumers through
 their APIs. It is dry-run by default; `--apply` is required for mutation. Use
 `--target aap` or `--target ao` to configure one consumer. AAP Gateway callback
 URL is derived from the authenticator slug and applied to the Keycloak AAP client
@@ -83,14 +90,14 @@ AO-to-AAP job execution must continue using a separate AAP API key/PAT.
 
 Configuration verifies TLS by default. Set `KEYCLOAK_CA_FILE` if the ingress CA
 is not at the default aap-demo path. When applying AAP configuration with a CA
-file available, the script merges it into the AAP `bundle-ca-secret`, links that
+file available, the command merges it into the AAP `bundle-ca-secret`, links that
 secret through `spec.bundle_cacert_secret`, and waits for the Gateway rollout.
 This makes Gateway trust the local Keycloak route while keeping certificate
 verification enabled. The AAP CA bundle is shared across AAP services, so an
 existing bundle is preserved and extended.
 
 On CRC/MicroShift, `KEYCLOAK_INSECURE_TLS=true` remains available as an explicit
-local-lab fallback to disable verification for the configure script and AAP's
+local-lab fallback to disable verification for the configure command and AAP's
 Keycloak token exchange through `ADDITIONAL_UNVERIFIED_ARGS.VERIFY_SSL`. It is
 not needed after Gateway trusts the ingress CA.
 The AO redirect URI used by `enable keycloak` is retained under

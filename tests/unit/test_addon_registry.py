@@ -34,6 +34,7 @@ def test_kinds_and_listed_names() -> None:
     assert get("product-demos").kind == "legacy"
     assert names() == [
         "ao",
+        "ao-pr-testing",
         "apme-eap",
         "eda-playground",
         "fleet",
@@ -59,7 +60,9 @@ def test_needs_cluster_is_false_for_no_name_or_an_unknown_one(name) -> None:
 
 
 def test_unknown_addon_lists_what_is_implemented() -> None:
-    with pytest.raises(AddonError, match="implemented addons: ao, apme-eap, eda-playground, fleet"):
+    with pytest.raises(
+        AddonError, match="implemented addons: ao, ao-pr-testing, apme-eap, eda-playground, fleet"
+    ):
         get("portal")
 
 

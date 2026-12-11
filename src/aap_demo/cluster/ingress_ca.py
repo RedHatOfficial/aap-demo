@@ -108,6 +108,12 @@ def _certs_from_secret(raw: str) -> List[str]:
 def system_trusts(ctx: AppContext, path: Path, *, system: Optional[str] = None) -> bool:
     """True when the OS trust store accepts ``path`` for TLS."""
     kind = system or platform.system()
+    if kind == "Windows":
+        # Windows identifies certificates in the user store by their SHA-1 thumbprint.
+        pem = path.read_text(encoding="ascii")
+        der = base64.b64decode("".join(pem.splitlines()[1:-1]), validate=True)
+        thumb = hashlib.sha1(der, usedforsecurity=False).hexdigest()
+        return bool(ctx.runner.run(["certutil.exe", "-user", "-store", "Root", thumb]).ok)
     if kind == "Darwin":
         result = ctx.runner.run(["security", "verify-cert", "-p", "ssl", "-c", str(path)])
         return bool(result.ok)
@@ -229,13 +235,18 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
 
 
 def _trust_complete(ctx: AppContext, path: Path, *, system: str) -> bool:
-    if system == "Darwin":
+    if system in {"Darwin", "Windows"}:
         return system_trusts(ctx, path, system=system)
     return _linux_trust_complete(ctx, path, system=system)
 
 
 def _import(ctx: AppContext, path: Path, *, system: str) -> List[str]:
     """Import the CA and return what still needs the user. Empty means trusted."""
+    if system == "Windows":
+        result = ctx.runner.run(["certutil.exe", "-user", "-addstore", "Root", str(path)])
+        if result.ok and system_trusts(ctx, path, system=system):
+            return []
+        return ["Could not verify the ingress CA in the current user's Windows Root store."]
     if system == "Darwin":
         if _import_macos(ctx, path):
             return []
@@ -359,7 +370,9 @@ def describe(ctx: AppContext, *, system: Optional[str] = None) -> dict:
         trusted = system_trusts(ctx, path, system=kind)
     except OSError:
         trusted = False
-    if kind == "Darwin":
+    if kind == "Windows":
+        browser = "trusted (Windows user store)" if trusted else "not trusted"
+    elif kind == "Darwin":
         browser = "trusted (macOS keychain)" if trusted else "not trusted"
     else:
         try:

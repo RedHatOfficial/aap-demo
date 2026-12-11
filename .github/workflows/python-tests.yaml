@@ -63,7 +63,7 @@ jobs:
           cache: pip
 
       - name: Install package and test dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,qemu]"
 
       - name: Run unit tests
         # The default marker selection excludes `integration` and `slow`, so no
@@ -91,6 +91,38 @@ jobs:
       - name: Verify the CLI entry point starts
         run: python -m aap_demo --help
 
+  host-operations:
+    name: Native host operations (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install test dependencies
+        run: python -m pip install ".[dev,qemu]"
+      - name: Install Linux QEMU
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y qemu-system-x86 qemu-utils
+      - name: Install macOS QEMU
+        if: runner.os == 'macOS'
+        run: command -v qemu-img || brew install qemu
+      - name: Install Windows QEMU
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install qemu -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\qemu" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Exercise the local VM and certificate store
+        env:
+          AAP_DEMO_TEST_QEMU: '1'
+        run: python -m pytest tests/system/test_host_operations.py -q
+
   lint:
     name: Lint and type check
     runs-on: ubuntu-latest
@@ -105,7 +137,7 @@ jobs:
           cache: pip
 
       - name: Install package and dev dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,qemu]"
 
       - name: Ruff check
         run: python -m ruff check src tests

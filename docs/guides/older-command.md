@@ -16,8 +16,8 @@ sources:
 
 # The older command
 
-Some jobs still belong to the original bash command: the self-service portal, Automation Orchestrator,
-and a handful of others. That command keeps working. Use it for those jobs, and use the new command for
+Some jobs still belong to the original bash command: the legacy self-service portal
+and add-on scaffolding. That command keeps working. Use it for those jobs, and use the new command for
 create, deploy, day-to-day cluster care, and product demos (`aap-demo enable product-demos`).
 
 ## Install it from a checkout
@@ -58,13 +58,11 @@ aap-demo-v1 enable portal
 
 If you would rather call the script directly, `./aap-demo.sh` in a checkout is the same program.
 
-## Fleet on the older command
+## Choosing a Fleet backend
 
-`aap-demo-v1 enable fleet` still builds virtual machines with QEMU. The new command's Fleet is different:
-those machines are pods inside the cluster. Pass `--backend kube-native` on the bash command only when you
-mean the new kind.
+The Python command defaults to pods on the cluster. For the same host virtual
+machines as `aap-demo-v1 enable fleet`, use `aap-demo enable fleet --backend qemu`.
+Select `--backend qemu` on subsequent Fleet commands to manage those VMs.
 
-## What we are not doing
-
-We are not turning the older command off, and we are not listing features as deprecated. When a feature
-moves, its own page will say the new way to run it.
+Keycloak consumer configuration, AO PR testing, `wire`, `storage`, and
+`trust-ca` also run from Python. See the [command reference](../reference/commands.md).

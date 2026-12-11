@@ -35,6 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+qemu = ["psutil>=5.9", "pycdlib>=1.14", "filelock>=3.12"]
 gui = ["fastapi>=0.110", "uvicorn>=0.29"]
 desktop = ["aap-demo[gui]", "toga>=0.4.7"]
 dev = [
