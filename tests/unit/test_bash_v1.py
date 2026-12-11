@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -165,6 +166,55 @@ def test_bash_help_labels_fleet_as_legacy_qemu_and_points_to_v2() -> None:
     assert "(legacy Bash v1; local QEMU VMs only)" in result.stdout
     assert "Kubernetes-native fleet: aap-demo fleet list" in result.stdout
     assert "v2 [args...]" in result.stdout
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="json-utils.sh requires a POSIX Bash environment"
+)
+@pytest.mark.parametrize("backend", ["jq", "python3", "python", "posix"])
+@pytest.mark.parametrize(
+    ("status_json", "expected"),
+    [
+        ('{"diskUsage": 75, "diskSize": 100}', "75"),
+        ('{"diskUse": 25, "diskSize": 100}', "25"),
+        ('{"diskUsage": 75, "diskUse": 25, "diskSize": 100}', "75"),
+        ('{"diskUsage": 0, "diskUse": 25, "diskSize": 100}', "0"),
+        ('{"diskUsage": null  , "diskUse": 25, "diskSize": 100}', "25"),
+        ('{"diskUsage": 75, "diskSize": 0}', "0"),
+        ('{"diskUsage": 75, "diskSize": null}', "0"),
+        ('{"diskUsage": 75}', "0"),
+    ],
+)
+def test_bash_disk_percent_supports_current_and_legacy_crc_fields(
+    tmp_path: Path, backend: str, status_json: str, expected: str
+) -> None:
+    bash = shutil.which("bash")
+    assert bash is not None
+    tools = ("sed", "head", "awk") if backend == "posix" else (backend,)
+    for tool in tools:
+        executable = sys.executable if tool.startswith("python") else shutil.which(tool)
+        if executable is None:
+            pytest.skip(f"{tool} is not installed")
+        (tmp_path / tool).symlink_to(executable)
+    result = subprocess.run(
+        [
+            bash,
+            "-c",
+            'source "$1"; aap_demo_json_disk_percent "$2"',
+            "bash",
+            str(REPO_ROOT / "includes" / "json-utils.sh"),
+            status_json,
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout.strip() == expected
 
 
 def test_bash_status_has_a_python_v2_fleet_report() -> None:

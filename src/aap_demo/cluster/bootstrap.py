@@ -170,17 +170,12 @@ def _start_crc(ctx: AppContext, secret: Path, *, bundle: Optional[Path] = None) 
             "CRC will warn that it expected its own bundle version. aap-demo checked this "
             "bundle against Red Hat's signed checksum before starting it."
         )
-    started = ctx.runner.run(
-        ["crc", "start", "-p", str(secret), *extra], sink=ctx.console.log_sink(verbose=ctx.verbose)
-    )
+    started = infra_crc.start_vm(ctx, "-p", str(secret), *extra)
     if started.ok:
         ctx.console.checkpoint("CRC is running")
         return
     ctx.console.warn("CRC post-start did not finish; retrying")
-    retried = ctx.runner.run(
-        ["crc", "start", "--pull-secret-file", str(secret), *extra],
-        sink=ctx.console.log_sink(verbose=ctx.verbose),
-    )
+    retried = infra_crc.start_vm(ctx, "--pull-secret-file", str(secret), *extra)
     if not retried.ok:
         raise AapDemoError("crc start failed", hint="See the crc output above.")
     ctx.console.checkpoint("CRC is running")
@@ -537,11 +532,7 @@ def _ensure_stable(ctx: AppContext, secret: Path, *, sleep: Callable[[float], No
     ctx.console.warn("CRC did not remain healthy after setup; restarting CRC once...")
     try:
         # Allow a slow VM restart while ensuring a stuck recovery eventually fails.
-        restarted = ctx.runner.run(
-            ["crc", "start", "-p", str(secret)],
-            sink=ctx.console.log_sink(verbose=ctx.verbose),
-            timeout=600,
-        )
+        restarted = infra_crc.start_vm(ctx, "-p", str(secret), timeout=600)
     except AapDemoError as exc:
         raise AapDemoError(
             f"CRC recovery restart failed: {exc.message}",
@@ -875,7 +866,6 @@ def _create(
     _configure_nipio(ctx, key, sleep=sleep)
 
     ctx.console.step("Configuring kubeconfig")
-    ctx.runner.run(["crc", "oc-env"])
     destination = kubeconfig_mod.sync(ctx.runner, key=key, destination=ctx.kubeconfig)
     kubeconfig_mod.activate_context(destination, kubeconfig_mod.default_kubeconfig_file(home))
     ctx.console.checkpoint(f"Kubeconfig saved to {display_path(destination, home)}")

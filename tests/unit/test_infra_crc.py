@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,6 +16,29 @@ FIXTURES = Path(__file__).parent.parent / "fixtures" / "crc"
 
 def _load(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("system", "tty", "detached"),
+    [
+        ("Darwin", False, True),
+        ("Darwin", True, False),
+        ("Linux", False, False),
+        ("Windows", False, False),
+    ],
+)
+def test_start_vm_keeps_noninteractive_macos_vm_in_its_own_session(
+    app_ctx, monkeypatch, system, tty, detached
+) -> None:
+    monkeypatch.setattr(infra_crc.platform, "system", lambda: system)
+    monkeypatch.setattr(infra_crc.os, "isatty", lambda fd: tty)
+    app_ctx.runner = Mock()
+    result = infra_crc.start_vm(app_ctx, "-p", "pull.json", timeout=600)
+    args, kwargs = app_ctx.runner.run.call_args
+    assert args == (["crc", "start", "-p", "pull.json"],)
+    assert kwargs["detach"] is detached
+    assert kwargs["timeout"] == 600
+    assert result is app_ctx.runner.run.return_value
 
 
 def test_get_state_running_from_real_crc_json(fake_runner: FakeRunner) -> None:
@@ -81,6 +105,14 @@ def test_disk_usage_percent_zero_division_is_safe() -> None:
 
 def test_disk_usage_percent_defaults_to_zero_on_missing_fields() -> None:
     assert infra_crc.disk_usage_percent({}) == 0
+
+
+@pytest.mark.parametrize(("current", "expected"), [(75, 75), (0, 0), (None, 25)])
+def test_disk_usage_percent_prefers_current_field(current, expected) -> None:
+    assert infra_crc.disk_usage_percent({"diskUsage": current, "diskUse": 25, "diskSize": 100}) == (
+        expected
+    )
+    assert infra_crc.disk_usage_percent({"diskUsage": current}) == 0
 
 
 def test_release_is_newer_compares_numeric_crc_versions() -> None:

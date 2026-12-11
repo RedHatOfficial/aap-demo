@@ -216,6 +216,7 @@ def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> 
     assert "MicroShift: 4.22.0" in app_ctx.console.stdout
     assert runner.called("crc config set preset microshift")
     assert runner.called("crc config set modify-hosts-file false")
+    assert not runner.called("crc oc-env")
     commands = runner.commands
     hosts = commands.index("crc config set modify-hosts-file false")
     start = next(i for i, command in enumerate(commands) if command.startswith("crc start -p"))

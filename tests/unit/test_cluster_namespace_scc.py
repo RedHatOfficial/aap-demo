@@ -8,6 +8,9 @@ bare boolean.
 
 from __future__ import annotations
 
+import os
+import shutil
+from pathlib import Path
 from typing import Optional
 
 import pytest
@@ -22,7 +25,7 @@ NS = "aap-operator"
 
 def _which(*present: str):
     def which(name: str) -> Optional[str]:
-        return f"/usr/bin/{name}" if name in present else None
+        return name if name in present else None
 
     return which
 
@@ -212,17 +215,35 @@ def test_terminating_namespace_that_clears_on_its_own_is_not_force_cleared(app_c
     assert not runner.called("kubectl replace --raw")
 
 
-def test_crc_oc_is_put_on_path_when_the_host_has_none(app_ctx) -> None:
+def test_crc_oc_grants_sccs_when_the_host_has_none(app_ctx, tmp_path) -> None:
+    host_bin = tmp_path / "host bin"
+    bundled_bin = tmp_path / "bundled bin"
+    host_bin.mkdir()
+    bundled_bin.mkdir()
+    suffix = ".exe" if os.name == "nt" else ""
+    crc = host_bin / f"crc{suffix}"
+    oc = bundled_bin / f"oc{suffix}"
+    for executable in (crc, oc):
+        executable.touch()
+        executable.chmod(0o700)
+    resolved_oc = shutil.which("oc", path=str(bundled_bin))
+    assert resolved_oc and Path(resolved_oc) == oc
+    if os.name == "nt":
+        shell, output = "powershell", f'$Env:PATH = "{bundled_bin};$Env:PATH"'
+    else:
+        shell, output = "bash", f'export PATH="{bundled_bin}:$PATH"'
+
     runner = _base_runner()
-    runner.ok("crc oc-env", stdout='export PATH="/opt/crc/bin/oc:$PATH"\n')
-    runner.fail("kubectl get clusterrolebinding")
-    runner.ok("kubectl create clusterrolebinding")
+    runner.ok(["crc", "oc-env", "--shell", shell], stdout=output)
+    runner.ok([resolved_oc, "adm", "policy", "add-scc-to-group"])
     app_ctx.runner = runner
-    app_ctx.env = {"PATH": "/usr/bin"}
+    app_ctx.env = {"PATH": str(host_bin)}
 
-    ns_mod.ensure(app_ctx, NS, which=_which("kubectl", "crc"), sleep=lambda _s: None)
+    ns_mod.ensure(app_ctx, NS, sleep=lambda _s: None)
 
-    assert app_ctx.env["PATH"].startswith("/opt/crc/bin/oc:")
+    assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(bundled_bin)
+    assert runner.called([resolved_oc, "adm", "policy", "add-scc-to-group", "anyuid"])
+    assert runner.called([resolved_oc, "adm", "policy", "add-scc-to-group", "privileged"])
 
 
 def test_crc_oc_env_is_not_consulted_when_oc_exists(app_ctx) -> None:
