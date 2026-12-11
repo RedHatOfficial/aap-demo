@@ -216,6 +216,7 @@ def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> 
     assert "MicroShift: 4.22.0" in app_ctx.console.stdout
     assert runner.called("crc config set preset microshift")
     assert runner.called("crc config set modify-hosts-file false")
+    assert not runner.called("crc oc-env")
     commands = runner.commands
     hosts = commands.index("crc config set modify-hosts-file false")
     start = next(i for i, command in enumerate(commands) if command.startswith("crc start -p"))
@@ -532,7 +533,6 @@ def test_nipio_restart_stays_under_the_domain_step(app_ctx, tmp_path) -> None:
         "Waiting for the MicroShift API",
     ]
     assert "Restarting MicroShift with the nip.io domain" in app_ctx.console.stdout
-
 
 def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     """CRC 2.64 setup needs sudo setcap. A failed setup must not continue."""
