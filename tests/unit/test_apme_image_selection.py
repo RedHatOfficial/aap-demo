@@ -1,7 +1,6 @@
 """Exercise the install wrapper before any cluster or registry operation."""
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +10,7 @@ import yaml
 
 
 @pytest.mark.parametrize("mode", ["fallback", "auth_file"])
-def test_fresh_install_image_selection(tmp_path, mode):
+def test_fresh_install_image_selection(tmp_path, mode, bash):
     addon = Path(__file__).resolve().parents[2] / "addons/apme-eap"
     script = """
 set -eu
@@ -34,9 +33,6 @@ OPENSHIFT_API_URL=https://api.invalid CLUSTER_DOMAIN=apps.invalid AAP_HOST=aap.i
 """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APME_", "GITHUB_", "QUAY_"))}
     env["APME_PYTHON_BIN"] = Path(sys.executable).as_posix()
-    # Resolve PATH first so Windows starts the configured Git Bash executable.
-    bash = shutil.which("bash")
-    assert bash is not None
     subprocess.run(
         [bash, "-c", script, "test", addon.as_posix(), mode],
         cwd=tmp_path,
