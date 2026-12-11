@@ -21,7 +21,7 @@ import ctypes
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, Union
 
 import yaml
 
@@ -188,7 +188,7 @@ def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) ->
     return write_private(destination, render(raw_text))
 
 
-def default_kubeconfig_file(env: Mapping[str, str] | Path) -> Path:
+def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
     """Match client-go's home-directory precedence for the default config."""
     if isinstance(env, Path):
         return env / ".kube" / "config"
