@@ -107,6 +107,14 @@ def test_disk_usage_percent_defaults_to_zero_on_missing_fields() -> None:
     assert infra_crc.disk_usage_percent({}) == 0
 
 
+@pytest.mark.parametrize(("current", "expected"), [(75, 75), (0, 0), (None, 25)])
+def test_disk_usage_percent_prefers_current_field(current, expected) -> None:
+    assert infra_crc.disk_usage_percent({"diskUsage": current, "diskUse": 25, "diskSize": 100}) == (
+        expected
+    )
+    assert infra_crc.disk_usage_percent({"diskUsage": current}) == 0
+
+
 def test_release_is_newer_compares_numeric_crc_versions() -> None:
     assert infra_crc.release_is_newer("v2.65.0", "2.64.0")
     assert infra_crc.release_is_newer("2.10.0", "2.9.0")

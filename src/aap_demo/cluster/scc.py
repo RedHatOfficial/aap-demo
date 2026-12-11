@@ -18,6 +18,7 @@ missing only ``privileged`` still gets ``anyuid`` and sees both fix hints.
 
 from __future__ import annotations
 
+import platform
 import shutil
 from typing import Callable, List, Optional
 
@@ -40,11 +41,11 @@ def binding_name(scc: str, namespace: str) -> str:
     return f"system:openshift:scc:{scc}:{namespace}"
 
 
-def _grant_with_oc(ctx: AppContext, namespace: str) -> List[str]:
+def _grant_with_oc(ctx: AppContext, namespace: str, oc: str) -> List[str]:
     failed: List[str] = []
     for scc in SCCS:
         result = ctx.runner.run(
-            ["oc", "adm", "policy", "add-scc-to-group", scc, group_for(namespace)]
+            [oc, "adm", "policy", "add-scc-to-group", scc, group_for(namespace)]
         )
         if result.ok:
             continue
@@ -88,8 +89,9 @@ def _failed_grants(
     which: Callable[[str], Optional[str]],
 ) -> List[str]:
     ns = namespace or ctx.namespace
-    if which("oc") is not None:
-        return _grant_with_oc(ctx, ns)
+    oc = which("oc")
+    if oc is not None:
+        return _grant_with_oc(ctx, ns, oc)
     return _grant_with_kubectl(ctx, ns)
 
 
@@ -129,22 +131,23 @@ def oc_env_path(
 ) -> Optional[str]:
     """Ports the ``crc oc-env`` PATH prepend in ``setup_namespace``.
 
-    Bash only reaches for CRC's bundled ``oc`` when ``oc`` is missing but
-    ``crc`` is present, and it takes the *first* directory of the first
-    ``PATH=`` line ``crc oc-env`` prints. Returned rather than exported so the
-    caller can decide how to fold it into the runner's environment — a Python
-    process has no ambient ``export`` for its children (see cluster/preflight).
+    Ask for a known format so CRC can return its bundled client path without
+    detecting the shell that launched aap-demo.
     """
     if which("oc") is not None or which("crc") is None:
         return None
-    result = ctx.runner.run(["crc", "oc-env"])
+    if platform.system() == "Windows":
+        shell, assignment, separator = "powershell", "$Env:PATH", ";"
+    else:
+        shell, assignment, separator = "bash", "export PATH", ":"
+    result = ctx.runner.run(["crc", "oc-env", "--shell", shell])
     if not result.ok:
         return None
     for line in result.stdout.splitlines():
-        if "PATH=" not in line:
+        name, _, value = line.partition("=")
+        if name.strip() != assignment:
             continue
-        _, _, rest = line.partition("PATH=")
-        candidate = rest.strip().strip('"').split(":")[0]
+        candidate = value.strip().strip('"').partition(separator)[0]
         if candidate:
             return candidate
     return None

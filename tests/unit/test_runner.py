@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -119,6 +120,20 @@ def test_real_runner_streams_lines_as_events() -> None:
     runner = SubprocessRunner()
     runner.run([sys.executable, "-c", "print('a'); print('b')"], sink=EventEmitter(sink=sink))
     assert sink.texts("log") == ["a", "b"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+@pytest.mark.parametrize("detach", [False, True])
+def test_real_streaming_runner_starts_a_separate_process_group_only_when_detached(detach) -> None:
+    result = SubprocessRunner().run(
+        [sys.executable, "-c", "import os; print(os.getpgrp())"],
+        sink=EventEmitter(sink=ListSink()),
+        timeout=10,
+        detach=detach,
+    )
+
+    assert result.ok
+    assert (int(result.stdout) != os.getpgrp()) is detach
 
 
 def test_real_runner_streaming_enforces_timeout() -> None:
