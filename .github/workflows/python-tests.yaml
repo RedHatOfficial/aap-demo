@@ -97,6 +97,7 @@ jobs:
           fi
           export PATH="$PWD:$PATH"
           popd
+          python -m pip install "asyncssh>=2.21.1"
           python -m pytest tests/system/test_crc_clients.py -q
 
       - name: Test the native subscription credential store

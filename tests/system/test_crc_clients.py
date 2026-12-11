@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -120,20 +121,39 @@ def test_windows_default_config_matches_native_client_home(clean_env, tmp_path):
     assert result.stdout.strip() == "profile-context"
 
 
-def test_native_ssh_accepts_guest_restart_options(tmp_path):
-    config = tmp_path / "empty ssh config"
-    config.touch()
-    command = ssh.remote_argv(tmp_path / "key with spaces", "systemctl", "restart", "microshift")
-    # -G only prints the client's effective configuration. It never connects.
-    result = subprocess.run(
-        [command[0], "-G", "-F", str(config), *command[1:]],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    settings = result.stdout.lower().splitlines()
-    assert "hostname 127.0.0.1" in settings
-    assert "port 2222" in settings
-    assert "userknownhostsfile none" in settings
-    assert command[-1] == "sudo systemctl restart microshift"
+def test_native_ssh_connects_to_a_new_host_and_forwards_guest_command(tmp_path, monkeypatch):
+    import asyncssh
+
+    class LocalServer(asyncssh.SSHServer):
+        def begin_auth(self, username):
+            return False
+
+    def record_command(process):
+        # Only echo the command. Nothing received by this test server is executed.
+        process.stdout.write(process.command + "\n")
+        process.exit(0)
+
+    async def connect():
+        async with asyncssh.listen(
+            "127.0.0.1",
+            0,
+            server_factory=LocalServer,
+            server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+            process_factory=record_command,
+        ) as server:
+            monkeypatch.setattr(ssh, "CRC_SSH_PORT", server.get_port())
+            command = ssh.remote_argv(tmp_path / "unused key", "systemctl", "restart", "microshift")
+            config = tmp_path / "empty ssh config"
+            config.touch()
+            result = await asyncio.to_thread(
+                subprocess.run,
+                [command[0], "-F", str(config), *command[1:]],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.strip() == "sudo systemctl restart microshift"
+
+    asyncio.run(connect())
