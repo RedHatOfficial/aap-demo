@@ -9,6 +9,10 @@ environment.
 
 from __future__ import annotations
 
+import hashlib
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,6 +36,101 @@ def have_kubectl(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_kubectl_is_a_prerequisite_error(app_ctx: AppContext) -> None:
     with pytest.raises(PrerequisiteError, match="kubectl not found"):
         preflight.setup_kubeconfig(app_ctx, which=lambda name: None)
+
+
+@pytest.mark.parametrize(
+    ("system", "expected"),
+    [
+        ("Darwin", "brew install kubernetes-cli@1.35"),
+        ("Linux", "install -Dm755"),
+        ("Windows", "winget install --id Kubernetes.kubectl --exact --version 1.36.4"),
+    ],
+)
+def test_missing_kubectl_hint_has_platform_install_instructions(
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch, system: str, expected: str
+) -> None:
+    monkeypatch.setattr(preflight.platform, "system", lambda: system)
+
+    with pytest.raises(PrerequisiteError, match="kubectl not found") as error:
+        preflight.setup_kubeconfig(app_ctx, which=lambda name: None)
+
+    hint = error.value.hint
+    assert hint is not None
+    assert expected in hint
+    assert "kubectl version --client" in hint
+    assert "one minor version" in hint
+
+
+def test_linux_kubectl_hint_matches_install_guide() -> None:
+    guide = Path(__file__).resolve().parents[2] / "docs/guides/install.md"
+    linux_section = guide.read_text(encoding="utf-8").split("On Linux, run the following", 1)[1]
+    documented_commands = linux_section.split("```bash\n", 1)[1].split("\n```", 1)[0]
+
+    assert preflight.kubectl_install_hint("Linux").split("\n\n")[1] == documented_commands
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Exercises the Linux Bash instructions")
+@pytest.mark.parametrize("mode", ["no-tempdir", "bad-checksum", "success"])
+def test_linux_kubectl_hint_downloads_safely(tmp_path: Path, mode: str) -> None:
+    bash = shutil.which("bash")
+    assert bash is not None
+    commands = preflight.kubectl_install_hint("Linux").split("\n\n")[1]
+    checksum = hashlib.sha256(b"test binary").hexdigest()
+    script = """
+set -eu
+export HOME="$PWD"
+uname() { echo x86_64; }
+mktemp() {
+  [ "$MODE" != no-tempdir ] || return 1
+  mkdir "$PWD/temp directory"
+  printf '%s\\n' "$PWD/temp directory"
+}
+curl() {
+  printf '%s\\n' "$4" >> curl.log
+  case "$4" in
+    */linux/amd64/kubectl) printf '%s' 'test binary' > "$3" ;;
+    */linux/amd64/kubectl.sha256) printf '%s' "$CHECKSUM" > "$3" ;;
+    *) return 1 ;;
+  esac
+}
+if ! command -v sha256sum >/dev/null; then
+  sha256sum() { shasum -a 256; }
+fi
+install() {
+  [ "$1" = -Dm755 ] || return 1
+  mkdir -p "$HOME/.local/bin"
+  cp "$2" "$3" && chmod +x "$3"
+}
+"""
+    result = subprocess.run(
+        [bash, "-c", script + commands + "\ncommand -v kubectl || true\n"],
+        cwd=tmp_path,
+        env={**os.environ, "MODE": mode, "CHECKSUM": checksum if mode == "success" else "0" * 64},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    installed = tmp_path / ".local/bin/kubectl"
+    assert not (tmp_path / "temp directory").exists()
+    if mode == "success":
+        assert installed.read_bytes() == b"test binary"
+        assert Path(result.stdout.strip()).samefile(installed)
+        assert result.stderr == ""
+    else:
+        assert not installed.exists()
+        if mode == "no-tempdir":
+            assert not (tmp_path / "curl.log").exists()
+            assert "Could not create a temporary directory" in result.stderr
+        else:
+            assert "Could not download, verify, or install kubectl" in result.stderr
+
+
+def test_unknown_platform_kubectl_hint_does_not_offer_linux_commands() -> None:
+    hint = preflight.kubectl_install_hint("Plan9")
+
+    assert "unsupported platform" in hint.lower()
+    assert "uname -m" not in hint
 
 
 def test_explicit_kubeconfig_must_exist(app_ctx: AppContext, tmp_path: Path) -> None:

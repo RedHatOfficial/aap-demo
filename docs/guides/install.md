@@ -34,6 +34,63 @@ Until 2.0.0 is out, every published version is a release candidate, and these co
 newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.
 To try a release candidate after that, name it, as in `pipx install 'aap-demo==2.1.0rc1'`.
 
+## Install kubectl if it is missing
+
+Install `kubectl` separately before running a cluster command. The v2 CLI requires `kubectl` on
+`PATH` even if the OpenShift `oc` client is installed.
+
+These commands install a client for the default MicroShift 4.22 cluster, which runs Kubernetes 1.35.
+For other clusters, choose a client within one minor version of the API server. See the
+[official Kubernetes installation options](https://kubernetes.io/docs/tasks/tools/) for other versions
+or if your package manager no longer offers the version below.
+
+On macOS with Homebrew:
+
+```bash
+brew install kubernetes-cli@1.35 &&
+  export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"
+```
+
+On Windows with WinGet:
+
+```powershell
+winget install --id Kubernetes.kubectl --exact --version 1.36.4
+```
+
+Open a new terminal after using WinGet so it picks up the updated `PATH`.
+
+On Linux, run the following in Bash to install the official download in your user bin directory:
+
+```bash
+KUBECTL_ARCH="$(uname -m)"
+case "$KUBECTL_ARCH" in
+  x86_64) KUBECTL_ARCH=amd64 ;;
+  aarch64|arm64) KUBECTL_ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
+esac
+if [ -z "$KUBECTL_ARCH" ]; then
+  echo "See the official kubectl installation options." >&2
+elif KUBECTL_TMP="$(mktemp -d)"; then
+  KUBECTL_URL="https://dl.k8s.io/release/v1.35.12/bin/linux/$KUBECTL_ARCH/kubectl"
+  if curl -fLsS -o "$KUBECTL_TMP/kubectl" "$KUBECTL_URL" &&
+    curl -fLsS -o "$KUBECTL_TMP/kubectl.sha256" "$KUBECTL_URL.sha256" &&
+    KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
+    KUBECTL_ACTUAL="$(sha256sum < "$KUBECTL_TMP/kubectl")" &&
+    [ "${KUBECTL_ACTUAL%% *}" = "$KUBECTL_SHA256" ] &&
+    install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
+    export PATH="$HOME/.local/bin:$PATH"
+  else
+    echo "Could not download, verify, or install kubectl." >&2
+  fi
+  rm -rf -- "$KUBECTL_TMP"
+else
+  echo "Could not create a temporary directory for kubectl." >&2
+fi
+```
+
+On macOS and Linux, add the corresponding `export PATH=...` line to your shell startup file so
+`kubectl` stays available in new terminals. Run `kubectl version --client` to verify the installation.
+
 ## Update
 
 ```bash

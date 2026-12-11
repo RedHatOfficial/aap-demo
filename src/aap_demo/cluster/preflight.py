@@ -22,6 +22,7 @@ script.
 from __future__ import annotations
 
 import ipaddress
+import platform
 import shlex
 import shutil
 from pathlib import Path
@@ -48,6 +49,64 @@ CRC_IP_TIMEOUT = 2
 LOCAL_CONTEXT_NAMES = ("microshift", "aap-demo")
 SERVER_JSONPATH = "jsonpath={.clusters[0].cluster.server}"
 ALL_SERVERS_JSONPATH = 'jsonpath={range .clusters[*]}{.cluster.server}{"\\n"}{end}'
+
+
+def kubectl_install_hint(system: Optional[str] = None) -> str:
+    """Return copy-pasteable kubectl installation guidance for an OS."""
+    name = system or platform.system()
+    install_docs = "https://kubernetes.io/docs/tasks/tools/"
+    if name == "Darwin":
+        install_docs += "install-kubectl-macos/"
+        commands = (
+            "brew install kubernetes-cli@1.35 &&\n"
+            '  export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"'
+        )
+    elif name == "Windows":
+        install_docs += "install-kubectl-windows/"
+        commands = "winget install --id Kubernetes.kubectl --exact --version 1.36.4"
+    elif name == "Linux":
+        install_docs += "install-kubectl-linux/"
+        commands = """KUBECTL_ARCH="$(uname -m)"
+case "$KUBECTL_ARCH" in
+  x86_64) KUBECTL_ARCH=amd64 ;;
+  aarch64|arm64) KUBECTL_ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
+esac
+if [ -z "$KUBECTL_ARCH" ]; then
+  echo "See the official kubectl installation options." >&2
+elif KUBECTL_TMP="$(mktemp -d)"; then
+  KUBECTL_URL="https://dl.k8s.io/release/v1.35.12/bin/linux/$KUBECTL_ARCH/kubectl"
+  if curl -fLsS -o "$KUBECTL_TMP/kubectl" "$KUBECTL_URL" &&
+    curl -fLsS -o "$KUBECTL_TMP/kubectl.sha256" "$KUBECTL_URL.sha256" &&
+    KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
+    KUBECTL_ACTUAL="$(sha256sum < "$KUBECTL_TMP/kubectl")" &&
+    [ "${KUBECTL_ACTUAL%% *}" = "$KUBECTL_SHA256" ] &&
+    install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
+    export PATH="$HOME/.local/bin:$PATH"
+  else
+    echo "Could not download, verify, or install kubectl." >&2
+  fi
+  rm -rf -- "$KUBECTL_TMP"
+else
+  echo "Could not create a temporary directory for kubectl." >&2
+fi"""
+    else:
+        return (
+            f"Unsupported platform: {name}. See {install_docs}\n"
+            "Make sure kubectl is on PATH, then run aap-demo again."
+        )
+
+    shell_note = "Run these commands in Bash.\n" if name == "Linux" else ""
+    terminal_note = "Open a new terminal after installing. " if name == "Windows" else ""
+    return (
+        "Install kubectl for the default MicroShift 4.22 cluster:\n"
+        f"{shell_note}\n"
+        f"{commands}\n\n"
+        f"{terminal_note}Verify that kubectl is on PATH: kubectl version --client\n"
+        "For another cluster, choose a client within one minor version of its API server.\n"
+        f"Other installation options: {install_docs}\n"
+        "Once kubectl is available, run aap-demo again."
+    )
 
 
 def _export(ctx: AppContext, path: Path) -> None:
@@ -246,8 +305,7 @@ def setup_kubeconfig(
     if finder("kubectl") is None:
         raise PrerequisiteError(
             "kubectl not found",
-            hint="Install kubectl and make sure it is on PATH: "
-            "https://kubernetes.io/docs/tasks/tools/",
+            hint=kubectl_install_hint(),
         )
 
     override = ctx.kubeconfig_override
