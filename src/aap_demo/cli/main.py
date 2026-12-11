@@ -17,6 +17,7 @@ from aap_demo.cli import addons as addons_cli
 from aap_demo.cli import completion as completion_cli
 from aap_demo.cli import day2, lifecycle, observe, ops
 from aap_demo.cli import gui as gui_cli
+from aap_demo.cli import plugins as plugins_mod
 from aap_demo.cli._schema_args import add_schema_arguments, collect_overrides
 from aap_demo.cluster import preflight
 from aap_demo.cluster import pull_secret as pull_secret_mod
@@ -431,6 +432,9 @@ def build_parser(
 
     add("help", "Show this help").set_defaults(func=None, command="help")
 
+    # -- plugins (ADR-051) ---------------------------------------------------
+    plugins_mod.register_plugins(add, sub, list(sub.choices))
+
     return parser
 
 
@@ -798,6 +802,10 @@ def run(
         runner=runner if runner is not None else SubprocessRunner(),
         secrets=secrets,
     )
+
+    if not output_mod.is_structured(ctx.output):
+        for line in plugins_mod.warning_lines():
+            ctx.console.warn(line)
 
     func = getattr(args, "func", None)
     if func is None:

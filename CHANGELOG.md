@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Command plugins (ADR-051): an installed Python package can add a top-level `aap-demo` command
+  through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
+  warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
+  See [Writing a command plugin](docs/guides/plugins.md).
 - `ao-pr-testing`: the plaibook review job failed on every run with "couldn't resolve module/action
   'aknochow.cursor.bridge'", because the source was pinned to a September commit while the
   `plaibook-ee:latest` image moved on. The addon now pins one plaibook release, `0.1.35` by default

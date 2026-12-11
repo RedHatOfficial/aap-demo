@@ -24,6 +24,7 @@ The [project home page](../README.md) is the short start. These pages are the re
 - [OPA Policy as Code](../addons/opa/README.md) - Install Open Policy Agent and configure AAP policy job templates.
 - [OPA Policy as Code](../addons/opa/README.md) - Install Open Policy Agent and configure AAP policy job templates.
 - [The older command](guides/older-command.md) - Keep using the bash command for work that has not moved over.
+- [Command plugins](guides/plugins.md) - Add your own commands to `aap-demo` with a Python package.
 
 ## Concepts
 

@@ -47,13 +47,20 @@ def _config_key(key: str) -> str:
 
 
 def version(ctx: AppContext, args: argparse.Namespace) -> int:
+    from aap_demo.cli import plugins
+
     info = version_mod.version_info(ctx.runner)
-    output.render(
-        ctx.console,
-        info.as_dict(),
-        output=ctx.output,
-        text=lambda: version_mod.render_text(info),
-    )
+    data = {**info.as_dict(), "plugins": plugins.as_dicts()}
+
+    def text() -> str:
+        lines = [version_mod.render_text(info)]
+        for plugin in plugins.loaded:
+            lines.append(
+                f"  plugin:   {plugin.name} ({plugin.distribution} {plugin.version})".rstrip()
+            )
+        return "\n".join(lines)
+
+    output.render(ctx.console, data, output=ctx.output, text=text)
     return 0
 
 
