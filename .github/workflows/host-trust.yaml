@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -54,7 +56,7 @@ jobs:
     name: Fedora (update-ca-trust, NSS)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    container: fedora:42
+    container: fedora:42@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814
     env:
       AAP_DEMO_TEST_HOST_TRUST: "1"
     steps:
@@ -63,6 +65,8 @@ jobs:
 
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install package and test dependencies
         run: |

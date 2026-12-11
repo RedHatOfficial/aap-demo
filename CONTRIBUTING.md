@@ -89,6 +89,18 @@ your work and you can submit it under the project license (Apache-2.0).
 Commit messages are checked with commitlint (`.commitlintrc.json`) and
 Commitizen. Keep each body line within 100 characters.
 
+## Workflow actions
+
+`.github/workflows/actions.lock` records the commit of every action the workflows use.
+When you add, remove, or change a `uses:` line, update the file with the
+[actions-lock extension](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies)
+of the GitHub CLI and commit it with your change:
+
+```bash
+gh extension install github/gh-actions-lock
+gh actions-lock --no-narrow
+```
+
 ## Open a pull request
 
 Push your branch and open the pull request against `main`.

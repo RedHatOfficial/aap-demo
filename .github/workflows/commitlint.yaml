@@ -6,6 +6,9 @@ name: Commit Lint
     branches: [main, master]
     types: [opened, synchronize, reopened, edited]
 
+permissions:
+  contents: read
+
 jobs:
   commitlint:
     name: Conventional Commits
@@ -14,6 +17,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -33,6 +37,9 @@ jobs:
   pr-title:
     name: PR Title Check
     runs-on: ubuntu-latest
+    # The action reads the pull request through the API.
+    permissions:
+      pull-requests: read
     steps:
       - name: Check PR title format
         uses: amannn/action-semantic-pull-request@v5
