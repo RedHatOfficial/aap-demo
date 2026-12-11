@@ -347,7 +347,11 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
         ctx.runner, key, "systemctl", "restart", "microshift", sudo=True
     )
     if not restarted.ok:
-        raise AapDemoError("Could not restart MicroShift with the nip.io domain")
+        detail = restarted.stderr.strip() or restarted.stdout.strip()
+        raise AapDemoError(
+            "Could not restart MicroShift with the nip.io domain",
+            hint=detail or "Use `aap-demo ssh`, then run `sudo journalctl -u microshift -b`.",
+        )
     ctx.console.step("Waiting for the MicroShift API")
     remote = "kubectl --kubeconfig /var/lib/microshift/resources/kubeadmin/kubeconfig cluster-info"
     for _attempt in range(API_ATTEMPTS):
