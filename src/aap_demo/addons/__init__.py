@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, Literal, Optional, overload
+from typing import Dict, List, Literal, Optional, overload
 
 from aap_demo.addons.ao import AoAddon
 from aap_demo.addons.apme_eap import ApmeEapAddon
@@ -55,6 +55,7 @@ _REGISTRY: Dict[str, Addon] = {
 }
 
 _ALIASES = {"prometheus": _MONITORING.name, "ao-eap": _AO.name}
+AddonAction = Literal["enable", "disable", "status"]
 
 # These add-ons still require the v1 CLI.
 _LEGACY_CLI = ("ao-pr-testing", "portal", "portal-operator", "setup-pah")
@@ -96,7 +97,7 @@ def needs_cluster(name: Optional[str]) -> bool:
     return bool(addon and addon.needs_cluster)
 
 
-def catalog_names() -> list:
+def catalog_names() -> List[str]:
     """Include individually callable domains, cleanup actions and older installers."""
     return sorted((*_REGISTRY, *_LEGACY_CLI, *_OTHER_ROUTES))
 
@@ -144,9 +145,7 @@ def addon_info(name: str) -> Dict[str, str]:
     if name == "apme-eap":
         info["note"] = "On Windows, run enable inside WSL2 with access to the cluster."
     elif installer == "Bundled Bash":
-        info["note"] = (
-            "On Windows, install Git for Windows and run the Python command in PowerShell."
-        )
+        info["note"] = "Requires Bash and the installer's command-line tools."
     elif installer == "Legacy CLI":
         info["note"] = f"Set up the legacy launcher: {OLDER_COMMAND_GUIDE}"
     elif name == "registry":
@@ -155,14 +154,14 @@ def addon_info(name: str) -> Dict[str, str]:
 
 
 @overload
-def get(name: Literal["fleet"], *, action: str = "enable") -> FleetAddon: ...
+def get(name: Literal["fleet"], *, action: AddonAction = "enable") -> FleetAddon: ...
 
 
 @overload
-def get(name: str, *, action: str = "enable") -> Addon: ...
+def get(name: str, *, action: AddonAction = "enable") -> Addon: ...
 
 
-def get(name: str, *, action: str = "enable") -> Addon:
+def get(name: str, *, action: AddonAction = "enable") -> Addon:
     name = _ALIASES.get(name, name)
     addon = _REGISTRY.get(name)
     if addon is not None:

@@ -95,15 +95,6 @@ def test_fresh_install_order(app_ctx, steps) -> None:
     assert app_ctx.config.get("addons.enabled") == ["ao"]
 
 
-def test_refresh_catalog_reaches_catalog_installer(app_ctx, steps, monkeypatch) -> None:
-    settings = []
-    monkeypatch.setattr(
-        ao_pkg.catalog, "ensure", lambda ctx, state, **kw: settings.append(state.refresh)
-    )
-    AoAddon(sleep=lambda _s: None).enable(app_ctx, argparse.Namespace(refresh_catalog=True))
-    assert settings == [True]
-
-
 def test_force_resets_the_database_and_admin_password(app_ctx, steps) -> None:
     app_ctx.force = True
     assert _enable(app_ctx) == 0
@@ -168,8 +159,7 @@ def test_disable_keeps_the_password_and_waits_for_the_namespace(app_ctx, monkeyp
     assert app_ctx.config.get("addons.enabled") == ["mcp-server"]
 
 
-@pytest.mark.parametrize("use_flag", [True, False])
-def test_disable_with_purge_forgets_the_password(app_ctx, monkeypatch, use_flag) -> None:
+def test_disable_with_purge_forgets_the_password(app_ctx, monkeypatch) -> None:
     seen: List[str] = []
     monkeypatch.setattr(ao_pkg.admin, "forget", lambda ctx: seen.append("forget"))
     monkeypatch.setattr(ao_pkg.admin, "save", lambda ctx: seen.append("save"))
@@ -184,7 +174,7 @@ def test_disable_with_purge_forgets_the_password(app_ctx, monkeypatch, use_flag)
         ("catalog", "remove"),
     ):
         monkeypatch.setattr(getattr(ao_pkg, module), name, lambda *_a, **_k: None)
-    app_ctx.env = {} if use_flag else {"AO_PURGE_DATA": "1"}
+    app_ctx.env = {"AO_PURGE_DATA": "1"}
     app_ctx.runner.ok("kubectl delete").fail("kubectl get namespace", stderr="NotFound")
-    AoAddon(sleep=lambda _s: None).disable(app_ctx, argparse.Namespace(purge_data=use_flag))
+    AoAddon(sleep=lambda _s: None).disable(app_ctx, argparse.Namespace())
     assert seen == ["forget", "reset"]

@@ -227,10 +227,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Test legacy launcher and command guidance with Git Bash
-        shell: pwsh
-        run: ./test/test-powershell-git-bash-addon.ps1
-
       - name: Run Windows PowerShell 5.1 deploy tests
         shell: powershell
         run: .\test\test-powershell-deploy-prerequisites.ps1

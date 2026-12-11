@@ -125,50 +125,11 @@ def _enable_ao(ctx: AppContext, env: Dict[str, str]) -> None:
     )
 
 
-def _installer_bash(env: Dict[str, str]) -> str:
-    """Use Git for Windows and its Unix tools even when called from PowerShell."""
-    if os.name != "nt":
-        return "bash"
-    roots = []
-    git = shutil.which("git.exe", path=env.get("PATH"))
-    if git:
-        roots.append(Path(git).parent.parent)
-    for key, suffix in (("PROGRAMFILES", "Git"), ("LOCALAPPDATA", "Programs/Git")):
-        if env.get(key):
-            roots.append(Path(env[key]) / suffix)
-    on_path = shutil.which("bash.exe", path=env.get("PATH"))
-    if on_path:
-        directory = Path(on_path).parent
-        roots.append(
-            directory.parent.parent if directory.parent.name == "usr" else directory.parent
-        )
-    for root in roots:
-        bash = root / "bin" / "bash.exe"
-        tools = root / "usr" / "bin"
-        if bash.is_file() and (tools / "cygpath.exe").is_file():
-            env["PATH"] = os.pathsep.join(
-                (str(bash.parent), env.get("PATH", os.defpath), str(tools))
-            )
-            return str(bash)
-    raise PrerequisiteError(
-        "Git Bash is required for this add-on.",
-        hint="Install Git for Windows and reopen your terminal.",
-    )
-
-
 def require_tools(
-    *,
-    delete: bool = False,
-    tools: Optional[Sequence[str]] = None,
-    name: str = "",
-    path: Optional[str] = None,
+    *, delete: bool = False, tools: Optional[Sequence[str]] = None, name: str = ""
 ) -> None:
     tools = tuple(tools or (_DELETE_TOOLS if delete else _INSTALLER_TOOLS))
-    missing = [
-        name
-        for name in tools
-        if not (shutil.which(name, path=path) if path else shutil.which(name))
-    ]
+    missing = [name for name in tools if shutil.which(name) is None]
     if not missing:
         return
     hint = "Install " + ", ".join(missing) + " and run the command again."
@@ -222,20 +183,18 @@ class ShellAddon:
 
 def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[str]) -> int:
     name = addon.name
-    env = _legacy_environment(ctx)
-    env.update(ctx.kube_env())
-    bash = _installer_bash(env)
     require_tools(
         delete=delete,
         tools=addon.delete_tools if delete else addon.required_tools,
         name=name,
-        path=env.get("PATH") if bash != "bash" else None,
     )
     deploy = scripts_root() / addon.name / "deploy.sh"
     if not deploy.is_file():
         raise AddonError(f"addon {name!r} has no deploy.sh")
 
     extra_env = addon.prepare(ctx) if addon.prepare is not None and not delete else {}
+    env = _legacy_environment(ctx)
+    env.update(ctx.kube_env())
     env.update(extra_env)
     if name == "product-demos" and not delete:
         try:
@@ -259,16 +218,16 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     if ctx.force:
         env["FORCE"] = "1"
     if addon.state_dir_env:
-        env[addon.state_dir_env] = (ctx.paths.state_dir / name).as_posix()
+        env[addon.state_dir_env] = str(ctx.paths.state_dir / name)
 
-    argv = [bash, deploy.as_posix()]
+    argv = ["bash", str(deploy)]
     if delete:
         argv.append("--delete")
     argv.extend(extra)
 
     result_file = None if delete else _result_file(ctx)
     if result_file is not None:
-        env["AAP_DEMO_RESULT_FILE"] = result_file.as_posix()
+        env["AAP_DEMO_RESULT_FILE"] = str(result_file)
     try:
         result = ctx.runner.run(argv, env=env, sink=ctx.console.log_sink(verbose=ctx.verbose))
         failed_domains = _partial_domains(result_file) if not result.ok else None
@@ -280,7 +239,7 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
         # retry see them, wire the credentials, then report the failure.
         _remember(ctx, name, addon.dependencies)
         if addon.wire_after_enable:
-            _wire(ctx, env, bash)
+            _wire(ctx, env)
         failed = ", ".join(failed_domains) or "some domains"
         raise AddonError(
             f"{name} installed, and these demo domains failed: {failed}",
@@ -301,7 +260,7 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     previously_enabled = _enabled(ctx)
     _remember(ctx, name, addon.dependencies)
     if addon.wire_after_enable:
-        _wire(ctx, env, bash)
+        _wire(ctx, env)
     if name == "product-demos" and env.get("AAP_DEMO_FLEET_HOST"):
         try:
             _enable_ao(ctx, env)
@@ -377,7 +336,7 @@ def _remember(ctx: AppContext, name: str, dependencies: Sequence[str]) -> None:
     _save_enabled(ctx, current)
 
 
-def _wire(ctx: AppContext, env: Dict[str, str], bash: str) -> None:
+def _wire(ctx: AppContext, env: Dict[str, str]) -> None:
     """Point APD credentials at this cluster. A miss here does not undo the install."""
     script = wire_script()
     library = scripts_root() / "product-demos-base" / "lib.sh"
@@ -385,10 +344,10 @@ def _wire(ctx: AppContext, env: Dict[str, str], bash: str) -> None:
     wire_env = dict(env)
     wire_env["AAP_DEMO_ENABLED_ADDONS"] = " ".join(_enabled(ctx))
     if token_path is not None:
-        wire_env["GALAXY_TOKEN_FILE"] = token_path.as_posix()
+        wire_env["GALAXY_TOKEN_FILE"] = str(token_path)
     try:
         result = ctx.runner.run(
-            [bash, script.as_posix(), library.as_posix()],
+            ["bash", str(script), str(library)],
             env=wire_env,
             sink=ctx.console.log_sink(verbose=ctx.verbose),
         )
@@ -398,7 +357,7 @@ def _wire(ctx: AppContext, env: Dict[str, str], bash: str) -> None:
     if not result.ok:
         ctx.console.warn(
             "Product demos are installed, and credential wiring did not finish. "
-            "Run aap-demo enable product-demos to retry wiring."
+            "Run aap-demo enable again to retry wiring."
         )
 
 

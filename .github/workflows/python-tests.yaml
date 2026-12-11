@@ -70,9 +70,6 @@ jobs:
         # cluster and no network are required.
         run: python -m pytest tests/unit -q
 
-      - name: Test add-on discovery and Bash dispatch on this host
-        run: python -m pytest tests/system/test_addon_commands.py -q
-
       - name: Test the native subscription credential store
         if: runner.os != 'Linux'
         env:

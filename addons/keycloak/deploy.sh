@@ -427,12 +427,12 @@ echo "  AO client:     aap-demo-ao"
 if [ -n "$AAP_REDIRECT_OVERRIDE" ]; then
   echo "  AAP callback:  ${KEYCLOAK_AAP_REDIRECT_URI}"
 else
-  echo "  AAP callback:  Set by 'aap-demo-v1 keycloak configure --apply' from the Gateway authenticator slug"
+  echo "  AAP callback:  Set by 'aap-demo keycloak configure --apply' from the Gateway authenticator slug"
 fi
 echo "  AO callback:   ${KEYCLOAK_AO_REDIRECT_URI}"
 echo "  Credentials:   ${STATE_DIR}/"
 echo ""
-echo "  Run 'aap-demo-v1 keycloak configure --target all --apply' to wire AAP and AO."
+echo "  Run 'aap-demo keycloak configure --target all --apply' to wire AAP and AO."
 echo "  Users and password files:"
 echo "    aap-oidc-admin:     ${STATE_DIR}/aap-oidc-admin-password"
 echo "    aap-oidc-operator:  ${STATE_DIR}/aap-oidc-operator-password"

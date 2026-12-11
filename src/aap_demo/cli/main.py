@@ -338,18 +338,15 @@ def build_parser(
     p.add_argument("addon", nargs="?", help="Addon name; omit to list available addons")
     p.add_argument("addon_args", nargs="*", metavar="ARGS", help="Addon-specific arguments")
     p.add_argument(
-        "--refresh-catalog", action="store_true", help="Refresh the AO catalog during installation"
+        "--refresh-catalog", action="store_true", help="Refresh the operator catalog first"
     )
     p.add_argument("--no-import", action="store_true", help="Skip registering fleet nodes in AAP")
     p.set_defaults(func=addons_cli.enable)
 
     p = add("disable", "Disable an add-on. Use aap-demo addon info NAME for its removal command.")
     p.add_argument("addon", nargs="?", help="Addon name")
-    p.add_argument("--purge-creds", action="store_true", help="Also remove saved APME credentials")
     p.add_argument(
-        "--purge-data",
-        action="store_true",
-        help="Also delete AO database storage and saved credentials",
+        "--purge-creds", action="store_true", help="Also remove stored addon credentials"
     )
     p.set_defaults(func=addons_cli.disable)
 
@@ -680,17 +677,6 @@ def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
         from aap_demo.addons import get
 
         get(args.addon, action="status")
-    if command in {"enable", "disable"}:
-        name = getattr(args, "addon", None)
-        for option, owners in (
-            ("refresh_catalog", ("ao", "ao-eap")),
-            ("purge_data", ("ao", "ao-eap")),
-            ("no_import", ("fleet",)),
-            ("purge_creds", ("apme-eap",)),
-        ):
-            if getattr(args, option, False) and name not in owners:
-                flag = "--" + option.replace("_", "-")
-                raise UsageError(f"{flag} is an option for aap-demo {command} {owners[0]}.")
     if _addon_needs_cluster(command, args):
         preflight.setup_kubeconfig(ctx)
         preflight.warn_cluster_state(ctx)

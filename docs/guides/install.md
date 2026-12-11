@@ -53,9 +53,8 @@ pipx upgrade aap-demo
 
 ## If an older aap-demo is already on this computer
 
-On macOS and Linux, the older installer puts a bash script on your `PATH` at `~/.local/bin/aap-demo`.
-pipx wants that same spot.
-If that path points to the old `aap-demo.sh` script, rename it before installing Python:
+The older installer puts a bash script on your `PATH` at `~/.local/bin/aap-demo`. pipx wants that same spot.
+Move the old command out of the way first:
 
 ```bash
 mv ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
@@ -65,11 +64,8 @@ pipx install aap-demo
 Keep `aap-demo-v1` if you still need a feature the new command does not have.
 See [The older command](older-command.md).
 
-When the Python command starts interactively and finds a legacy launcher on PATH, it offers to rename it.
+If both are installed and the bash one still runs, the new command will offer to rename it.
 Set `AAP_DEMO_KEEP_BASH=1` if you want that prompt skipped.
-
-On Windows the repository installer supplies separate Python and legacy launchers. See
-[the PowerShell instructions](older-command.md#windows-powershell).
 
 ## Remove the command
 

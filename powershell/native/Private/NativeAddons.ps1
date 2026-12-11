@@ -12,7 +12,7 @@ function Get-AapGitBashExecutable {
   $candidates = @(
     (Join-Path ${env:ProgramFiles} 'Git\bin\bash.exe'),
     (Join-Path ${env:LOCALAPPDATA} 'Programs\Git\bin\bash.exe'),
-    $(Get-Command 'bash.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+    (Get-Command 'bash.exe' -ErrorAction SilentlyContinue).Source
   )
 
   foreach ($candidate in $candidates) {
@@ -119,9 +119,6 @@ function Invoke-AapGitBashCli {
   # Git Bash finds it on PATH but cannot execute it. The Windows installer
   # supplies oc, which supports the kubectl commands used by the Bash CLI.
   $command = @'
-case "${1:-help}" in
-  help|--help|-h|version|--version|-V|addon) exec ./aap-demo.sh "$@" ;;
-esac
 if ! kubectl version --client >/dev/null 2>&1; then
   if ! command -v oc >/dev/null 2>&1; then
     echo 'A working kubectl or oc is required for the Windows CLI.' >&2

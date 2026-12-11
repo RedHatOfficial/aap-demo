@@ -24,7 +24,7 @@ CLIENT_SECRET_FILE=$STATE_DIR/webhook-client-secret
 
 [ -s "$CLIENT_ID_FILE" ] && [ -s "$CLIENT_SECRET_FILE" ] \
   || {
-    echo "Enable the addon first: aap-demo-v1 enable ao-pr-testing" >&2
+    echo "Enable the addon first: aap-demo enable ao-pr-testing" >&2
     exit 1
   }
 

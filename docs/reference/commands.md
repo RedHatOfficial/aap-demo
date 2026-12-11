@@ -37,12 +37,10 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `update` | Upgrade the pipx install of the command. |
 | `version` | Print the installed version, such as `2.0.0rc3`, and how this copy was installed. A git install adds the commit, as in `2.0.0rc3+g27b505d`, and the `git+...@ref` it came from. |
 | `ocp-version-list` | List the MicroShift versions `create --ocp-version` can build on this host, newest first: the stable version for each OpenShift release, which one is the default, and whether CRC ships it or `create` downloads it. `--all` adds versions aap-demo doesn't support. Needs no cluster. |
-| `setup` | Reapply cluster storage and DNS setup. |
-| `addon list` / `addon info NAME` | List installers or show one add-on's enable, removal, and status commands. |
-| `enable NAME` / `disable NAME` | Run the registered add-on handler. See [Add-ons](../guides/addons.md) for native and bundled Bash installers. |
+| `addon list` | List add-ons and their installer commands. Use `--output json` or `--output yaml` for structured output. |
+| `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
+| `enable NAME` / `disable NAME` | Run a native Python handler or a Bash installer bundled with the Python command. |
 | `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
-| `enable ao --refresh-catalog` | Refresh the AO catalog during installation. |
-| `disable ao --purge-data` | Remove AO and delete its database storage and saved credentials. Plain `disable ao` retains them. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
 | `enable product-demos` | Install the Ansible product demos into AAP. Needs `bash`, `curl`, and `jq`. |
@@ -59,9 +57,11 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 ## Commands provided by the older CLI
 
 Use `aap-demo-v1` for `wire`, `storage`, `trust-ca`, and `keycloak configure`.
-For example, `aap-demo enable keycloak` installs Keycloak and
-`aap-demo-v1 keycloak configure --target all` previews its AAP and AO configuration.
+Use `aap-demo addon info portal` to see the legacy Portal commands.
 See [The older command](../guides/older-command.md) for installation and examples.
+
+See [ADR-050](../adr/050-addon-command-catalog.md) for how the catalog follows
+the add-on registry.
 
 ## Reserved commands
 

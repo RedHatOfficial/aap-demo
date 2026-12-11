@@ -60,7 +60,7 @@ def test_missing_fleet_warns_and_continues_when_confirmed(app_ctx, monkeypatch) 
     monkeypatch.setattr("aap_demo.addons.shell.prompts.can_ask", lambda env: True)
     monkeypatch.setattr("aap_demo.addons.shell.prompts.confirm", lambda question: True)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
     get("product-demos").enable(app_ctx, argparse.Namespace())
     assert "AAP_DEMO_FLEET_HOST" not in app_ctx.runner.calls[0].env
     assert AO_CALLS == []
@@ -94,7 +94,7 @@ def test_missing_fleet_noninteractive_continues_with_warning(app_ctx, monkeypatc
     monkeypatch.setattr("aap_demo.addons.shell.discover_fleet_host", unavailable)
     monkeypatch.setattr("aap_demo.addons.shell.prompts.can_ask", lambda env: False)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
     get("product-demos").enable(app_ctx, argparse.Namespace())
     assert "AAP_DEMO_FLEET_HOST" not in app_ctx.runner.calls[0].env
     assert AO_CALLS == []
@@ -116,7 +116,7 @@ def test_fleet_inspection_errors_are_not_hidden(app_ctx, monkeypatch) -> None:
 def test_product_demos_automatically_enables_ao(app_ctx, monkeypatch) -> None:
     _present_tools(monkeypatch)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
     get("product-demos").enable(app_ctx, argparse.Namespace())
     assert AO_CALLS == [
         {"fleet_host": "fleet-ubi9", "provider": "none", "model": AO_CALLS[0]["model"]}
@@ -127,7 +127,7 @@ def test_product_demos_automatically_enables_ao(app_ctx, monkeypatch) -> None:
 def test_product_demos_does_not_record_success_when_ao_fails(app_ctx, monkeypatch) -> None:
     _present_tools(monkeypatch)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     def fail_ao(ctx, env):
         raise AddonError("Automation Orchestrator setup failed")
@@ -146,7 +146,7 @@ def test_product_demos_preserves_saved_ao_provider(app_ctx, monkeypatch) -> None
         encoding="utf-8",
     )
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
     get("product-demos").enable(app_ctx, argparse.Namespace())
     assert AO_CALLS[-1]["provider"] == "external"
     assert AO_CALLS[-1]["model"] == "existing-model"
@@ -159,13 +159,8 @@ def _present_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.fixture(autouse=True)
-def _stub_installer_bash(monkeypatch):
-    monkeypatch.setattr("aap_demo.addons.shell._installer_bash", lambda env: "bash")
-
-
 def _deploy(name: str) -> str:
-    return (scripts_root() / name / "deploy.sh").as_posix()
+    return str(scripts_root() / name / "deploy.sh")
 
 
 def _token_files(app_ctx) -> list:
@@ -277,7 +272,7 @@ def test_missing_jq_stops_before_the_installer(app_ctx, monkeypatch) -> None:
 def test_enable_runs_the_installer_and_records_it(app_ctx, monkeypatch) -> None:
     _present_tools(monkeypatch)
     app_ctx.runner.ok(["bash", _deploy("product-demos")], stdout="installed\n")
-    app_ctx.runner.ok(["bash", wire_script().as_posix()], stdout="wired\n")
+    app_ctx.runner.ok(["bash", str(wire_script())], stdout="wired\n")
 
     assert get("product-demos").enable(app_ctx, argparse.Namespace(addon="product-demos")) == 0
 
@@ -287,7 +282,7 @@ def test_enable_runs_the_installer_and_records_it(app_ctx, monkeypatch) -> None:
     assert deploy_call.env["NAMESPACE"] == "aap-operator"
     assert deploy_call.env["AAP_DEMO_FLEET_HOST"] == "fleet-ubi9"
     assert deploy_call.env["AAP_DEMO_WIRE_AFTER_DEPLOY"] == "0"
-    assert wire_call.argv[0:2] == ("bash", wire_script().as_posix())
+    assert wire_call.argv[0:2] == ("bash", str(wire_script()))
     assert Path(wire_call.argv[2]) == scripts_root() / "product-demos-base" / "lib.sh"
     assert [call["fleet_host"] for call in AO_CALLS] == ["fleet-ubi9"]
     assert app_ctx.config.get("addons.enabled") == ["product-demos", "product-demos-base"]
@@ -311,7 +306,7 @@ def test_enable_passes_domain_selection_and_a_galaxy_token(app_ctx, monkeypatch)
         return CompletedCommand(argv=tuple(args), returncode=0)
 
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.register(["bash", wire_script().as_posix()], _see_token)
+    app_ctx.runner.register(["bash", str(wire_script())], _see_token)
 
     get("product-demos").enable(
         app_ctx,
@@ -339,7 +334,7 @@ def test_locked_keyring_does_not_fail_a_finished_install(app_ctx, monkeypatch) -
 
     monkeypatch.setattr(app_ctx.secrets, "get", locked)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     assert get("product-demos").enable(app_ctx, argparse.Namespace()) == 0
 
@@ -347,7 +342,7 @@ def test_locked_keyring_does_not_fail_a_finished_install(app_ctx, monkeypatch) -
     assert "GALAXY_TOKEN_FILE" not in (app_ctx.runner.calls[1].env or {})
     assert "KeyringLocked" in app_ctx.console.stderr
     assert "Product demos installed" in app_ctx.console.stdout
-    assert app_ctx.runner.calls[1].argv[0:2] == ("bash", wire_script().as_posix())
+    assert app_ctx.runner.calls[1].argv[0:2] == ("bash", str(wire_script()))
 
 
 def test_failed_enable_does_not_record_or_wire(app_ctx, monkeypatch) -> None:
@@ -379,7 +374,7 @@ def test_failed_rerun_keeps_an_addon_that_was_already_enabled(app_ctx, monkeypat
 def test_domain_enable_is_accepted(app_ctx, monkeypatch) -> None:
     _present_tools(monkeypatch)
     app_ctx.runner.ok(["bash", _deploy("product-demo-linux")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     assert get("product-demo-linux").enable(app_ctx, argparse.Namespace()) == 0
 
@@ -426,7 +421,7 @@ def test_disable_removes_only_the_named_addon(app_ctx, monkeypatch) -> None:
 def test_wiring_failure_still_leaves_the_addon_enabled(app_ctx, monkeypatch) -> None:
     _present_tools(monkeypatch)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.fail(["bash", wire_script().as_posix()], stderr="wire failed")
+    app_ctx.runner.fail(["bash", str(wire_script())], stderr="wire failed")
 
     assert get("product-demos").enable(app_ctx, argparse.Namespace()) == 0
 
@@ -452,7 +447,7 @@ def test_token_file_is_created_0600_not_chmodded_later(app_ctx, monkeypatch) -> 
         return CompletedCommand(argv=tuple(args), returncode=0)
 
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.register(["bash", wire_script().as_posix()], _see_token)
+    app_ctx.runner.register(["bash", str(wire_script())], _see_token)
     old_umask = os.umask(0o022)
     try:
         assert get("product-demos").enable(app_ctx, argparse.Namespace()) == 0
@@ -472,7 +467,7 @@ def test_token_write_failure_does_not_fail_a_finished_install(app_ctx, monkeypat
 
     monkeypatch.setattr("aap_demo.addons.shell.tempfile.mkstemp", no_space)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     assert get("product-demos").enable(app_ctx, argparse.Namespace()) == 0
 
@@ -502,7 +497,7 @@ def test_token_is_removed_when_the_write_fails_partway(app_ctx, monkeypatch) -> 
 
     monkeypatch.setattr("aap_demo.addons.shell.os.fdopen", _Broken)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     assert get("product-demos").enable(app_ctx, argparse.Namespace()) == 0
 
@@ -532,14 +527,14 @@ def test_partial_install_is_recorded_and_wired_then_reported(app_ctx, monkeypatc
     app_ctx.runner.register(
         ["bash", _deploy("product-demos")], _partial_installer(app_ctx, "windows network")
     )
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     with pytest.raises(AddonError, match="these demo domains failed: windows, network"):
         get("product-demos").enable(app_ctx, argparse.Namespace())
 
     # The base and the domains that worked are in AAP, so disable must see them.
     assert app_ctx.config.get("addons.enabled") == ["product-demos", "product-demos-base"]
-    assert app_ctx.runner.calls[1].argv[0:2] == ("bash", wire_script().as_posix())
+    assert app_ctx.runner.calls[1].argv[0:2] == ("bash", str(wire_script()))
     assert "Product demos installed" not in app_ctx.console.stdout
     assert _result_files(app_ctx) == []
 
@@ -592,7 +587,7 @@ def test_an_unexpected_credential_store_error_is_not_hidden(app_ctx, monkeypatch
 
     monkeypatch.setattr(app_ctx.secrets, "get", broken)
     app_ctx.runner.ok(["bash", _deploy("product-demos")])
-    app_ctx.runner.ok(["bash", wire_script().as_posix()])
+    app_ctx.runner.ok(["bash", str(wire_script())])
 
     with pytest.raises(RuntimeError, match="bug in the lookup"):
         get("product-demos").enable(app_ctx, argparse.Namespace())

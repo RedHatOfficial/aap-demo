@@ -169,7 +169,7 @@ check_architecture() {
 
   if [ "$local_arch" = "arm" ]; then
     echo "ℹ️  Local machine is ARM (Apple Silicon) — cluster is x86_64"
-    echo "   Deploy to an ARM cluster (e.g. CRC on Apple Silicon) with: aap-demo-v1 enable portal"
+    echo "   Deploy to an ARM cluster (e.g. CRC on Apple Silicon) with: aap-demo enable portal"
     echo ""
   fi
 
@@ -993,14 +993,14 @@ verify_aap_host_url() {
   if [[ "$aap_host_url" == *".svc"* ]]; then
     echo "❌ Portal is configured with in-cluster AAP URL: $aap_host_url"
     echo "   Browser OAuth redirects require the external AAP route hostname."
-    echo "   Re-run: aap-demo-v1 enable portal"
+    echo "   Re-run: aap-demo enable portal"
     return 1
   fi
 
   if [ "${IS_MICROSHIFT:-false}" = true ] && [[ "$aap_host_url" == https://* ]]; then
     echo "❌ Portal AAP URL uses HTTPS on MicroShift: $aap_host_url"
     echo "   In-cluster OAuth token exchange requires http://<aap-route> on CRC/MicroShift."
-    echo "   Re-run: aap-demo-v1 enable portal"
+    echo "   Re-run: aap-demo enable portal"
     return 1
   fi
 
@@ -1025,14 +1025,14 @@ verify_oauth_client() {
   if [ "$http_code" = "000" ]; then
     echo "❌ Portal pod cannot reach AAP token endpoint at ${AAP_HOST_URL}/o/token/"
     echo "   On CRC/MicroShift, nip.io resolves to 127.0.0.1 inside pods."
-    echo "   Re-run: aap-demo-v1 enable portal"
+    echo "   Re-run: aap-demo enable portal"
     return 1
   fi
 
   # 400 = client auth OK, invalid grant (expected); 401 = invalid_client
   if [ "$http_code" = "401" ]; then
     echo "❌ OAuth client credentials rejected by AAP (invalid_client)"
-    echo "   Re-run: aap-demo-v1 enable portal"
+    echo "   Re-run: aap-demo enable portal"
     return 1
   fi
 
@@ -1058,8 +1058,8 @@ display_success() {
   echo "3. Authenticate with AAP credentials (admin / <aap-admin-password>)"
   echo "4. Browse AAP job templates in the catalog"
   echo ""
-  echo "Check status: aap-demo-v1 status"
-  echo "Disable: aap-demo-v1 disable portal"
+  echo "Check status: aap-demo status portal"
+  echo "Disable: aap-demo disable portal"
   echo ""
 }
 

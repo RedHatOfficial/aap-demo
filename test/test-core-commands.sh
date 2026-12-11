@@ -125,8 +125,8 @@ for addon in "${addons_expected[@]}"; do
 done
 welcome_addon_sections=$(printf '%s\n' "$welcome_output" | grep -c '^Addons$' || true)
 if [ "$welcome_addon_sections" -ne 1 ] \
-  || ! printf '%s\n' "$welcome_output" | grep -q "aap-demo-v1 help"; then
-  echo "  welcome should be one short index that points at aap-demo-v1 help"
+  || ! printf '%s\n' "$welcome_output" | grep -q "aap-demo help"; then
+  echo "  welcome should be one short index that points at aap-demo help"
   help_ok=false
 fi
 if [ "$dash_help" != "$help_output" ]; then

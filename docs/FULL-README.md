@@ -3,9 +3,6 @@
 Local cluster infrastructure for AAP 2.7 deployment, powered by OpenShift Local.
 Deploy AAP in minutes on macOS, Linux, or Windows.
 
-See the [command reference](reference/commands.md) for the Python CLI and the [add-on guide](guides/addons.md)
-for the installer each add-on uses.
-
 ## Quick Start
 
 ### Prerequisites
@@ -114,7 +111,7 @@ pip install aap-demo
 uv tool install aap-demo
 ```
 
-This installs the published release candidate from v2. Development happens on `main`.
+This installs the published release candidate from v2. Check out `v2` only if you are changing the code.
 If you already installed from the git URL, switch with `pipx install --force aap-demo`.
 
 `./install.sh` links `~/.local/bin/aap-demo` to the bash script. pipx installs v2 at that same path,
@@ -137,9 +134,9 @@ If a bash `aap-demo` is still earlier on `PATH`, the first v2 command asks wheth
 #### Save your pull secret
 
 Download from [console.redhat.com](https://console.redhat.com/openshift/install/pull-secret).
-The CLI reads `~/.local/state/aap-demo/pull-secret.txt`. The managed kubeconfig lives at
-`~/.local/state/aap-demo/kubeconfig.microshift`. See [First deploy](guides/first-deploy.md)
-for the local context and how to refresh it.
+The CLI reads `~/.local/state/aap-demo/pull-secret.txt`. Cluster credentials
+live at `~/.local/state/aap-demo/kubeconfig.microshift` and are not merged
+into `~/.kube/config`.
 
 ```bash
 mkdir -p ~/.local/state/aap-demo
@@ -191,9 +188,9 @@ Enabled Addons:
 Deploy the Ansible Automation Portal (Red Hat Developer Hub + AAP plugins) as a Helm addon:
 
 ```bash
-aap-demo-v1 enable portal       # Auto-detects cluster CPU (amd64 vs arm64)
-aap-demo-v1 disable portal
-aap-demo-v1 status           # Legacy deployment report
+aap-demo enable portal       # Auto-detects cluster CPU (amd64 vs arm64)
+aap-demo disable portal
+aap-demo status portal       # Portal route URL
 ```
 
 **Requirements:** AAP deployed and `registry.redhat.io` credentials for OCI plugins.

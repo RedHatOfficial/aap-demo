@@ -56,7 +56,7 @@ For certified collection access and the repositories **catalog** view, configure
 
 ```bash
 # console.redhat.com offline token → ~/.aap-demo/galaxy-token
-aap-demo-v1 enable setup-pah
+aap-demo enable setup-pah
 
 # optional external PAH → ~/.aap-demo/pah-config.yml
 aap-demo enable apme-eap

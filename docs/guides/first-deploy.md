@@ -35,13 +35,6 @@ mkdir -p ~/.config/aap-demo
 cp ~/Downloads/pull-secret.txt ~/.config/aap-demo/pull-secret.txt
 ```
 
-In Windows PowerShell:
-
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\aap-demo" | Out-Null
-Copy-Item "$env:USERPROFILE\Downloads\pull-secret.txt" "$env:USERPROFILE\.config\aap-demo\pull-secret.txt"
-```
-
 A file named `pull-secret.json` in that same folder also works, and so do `~/.local/state/aap-demo/` and
 `~/.aap-demo/`, the older command's folder, so one file can serve both commands.
 

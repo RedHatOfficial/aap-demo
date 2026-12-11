@@ -28,9 +28,9 @@ The addon follows the Red Hat AAP 2.7 operator configuration reference:
 ## Usage
 
 ```bash
-aap-demo-v1 enable portal-operator
+aap-demo enable portal-operator
 aap-demo status
-aap-demo-v1 disable portal-operator
+aap-demo disable portal-operator
 ```
 
 GitHub is disabled by default. To enable a GitHub App-backed SCM and auth
@@ -43,7 +43,7 @@ export GITHUB_APP_ID=12345
 export GITHUB_APP_CLIENT_ID=Iv1.example
 export GITHUB_APP_CLIENT_SECRET=...
 export GITHUB_APP_PRIVATE_KEY_PATH="$HOME/.aap-demo/github-app.pem"
-aap-demo-v1 enable portal-operator
+aap-demo enable portal-operator
 ```
 
 Inspect the operator-managed resource directly when troubleshooting:
@@ -87,7 +87,7 @@ consumption, when placing pods.
 | **Recommended headroom (survives rollout)** | **2850m** |
 
 When AAP and Automation Orchestrator are both running, reserved CPU requests can
-leave little headroom on an 8-CPU node. Running `aap-demo-v1 enable portal-operator`
+leave little headroom on an 8-CPU node. Running `aap-demo enable portal-operator`
 triggers a preflight check that reports available headroom before the install
 proceeds. AO's Ollama runs on the host, not in the VM
 ([ADR-046](../../docs/adr/046-ao-host-ollama.md)); if the in-cluster Ollama from an
@@ -102,5 +102,5 @@ crc config set cpus 10
 To skip the CPU check (e.g. in CI or when headroom has already been managed manually):
 
 ```bash
-SKIP_CPU_PREFLIGHT=1 aap-demo-v1 enable portal-operator
+SKIP_CPU_PREFLIGHT=1 aap-demo enable portal-operator
 ```

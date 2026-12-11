@@ -48,7 +48,7 @@ See [ADR-002](../../docs/adr/002-portal-helm-deployment.md) for profiles and
 
 ### Local Tools
 
-- Helm 3.10+ (`aap-demo-v1 enable portal` installs it to `~/.local/bin` if missing)
+- Helm 3.10+ (`aap-demo enable portal` installs it to `~/.local/bin` if missing)
 - `jq` for JSON parsing (`brew install jq` on macOS)
 - `kubectl` or `oc` CLI configured
 
@@ -74,7 +74,7 @@ Override: `PORTAL_ARCH=arm` or `PORTAL_ARCH=x86`.
 
 ```bash
 # Enable portal addon
-aap-demo-v1 enable portal
+aap-demo enable portal
 
 # Follow prompts for registry credentials if needed
 ```
@@ -116,7 +116,7 @@ If you want to configure credentials before running enable:
 # Option 2: Set environment variables
 export REGISTRY_USERNAME="your-username"
 export REGISTRY_PASSWORD="your-password-or-token"
-aap-demo-v1 enable portal
+aap-demo enable portal
 
 # Option 3: Let addon prompt you during install
 # (recommended for first-time users)
@@ -127,7 +127,7 @@ aap-demo-v1 enable portal
 ### Check Status
 
 ```bash
-aap-demo-v1 status
+aap-demo status portal
 ```
 
 Shows:
@@ -139,7 +139,7 @@ Shows:
 
 ```bash
 # Get URL
-aap-demo-v1 status
+aap-demo status portal
 
 # Open in browser (example output)
 https://redhat-rhaap-portal-redhat-rhaap-portal.apps.127.0.0.1.nip.io
@@ -161,7 +161,7 @@ kubectl get secret aap-admin-password -n aap-operator \
 ### Disable Portal
 
 ```bash
-aap-demo-v1 disable portal
+aap-demo disable portal
 ```
 
 Cleanup:
@@ -173,7 +173,7 @@ Cleanup:
 - Local config directory deleted
 
 If upgrading from an older install that placed portal resources in `aap-operator`,
-re-run `aap-demo-v1 enable portal` to migrate automatically.
+re-run `aap-demo enable portal` to migrate automatically.
 
 ## Configuration
 
@@ -201,7 +201,7 @@ upstream:
 To customize Helm values:
 
 1. Edit `~/.aap-demo/portal/values.yaml` after first install
-2. Re-run `aap-demo-v1 enable portal` to upgrade with new values
+2. Re-run `aap-demo enable portal` to upgrade with new values
 
 **Common customizations:**
 
@@ -277,7 +277,7 @@ so they must be restarted after the secret changes.
 **Fix (recommended):** Re-run enable (updates secret, restarts portal, fixes OAuth redirect):
 
 ```bash
-aap-demo-v1 enable portal
+aap-demo enable portal
 ```
 
 **Fix (manual):**
@@ -339,7 +339,7 @@ On CRC/MicroShift this fails when:
 2. **nip.io resolves to `127.0.0.1` inside pods** —
    connection refused.
 
-**Fix:** Re-run `aap-demo-v1 enable portal`. On MicroShift the addon sets `AAP_HOST_URL` to
+**Fix:** Re-run `aap-demo enable portal`. On MicroShift the addon sets `AAP_HOST_URL` to
 `http://<aap-route>` and patches a `hostAliases` entry for the AAP route hostname.
 
 Verify:
@@ -423,7 +423,7 @@ helm search repo redhat-rhaap-portal
 kubectl top pod -l app.kubernetes.io/instance=redhat-rhaap-portal,app.kubernetes.io/component=backstage -n redhat-rhaap-portal
 
 # Increase resource limits in values.yaml (see Configuration section)
-# Then re-run: aap-demo-v1 enable portal
+# Then re-run: aap-demo enable portal
 ```
 
 ## Advanced

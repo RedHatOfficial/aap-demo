@@ -20,15 +20,22 @@ There are two commands, on purpose.
 
 | | New command | Older command |
 | --- | --- | --- |
-| How you get it | `pipx install aap-demo` | Run the script from a checkout or install the v1 launcher |
+| How you get it | `pipx install aap-demo` | Clone the repo and run `./install.sh` |
 | What it is | The Python release candidate of 2.0.0 | The bash script `aap-demo.sh` |
 | Where your files go | `~/.local/state/aap-demo` | `~/.aap-demo` |
-| What to use it for | Create the cluster, deploy AAP, day-to-day start and stop, Fleet, product demos | Standalone portal, AO PR testing, PAH remote setup |
+| What to use it for | Create the cluster, deploy AAP, day-to-day start and stop, Fleet, product demos | Anything the new command does not do yet |
 
-Run `aap-demo addon list` for the current installer map. For example, Automation Orchestrator
-uses the Python CLI and Product Demos uses a Bash installer bundled with that same CLI.
-The standalone portal uses `aap-demo-v1 enable portal`. See [The older command](../guides/older-command.md)
-for macOS, Linux, and PowerShell instructions.
+You can keep both. If the older command is installed as `aap-demo`, rename it to `aap-demo-v1` before you
+install the new one, so the new command is the one that runs. The steps are in
+[The older command](../guides/older-command.md).
+
+## Nothing is being switched off
+
+Features move one at a time. When the new command cannot do something yet, use the older command for that job.
+We will say so on the page for that feature when a move happens. There is no list of removals in this release candidate.
+
+The bash scripts stay in the project through the move onto the main download. Taking them out is a later
+cleanup, after the work has actually moved. That cleanup is not part of publishing this release candidate.
 
 ## Where the engineering note lives
 

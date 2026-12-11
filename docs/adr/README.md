@@ -94,6 +94,7 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [046](046-ao-host-ollama.md) | AO Uses the Host's Ollama | Accepted |
 | [047](047-apme-abbenay-bundled-config.md) | APME Abbenay Bundled Config on Redeploy | Accepted |
 | [049](049-olm-from-packaged-manifests.md) | OLM from Packaged Manifests on Every Platform | Proposed |
+| [050](050-addon-command-catalog.md) | Add-on Command Catalog | Proposed |
 
 ## Creating a New ADR
 

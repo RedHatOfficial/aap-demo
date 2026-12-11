@@ -56,7 +56,6 @@ CLI_ONLY_OPTIONS = frozenset(
         "--dry-run",
         "--check",
         "--purge-creds",
-        "--purge-data",
         "--refresh-catalog",
         "--no-import",
         "--ai",

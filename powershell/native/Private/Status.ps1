@@ -146,11 +146,10 @@ function Invoke-AapDemoVersion {
 
 function Get-AapDemoHelp {
   @'
-aap-demo-v1 — legacy Windows launcher (PowerShell and Git Bash)
+aap-demo — Windows PowerShell CLI
 
 USAGE:
-    aap-demo-v1 <command> [options]
-    Run aap-demo addon list in the Python CLI to find the installer for each add-on.
+    aap-demo <command> [options]
 
 CLUSTER:
     create          Create OpenShift Local cluster
@@ -169,7 +168,7 @@ DEPLOY:
     redeploy-all    Destroy cluster and full redeploy
     clean           Remove AAP namespace and resources
     watch           Monitor AAP deployment progress
-    enable setup-pah  Configure integrated PAH remotes (console.redhat.com token)
+    setup-pah       Configure integrated PAH remotes (console.redhat.com token)
 
 STATUS:
     status          Show cluster and AAP status
@@ -184,7 +183,7 @@ ADDONS:
     disable <name>  Disable an addon
     wire            Apply addon integrations after deployment
     Available: mcp-server, portal, portal-operator, setup-pah, ao,
-               product-demos, opa, keycloak, ao-pr-testing, eda-playground
+               product-demos, opa
     Legacy alias: ao-eap maps to ao
     Host VM and image caching features are deferred from the Windows build.
 
