@@ -312,6 +312,8 @@ def build_parser(
             "(~/.local/state/aap-demo/kubeconfig.microshift by default)."
         ),
         add_help=False,
+        # No argv token can contain NUL. Treat leading oc flags as positional too.
+        prefix_chars="\0",
         formatter_class=_Formatter,
     )
     oc_parser.add_argument("oc_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)

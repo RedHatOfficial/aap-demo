@@ -142,10 +142,21 @@ def test_branch_flag_is_gone() -> None:
         parser.parse_args(["--branch", "main", "version"])
 
 
-def test_oc_forwards_its_flags_instead_of_treating_them_as_aap_demo_options() -> None:
-    args = build_parser().parse_args(["oc", "get", "pods", "-n", "aap", "--context", "other"])
+@pytest.mark.parametrize(
+    "oc_args",
+    [
+        ["get", "pods", "-n", "aap", "--context", "other"],
+        ["-n", "aap", "get", "pods"],
+        ["--request-timeout=5s", "get", "nodes"],
+        ["--help"],
+        ["exec", "pod", "--", "echo", "--verbose"],
+    ],
+)
+def test_oc_forwards_its_flags_instead_of_treating_them_as_aap_demo_options(oc_args) -> None:
+    args = build_parser().parse_args(["--context", "demo", "oc", *oc_args])
     assert args.command == "oc"
-    assert args.oc_args == ["get", "pods", "-n", "aap", "--context", "other"]
+    assert args.context == "demo"
+    assert args.oc_args == oc_args
 
 
 def test_unknown_command_is_a_usage_error() -> None:
