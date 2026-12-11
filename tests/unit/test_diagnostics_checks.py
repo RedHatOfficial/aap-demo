@@ -103,7 +103,7 @@ def _register_healthy_cluster(
 ) -> None:
     fake_runner.ok(
         "crc status -o json",
-        stdout=f'{{"crcStatus": "Running", "diskUse": {disk_use}, "diskSize": {disk_size}}}',
+        stdout=f'{{"crcStatus": "Running", "diskUsage": {disk_use}, "diskSize": {disk_size}}}',
     )
     fake_runner.ok("kubectl cluster-info", stdout="Kubernetes control plane is running")
 
