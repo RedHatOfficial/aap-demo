@@ -9,6 +9,8 @@ bare boolean.
 from __future__ import annotations
 
 import os
+import shutil
+from pathlib import Path
 from typing import Optional
 
 import pytest
@@ -224,6 +226,8 @@ def test_crc_oc_grants_sccs_when_the_host_has_none(app_ctx, tmp_path) -> None:
     for executable in (crc, oc):
         executable.touch()
         executable.chmod(0o700)
+    resolved_oc = shutil.which("oc", path=str(bundled_bin))
+    assert resolved_oc and Path(resolved_oc) == oc
     if os.name == "nt":
         shell, output = "powershell", f'$Env:PATH = "{bundled_bin};$Env:PATH"'
     else:
@@ -231,15 +235,15 @@ def test_crc_oc_grants_sccs_when_the_host_has_none(app_ctx, tmp_path) -> None:
 
     runner = _base_runner()
     runner.ok(["crc", "oc-env", "--shell", shell], stdout=output)
-    runner.ok([str(oc), "adm", "policy", "add-scc-to-group"])
+    runner.ok([resolved_oc, "adm", "policy", "add-scc-to-group"])
     app_ctx.runner = runner
     app_ctx.env = {"PATH": str(host_bin)}
 
     ns_mod.ensure(app_ctx, NS, sleep=lambda _s: None)
 
     assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(bundled_bin)
-    assert runner.called([str(oc), "adm", "policy", "add-scc-to-group", "anyuid"])
-    assert runner.called([str(oc), "adm", "policy", "add-scc-to-group", "privileged"])
+    assert runner.called([resolved_oc, "adm", "policy", "add-scc-to-group", "anyuid"])
+    assert runner.called([resolved_oc, "adm", "policy", "add-scc-to-group", "privileged"])
 
 
 def test_crc_oc_env_is_not_consulted_when_oc_exists(app_ctx) -> None:
