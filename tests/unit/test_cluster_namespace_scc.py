@@ -8,6 +8,7 @@ bare boolean.
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 import pytest
@@ -20,9 +21,14 @@ from aap_demo.exec.runner import CompletedCommand, FakeRunner
 NS = "aap-operator"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_crc_home(app_ctx, tmp_path):
+    app_ctx.env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+
+
 def _which(*present: str):
     def which(name: str) -> Optional[str]:
-        return f"/usr/bin/{name}" if name in present else None
+        return name if name in present else None
 
     return which
 
@@ -212,17 +218,23 @@ def test_terminating_namespace_that_clears_on_its_own_is_not_force_cleared(app_c
     assert not runner.called("kubectl replace --raw")
 
 
-def test_crc_oc_is_put_on_path_when_the_host_has_none(app_ctx) -> None:
-    runner = _base_runner()
-    runner.ok("crc oc-env", stdout='export PATH="/opt/crc/bin/oc:$PATH"\n')
-    runner.fail("kubectl get clusterrolebinding")
-    runner.ok("kubectl create clusterrolebinding")
+def test_crc_bundled_client_grants_both_sccs_without_a_shell(app_ctx, tmp_path) -> None:
+    home = tmp_path / "profile with spaces"
+    oc = home / ".crc" / "bin" / "oc" / ("oc.exe" if os.name == "nt" else "oc")
+    oc.parent.mkdir(parents=True)
+    oc.touch()
+    oc.chmod(0o755)
+    app_ctx.env = {"HOME": str(home), "USERPROFILE": str(home)}
+    runner = _base_runner().ok([str(oc), "adm", "policy", "add-scc-to-group"])
     app_ctx.runner = runner
-    app_ctx.env = {"PATH": "/usr/bin"}
 
     ns_mod.ensure(app_ctx, NS, which=_which("kubectl", "crc"), sleep=lambda _s: None)
 
-    assert app_ctx.env["PATH"].startswith("/opt/crc/bin/oc:")
+    for grant in scc.SCCS:
+        assert runner.called(
+            [str(oc), "adm", "policy", "add-scc-to-group", grant, scc.group_for(NS)]
+        )
+    assert not runner.called("crc oc-env")
 
 
 def test_crc_oc_env_is_not_consulted_when_oc_exists(app_ctx) -> None:

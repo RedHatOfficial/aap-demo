@@ -9,6 +9,7 @@ pass through unchanged.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,16 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.core.paths import display_path
+from aap_demo.exec.ssh import crc_home
+
+
+def bundled_oc(env: Mapping[str, str]) -> Optional[str]:
+    """Locate CRC's native client without executing shell-specific oc-env output."""
+    name = "oc.exe" if os.name == "nt" else "oc"
+    client = crc_home(env) / ".crc" / "bin" / "oc" / name
+    if client.is_file() and os.access(client, os.X_OK):
+        return str(client.absolute())
+    return None
 
 
 def exec_oc(
@@ -37,7 +48,8 @@ def exec_oc(
             hint="Run 'aap-demo create' or 'aap-demo kubeconfig' first.",
         )
     child_env["KUBECONFIG"] = str(kubeconfig)
-    argv = ["oc", *args]
+    executable = shutil.which("oc", path=child_env.get("PATH")) or bundled_oc(child_env)
+    argv = [executable or "oc", *args]
     windows = os.name == "nt" if is_windows is None else is_windows
     if windows:
         try:

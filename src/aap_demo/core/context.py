@@ -9,9 +9,10 @@ console, the secret store, and the event emitter. ``cluster/``, ``addons/``,
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from aap_demo.core.config import Config
 from aap_demo.core.console import Console
@@ -54,15 +55,32 @@ class AppContext:
         return bool(self.config.get("core.quiet", False)) or self.console.quiet
 
     @property
-    def kubeconfig(self) -> Path:
+    def kubeconfig_files(self) -> Tuple[Path, ...]:
+        """Ordered inputs to client-go. Explicit aap-demo overrides name one file."""
         if self.kubeconfig_override is not None:
-            return self.kubeconfig_override
-        env_path = self.env.get("AAP_DEMO_KUBECONFIG") or self.env.get("KUBECONFIG")
-        if env_path:
-            return Path(env_path)
-        return self.paths.kubeconfig
+            return (self.kubeconfig_override,)
+        explicit = self.env.get("AAP_DEMO_KUBECONFIG")
+        if explicit:
+            return (Path(explicit),)
+        value = self.env.get("KUBECONFIG", "")
+        if os.name == "nt":
+            # Go's filepath.SplitList allows semicolons inside double quotes.
+            entries = [entry.replace('"', "") for entry in re.findall(r'(?:[^;"]|"[^"]*")+', value)]
+        else:
+            entries = value.split(os.pathsep)
+        return tuple(Path(entry) for entry in entries if entry) or (self.paths.kubeconfig,)
+
+    @property
+    def kubeconfig(self) -> Path:
+        """Write the local context to the highest-precedence file."""
+        return self.kubeconfig_files[0]
 
     def kube_env(self) -> Dict[str, str]:
         env = dict(self.env)
-        env["KUBECONFIG"] = str(self.kubeconfig)
+        if (
+            self.kubeconfig_override is not None
+            or env.get("AAP_DEMO_KUBECONFIG")
+            or not env.get("KUBECONFIG", "").strip(os.pathsep)
+        ):
+            env["KUBECONFIG"] = str(self.kubeconfig)
         return env

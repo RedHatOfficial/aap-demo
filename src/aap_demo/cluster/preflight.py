@@ -50,11 +50,11 @@ SERVER_JSONPATH = "jsonpath={.clusters[0].cluster.server}"
 ALL_SERVERS_JSONPATH = 'jsonpath={range .clusters[*]}{.cluster.server}{"\\n"}{end}'
 
 
-def _export(ctx: AppContext, path: Path) -> None:
+def _export(ctx: AppContext) -> None:
     """Bash's ``export KUBECONFIG=...``, for a process that cannot export."""
     inner = ctx.runner.inner if isinstance(ctx.runner, EnvRunner) else ctx.runner
-    ctx.env = {**ctx.env, "KUBECONFIG": str(path)}
-    ctx.runner = EnvRunner(inner, ctx.kube_env())
+    ctx.env = ctx.kube_env()
+    ctx.runner = EnvRunner(inner, ctx.env)
 
 
 def _refresh_from_vm(ctx: AppContext, path: Path) -> bool:
@@ -144,27 +144,30 @@ def _host_is_local(ctx: AppContext, host: str, finder: Callable[[str], Optional[
     return host in _crc_kubeconfig_hosts(ctx)
 
 
-def _context_server(ctx: AppContext, path: Path, context: Optional[str] = None) -> str:
-    argv = ["kubectl", "--kubeconfig", str(path), "config", "view"]
-    if context:
-        argv.append(f"--context={context}")
-    return ctx.runner.run([*argv, "--minify", "-o", SERVER_JSONPATH]).stdout.strip()
+def _read_config(ctx: AppContext, *args: str) -> str:
+    # --kubeconfig accepts one file. Let kubectl merge multi-file environments.
+    files = ctx.kubeconfig_files
+    select = ["--kubeconfig", str(files[0])] if len(files) == 1 else []
+    result = ctx.runner.run(["kubectl", *select, "config", *args], env=ctx.kube_env())
+    return result.stdout.strip()
 
 
-def _local_context_name(
-    ctx: AppContext, path: Path, finder: Callable[[str], Optional[str]]
-) -> Optional[str]:
-    argv = ["kubectl", "--kubeconfig", str(path), "config", "get-contexts", "-o", "name"]
-    names = ctx.runner.run(argv).stdout.split()
+def _context_server(ctx: AppContext, context: Optional[str] = None) -> str:
+    select = [f"--context={context}"] if context else []
+    return _read_config(ctx, "view", *select, "--minify", "-o", SERVER_JSONPATH)
+
+
+def _local_context_name(ctx: AppContext, finder: Callable[[str], Optional[str]]) -> Optional[str]:
+    names = _read_config(ctx, "get-contexts", "-o", "name").split()
     for name in LOCAL_CONTEXT_NAMES:
-        if name in names and _host_is_local(
-            ctx, _server_host(_context_server(ctx, path, name)), finder
-        ):
+        if name in names and _host_is_local(ctx, _server_host(_context_server(ctx, name)), finder):
             return name
     return None
 
 
-def _remote_hint(path: Path, context: str, server: str, suggestion: Optional[str]) -> str:
+def _remote_hint(
+    path: Path, context: str, server: str, suggestion: Optional[str], *, multiple: bool
+) -> str:
     quoted = shlex.quote(str(path))
     if suggestion:
         name = shlex.quote(suggestion)
@@ -174,6 +177,8 @@ def _remote_hint(path: Path, context: str, server: str, suggestion: Optional[str
             "  Or run one command with that context:\n"
             f"    aap-demo --context {name} <command>"
         )
+    elif multiple:
+        fix = "Select a local kubeconfig with aap-demo --kubeconfig <file> <command>."
     else:
         fix = (
             "This file has no local OpenShift Local context. Set it aside, then refresh it:\n"
@@ -202,17 +207,18 @@ def _reject_remote(
     """Ports ``aap_demo_reject_remote_kubeconfig``."""
     if allow_override and ctx.env.get(ALLOW_REMOTE_ENV, "") in ALLOW_REMOTE_VALUES:
         return
-    if not path.is_file() or path.stat().st_size == 0:
+    if not any(p.is_file() and p.stat().st_size for p in ctx.kubeconfig_files):
         return
-    server = _context_server(ctx, path)
+    server = _context_server(ctx)
     if not server or _host_is_local(ctx, _server_host(server), finder):
         return
-    current = ctx.runner.run(["kubectl", "--kubeconfig", str(path), "config", "current-context"])
+    current = _read_config(ctx, "current-context")
     hint = _remote_hint(
         path,
-        current.stdout.strip() or "(unknown)",
+        current or "(unknown)",
         server,
-        _local_context_name(ctx, path, finder),
+        _local_context_name(ctx, finder),
+        multiple=len(ctx.kubeconfig_files) > 1,
     )
     if not allow_override:
         hint = hint.split("  To target this API server on purpose:")[0].rstrip()
@@ -256,7 +262,7 @@ def setup_kubeconfig(
         # --kubeconfig does not exist.
         if not override.is_file():
             raise AapDemoError(f"Kubeconfig file not found: {override}")
-        _export(ctx, override)
+        _export(ctx)
         _apply_context(ctx)
         if guard:
             _reject_remote(ctx, override, finder)
@@ -264,7 +270,7 @@ def setup_kubeconfig(
 
     path = ctx.kubeconfig
     path.parent.mkdir(parents=True, exist_ok=True)
-    _export(ctx, path)
+    _export(ctx)
     _apply_context(ctx)
     if guard:
         _reject_remote(ctx, path, finder)
@@ -277,9 +283,9 @@ def setup_kubeconfig(
     # Only our managed file may be replaced. Ambient kubeconfigs can contain
     # credentials and contexts for other clusters, even when their current
     # context points at CRC.
-    owned = path == ctx.paths.kubeconfig and not path.is_symlink()
+    owned = ctx.kubeconfig_files == (ctx.paths.kubeconfig,) and not path.is_symlink()
     if not reachable and owned and _refresh_from_vm(ctx, path):
-        _export(ctx, path)
+        _export(ctx)
         _apply_context(ctx)
         if guard:
             _reject_remote(ctx, path, finder)

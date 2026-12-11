@@ -265,7 +265,7 @@ def kubeconfig(ctx: AppContext, args: argparse.Namespace) -> int:
     ctx.console.checkpoint(f"Saved to {shown}")
     ctx.console.checkpoint(f"Current context is {kubeconfig_mod.CONTEXT_NAME}")
     ctx.console.out(f"  {display_path(activated, home)}")
-    ctx.console.out(f"  KUBECONFIG={shown} oc cluster-info")
+    ctx.console.out("  aap-demo oc cluster-info")
     return 0
 
 

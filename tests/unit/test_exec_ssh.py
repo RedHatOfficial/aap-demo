@@ -42,7 +42,7 @@ def test_ssh_options_matches_bash_crc_ssh_opts(tmp_path: Path) -> None:
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        "UserKnownHostsFile=none",
         "-o",
         "LogLevel=ERROR",
         "-o",
@@ -63,7 +63,7 @@ def test_interactive_ssh_options_are_not_the_non_interactive_set(tmp_path: Path)
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        "UserKnownHostsFile=none",
     ]
 
 
@@ -124,7 +124,7 @@ def test_interactive_shell_execs_on_posix(tmp_path: Path) -> None:
     program, argv = calls[0]
     assert program == "ssh"
     # Byte-for-byte bash's ``exec ssh -p 2222 -i KEY -o StrictHostKeyChecking=no
-    # -o UserKnownHostsFile=/dev/null core@127.0.0.1`` —
+    # -o UserKnownHostsFile=none core@127.0.0.1`` —
     # notably *not* CRC_SSH_OPTS, whose BatchMode=yes would make a
     # passphrase-protected key unusable in an interactive session.
     assert argv == [
@@ -136,7 +136,7 @@ def test_interactive_shell_execs_on_posix(tmp_path: Path) -> None:
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        "UserKnownHostsFile=none",
         "core@127.0.0.1",
     ]
     assert "BatchMode=yes" not in argv

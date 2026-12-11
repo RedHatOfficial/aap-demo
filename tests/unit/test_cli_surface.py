@@ -148,6 +148,25 @@ def test_oc_forwards_its_flags_instead_of_treating_them_as_aap_demo_options() ->
     assert args.oc_args == ["get", "pods", "-n", "aap", "--context", "other"]
 
 
+def test_oc_payload_cannot_select_the_aap_config(tmp_path, monkeypatch) -> None:
+    broken = tmp_path / "oc payload.yaml"
+    broken.write_text("not: [yaml", encoding="utf-8")
+    received = []
+    from aap_demo.cli import ops
+
+    monkeypatch.setattr(ops, "oc", lambda _ctx, args: received.extend(args.oc_args) or 0)
+    payload = ["exec", "pod", "--", "command", "--config", str(broken)]
+    # The first "oc" is a global option's value, the second is the subcommand.
+    assert (
+        run(
+            ["--context", "oc", "oc", *payload],
+            env={"AAP_DEMO_DIR": str(tmp_path), "QUIET": "true"},
+        )
+        == 0
+    )
+    assert received == payload
+
+
 def test_unknown_command_is_a_usage_error() -> None:
     with pytest.raises(SystemExit) as excinfo:
         build_parser().parse_args(["nonesuch"])

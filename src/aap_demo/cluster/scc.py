@@ -23,6 +23,7 @@ from typing import Callable, List, Optional
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
+from aap_demo.exec.oc import bundled_oc
 
 #: The two SCCs, in the order bash grants them.
 #: Per ADR-012, in single-node MicroShift local development environments,
@@ -40,11 +41,11 @@ def binding_name(scc: str, namespace: str) -> str:
     return f"system:openshift:scc:{scc}:{namespace}"
 
 
-def _grant_with_oc(ctx: AppContext, namespace: str) -> List[str]:
+def _grant_with_oc(ctx: AppContext, namespace: str, executable: str) -> List[str]:
     failed: List[str] = []
     for scc in SCCS:
         result = ctx.runner.run(
-            ["oc", "adm", "policy", "add-scc-to-group", scc, group_for(namespace)]
+            [executable, "adm", "policy", "add-scc-to-group", scc, group_for(namespace)]
         )
         if result.ok:
             continue
@@ -88,8 +89,11 @@ def _failed_grants(
     which: Callable[[str], Optional[str]],
 ) -> List[str]:
     ns = namespace or ctx.namespace
-    if which("oc") is not None:
-        return _grant_with_oc(ctx, ns)
+    if which("oc"):
+        return _grant_with_oc(ctx, ns, "oc")
+    executable = bundled_oc(ctx.env) if which("crc") else None
+    if executable:
+        return _grant_with_oc(ctx, ns, executable)
     return _grant_with_kubectl(ctx, ns)
 
 
@@ -122,32 +126,6 @@ def require_namespace_sccs(
         f"Failed to grant {names} SCC to namespace {ns}",
         hint="Run the command printed above, then retry.",
     )
-
-
-def oc_env_path(
-    ctx: AppContext, *, which: Callable[[str], Optional[str]] = shutil.which
-) -> Optional[str]:
-    """Ports the ``crc oc-env`` PATH prepend in ``setup_namespace``.
-
-    Bash only reaches for CRC's bundled ``oc`` when ``oc`` is missing but
-    ``crc`` is present, and it takes the *first* directory of the first
-    ``PATH=`` line ``crc oc-env`` prints. Returned rather than exported so the
-    caller can decide how to fold it into the runner's environment — a Python
-    process has no ambient ``export`` for its children (see cluster/preflight).
-    """
-    if which("oc") is not None or which("crc") is None:
-        return None
-    result = ctx.runner.run(["crc", "oc-env"])
-    if not result.ok:
-        return None
-    for line in result.stdout.splitlines():
-        if "PATH=" not in line:
-            continue
-        _, _, rest = line.partition("PATH=")
-        candidate = rest.strip().strip('"').split(":")[0]
-        if candidate:
-            return candidate
-    return None
 
 
 def shared_binding_name(scc: str) -> str:
@@ -203,6 +181,5 @@ __all__: List[str] = [
     "require_namespace_sccs",
     "grant_present",
     "group_for",
-    "oc_env_path",
     "shared_binding_name",
 ]
