@@ -46,6 +46,39 @@ aap-demo must-gather
 `repair` is the one to try after the laptop sleeps and the site will not load. `must-gather` collects a folder
 of logs you can hand to someone else.
 
+### Could the router's DNS be the problem?
+
+If the host cannot resolve the AAP route or connect to an add-on, first get the
+actual public `*.nip.io` route from `aap-demo status` and compare the default
+resolver with Cloudflare's resolver:
+
+```bash
+nslookup <route>
+nslookup <route> 1.1.1.1
+```
+
+Use this comparison for the hostname-resolution failure. It does not apply to
+an operation that connects to a literal IP, or to `api.crc.testing`, which uses
+CRC's local DNS setup. If the default resolver fails but `1.1.1.1` returns the
+expected `127.0.0.1` address, and you administer that home or office network,
+save the existing router settings before testing a change to `1.1.1.1`. Renew
+the computer's network connection and retry the operation. This is a network
+troubleshooting step, not a required `aap-demo` setting; it was the workaround
+reported in [issue #413](https://github.com/RedHatOfficial/aap-demo/issues/413).
+
+If the host resolves the route but the affected workload cannot resolve the
+failing name, check the cluster next. `aap-demo diagnose` includes a CoreDNS
+pod health check that counts Running pods in `openshift-dns`; it does not prove
+that a particular workload can resolve a name. Run a lookup from that workload
+to test its DNS path:
+
+```bash
+kubectl exec -n <namespace> <pod> -- getent hosts <failing-name>
+```
+
+If the image does not include `getent`, use its available DNS lookup tool, such
+as `nslookup`, instead.
+
 ## Remove AAP, or remove everything
 
 ```bash
