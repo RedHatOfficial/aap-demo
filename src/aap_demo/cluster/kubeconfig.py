@@ -139,8 +139,9 @@ def _preserve_windows_acl(temporary: Path, destination: Path) -> None:
     """Keep the destination DACL across ``os.replace`` on Windows."""
     if os.name != "nt":
         return
-    advapi32 = ctypes.windll.advapi32
-    kernel32 = ctypes.windll.kernel32
+    windows_dll = getattr(ctypes, "windll")
+    advapi32 = windows_dll.advapi32
+    kernel32 = windows_dll.kernel32
     dacl_security_information = 0x00000004
     security_descriptor = ctypes.c_void_p()
     dacl = ctypes.c_void_p()
