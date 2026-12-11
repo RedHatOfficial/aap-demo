@@ -20,7 +20,7 @@ MAP_GROUPS=false
 
 usage() {
   cat <<'EOF'
-Usage: aap-demo keycloak configure [--target aap|ao|all] [--map-groups] [--apply]
+Usage: aap-demo-v1 keycloak configure [--target aap|ao|all] [--map-groups] [--apply]
 
 Configure local Keycloak OIDC consumers. Dry-run is default.
 --apply       Create or update consumer configuration

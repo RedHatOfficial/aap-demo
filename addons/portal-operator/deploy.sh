@@ -725,7 +725,7 @@ require_amd64_cluster() {
   echo "✓ Cluster architecture: $cluster_arch"
   [ "$cluster_arch" = amd64 ] || {
     echo "❌ Automation Portal Operator currently supports amd64 only; detected $cluster_arch" >&2
-    echo "   Use 'aap-demo enable portal' for the ARM64-compatible Helm portal path." >&2
+    echo "   Use 'aap-demo-v1 enable portal' for the ARM64-compatible Helm portal path." >&2
     exit 1
   }
 }

@@ -333,7 +333,7 @@ function Test-AapPortalLocalArchitecture {
 
   if ($isLocalArm) {
     Write-Host '  Local machine is ARM (Apple Silicon) — cluster is x86_64'
-    Write-Host '  Deploy to an ARM cluster (e.g. CRC on Apple Silicon) with: aap-demo enable portal'
+    Write-Host '  Deploy to an ARM cluster (e.g. CRC on Apple Silicon) with: aap-demo-v1 enable portal'
     Write-Host ''
   }
 }
@@ -701,7 +701,7 @@ function Get-AapPortalRegistryCredentials {
 
   throw @"
 Registry credentials not found in pull secret.
-Save your Red Hat pull secret to $($Script:AapDemoConfigDir)\pull-secret.txt and run 'aap-demo deploy' before 'aap-demo enable portal'.
+Save your Red Hat pull secret to $($Script:AapDemoConfigDir)\pull-secret.txt and run 'aap-demo deploy' before 'aap-demo-v1 enable portal'.
 "@
 }
 
@@ -1284,14 +1284,14 @@ function Test-AapPortalAapHostUrl {
   if ($aapHostUrl -match '\.svc') {
     Write-Host "  ERROR Portal is configured with in-cluster AAP URL: $aapHostUrl" -ForegroundColor Red
     Write-Host '  Browser OAuth redirects require the external AAP route hostname.'
-    Write-Host '  Re-run: aap-demo enable portal'
+    Write-Host '  Re-run: aap-demo-v1 enable portal'
     return $false
   }
 
   if ($Script:AapPortalState.IsMicroshift -and $aapHostUrl -match '^https://') {
     Write-Host "  ERROR Portal AAP URL uses HTTPS on MicroShift: $aapHostUrl" -ForegroundColor Red
     Write-Host '  In-cluster OAuth token exchange requires http://<aap-route> on CRC/MicroShift.'
-    Write-Host '  Re-run: aap-demo enable portal'
+    Write-Host '  Re-run: aap-demo-v1 enable portal'
     return $false
   }
 
@@ -1409,13 +1409,13 @@ function Test-AapPortalOAuthClient {
     if ($resolveResult.ExitCode -eq 0 -and $resolveResult.Output.Trim()) {
       Write-Host "  Pod DNS for ${aapRoute}: $($resolveResult.Output.Trim())"
     }
-    Write-Host '  Host alias may still be rolling out — re-run: aap-demo enable portal'
+    Write-Host '  Host alias may still be rolling out — re-run: aap-demo-v1 enable portal'
     return $false
   }
 
   if ($httpCode -eq '401') {
     Write-Host '  ERROR OAuth client credentials rejected by AAP (invalid_client)' -ForegroundColor Red
-    Write-Host '  Re-run: aap-demo enable portal'
+    Write-Host '  Re-run: aap-demo-v1 enable portal'
     return $false
   }
 
@@ -1444,8 +1444,8 @@ function Show-AapPortalSuccess {
   Write-Host '3. Authenticate with AAP credentials (admin / <aap-admin-password>)'
   Write-Host '4. Browse AAP job templates in the catalog'
   Write-Host ''
-  Write-Host 'Check status: aap-demo status portal'
-  Write-Host 'Disable: aap-demo disable portal'
+  Write-Host 'Check status: aap-demo-v1 status'
+  Write-Host 'Disable: aap-demo-v1 disable portal'
   Write-Host ''
 
   $adminPassword = Get-AapAdminPassword -Namespace $Namespace

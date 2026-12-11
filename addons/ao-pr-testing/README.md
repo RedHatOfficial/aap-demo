@@ -40,7 +40,7 @@ old disk-percentage workflow or any unrelated AO demo workflow.
 ## Enable
 
     aap-demo enable ao
-    aap-demo enable ao-pr-testing
+    aap-demo-v1 enable ao-pr-testing
 
 The addon works with an already-running AO deployment and an available AI
 provider/model. The provider defaults to Ollama running on this machine
@@ -71,7 +71,7 @@ build:
 
     AO_PR_TESTING_EE_NAME=my-plaibook-ee \\
     AO_PR_TESTING_EE_IMAGE=quay.io/example/plaibook-ee:latest \\
-    aap-demo enable ao-pr-testing
+    aap-demo-v1 enable ao-pr-testing
 
 The addon pins one plaibook release, `0.1.35` by default, and uses both halves
 of it: the upstream `ghcr.io/aknochow/plaibook-ee:0.1.35` image and the plaibook
@@ -82,7 +82,7 @@ not build or publish a replacement EE.
 
 To use another release, set `AO_PR_TESTING_PLAIBOOK_RELEASE`:
 
-    AO_PR_TESTING_PLAIBOOK_RELEASE=0.1.36 aap-demo enable ao-pr-testing
+    AO_PR_TESTING_PLAIBOOK_RELEASE=0.1.36 aap-demo-v1 enable ao-pr-testing
 
 The bridge project and Job Template can also be overridden. The bridge project
 contains the playbook that fetches plaibook; the source variables select the
@@ -94,7 +94,7 @@ plaibook repository and branch:
     AO_PR_TESTING_PLAIBOOK_SOURCE_URL=https://github.com/aknochow/ansible-plaibook.git \\
     AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH=v0.1.35 \\
     AO_PR_TESTING_PLAIBOOK_JOB_TEMPLATE_NAME='example | PR Review' \\
-    aap-demo enable ao-pr-testing
+    aap-demo-v1 enable ao-pr-testing
 
 Change the release, not the image or the source alone. `review.yml` calls
 modules from the collections in the image, so a source that does not match the
@@ -126,7 +126,7 @@ variable below are absent. Create the token for `RedHatOfficial/aap-demo` with
 Read-only`. The token is stored with mode 600. A different token can be
 supplied explicitly:
 
-    AO_PR_TESTING_GITHUB_TOKEN='github_pat_...' aap-demo enable ao-pr-testing
+    AO_PR_TESTING_GITHUB_TOKEN='github_pat_...' aap-demo-v1 enable ao-pr-testing
 
 The addon stores the prompted value only in the local mode-600 file and in an
 addon-owned AAP custom credential, then passes it to the playbook as the
@@ -212,7 +212,7 @@ sandbox, or run-scoped summary, the workflow reports the validation as blocked.
 
 ## Disable
 
-    aap-demo disable ao-pr-testing
+    aap-demo-v1 disable ao-pr-testing
 
 This removes the addon-owned AO workflow, OpenShift MCP integration, any
 legacy GitHub MCP resources from older addon versions, MCP Helm release,

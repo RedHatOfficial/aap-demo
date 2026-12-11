@@ -1,6 +1,9 @@
 # AAP Demo Environment Comparison
 
-A comparison of the infrastructure backends supported by aap-demo.
+The Python CLI creates a CRC MicroShift cluster on macOS, Linux, and Windows.
+See [First deploy](guides/first-deploy.md) for the supported commands and [Add-ons](guides/addons.md)
+for the installer catalog. The tables below compare infrastructure designs, including the proposed
+Linux MINC backend. Only the CRC backend is implemented. See [ADR-003](adr/003-infrastructure-backend-selection.md).
 
 ## Executive Summary
 
@@ -31,15 +34,14 @@ Red Hat-maintained VM running MicroShift (single-node OpenShift API subset).
 - ~10 system pods, fast boot
 
 ```bash
-aap-demo create                    # Creates CRC MicroShift cluster
-aap-demo deploy 2.6             # Deploy latest release
-aap-demo deploy aap-demo            # Deploy from source
-aap-demo enable console            # Add OpenShift Console
+aap-demo create                       # Create a CRC MicroShift cluster
+aap-demo deploy --channel stable-2.6  # Install AAP 2.6
+aap-demo addon list                   # Show available add-ons
 ```
 
 ## CRC OpenShift (Full Platform)
 
-Full OpenShift Container Platform running in a CRC VM. Selected during `aap-demo create` when choosing the OpenShift preset.
+Full OpenShift Container Platform running in a CRC VM. The Python create workflow targets MicroShift.
 
 | Resource | Minimum | Recommended |
 |----------|---------|-------------|
@@ -86,10 +88,7 @@ MicroShift running directly in a Podman container. Linux only — no VM overhead
 - Shared Podman storage with CRI-O (no registry networking issues)
 - Linux only (macOS/Windows developers should use CRC)
 
-```bash
-AAP_DEMO_INFRA=minc aap-demo create
-aap-demo deploy
-```
+MINC has no installer in this repository.
 
 ## Performance Comparison
 
@@ -107,7 +106,7 @@ aap-demo deploy
 | OpenShift Routes | Yes | Yes | Yes |
 | SCCs | Yes | Yes | Yes |
 | OLM | Installed by aap-demo | Built-in | Installed by aap-demo |
-| OpenShift Console | Via addon | Built-in | Via addon |
+| OpenShift Console | No console add-on | Built-in | Proposed |
 | OperatorHub | No | Yes | No |
 | DevSpaces | No | Yes | No |
 | LVMS Storage | Yes | Yes | No (local-path) |
@@ -127,18 +126,7 @@ aap-demo deploy
 | aap-demo from source | CRC MicroShift or MINC |
 | latest release testing | CRC MicroShift |
 
-## Switching Between Backends
+## Creating a local environment
 
-```bash
-# Check current backend
-aap-demo status
-
-# Switch to a different backend (requires destroy + create)
-aap-demo destroy
-echo "INFRA=minc" > ~/.aap-demo/config    # or INFRA=crc
-aap-demo create
-aap-demo deploy
-```
-
-The CRC preset (MicroShift vs OpenShift) is selected during `aap-demo create` and saved to `~/.aap-demo/config` as
-`CRC_PRESET=microshift` or `CRC_PRESET=openshift`.
+Follow [First deploy](guides/first-deploy.md) for CRC MicroShift. Use
+[Choose a version](guides/choose-a-version.md) to select the AAP version.

@@ -2,6 +2,9 @@
 
 Automatically attaches a Red Hat subscription to Ansible Automation Platform (AAP) using Red Hat developer account credentials.
 
+For the Python CLI, run `aap-demo deploy --auto-attach-subscription`. It uses the OS credential store.
+See [Subscription](../../docs/guides/subscription.md). The instructions below describe the legacy Bash installer.
+
 ## Overview
 
 This addon eliminates the manual step of logging into AAP UI and registering a subscription (Settings → Subscription).
@@ -14,7 +17,7 @@ developer subscription.
 - **Secure Credential Storage**: Saves credentials locally with chmod 600 permissions
 - **Multiple Input Methods**: Supports environment variables, credential files, or interactive prompts
 - **Non-Blocking**: Warns on failure but doesn't break AAP deployment
-- **Auto-Enabled**: Runs automatically after `aap-demo deploy` via addon-wire.sh integration
+- **Auto-Enabled**: Runs automatically after `aap-demo-v1 deploy` via addon-wire.sh integration
 
 ## How It Works
 
@@ -31,7 +34,7 @@ developer subscription.
 
 ## Prerequisites
 
-- AAP deployed via `aap-demo deploy`
+- AAP deployed via `aap-demo-v1 deploy`
 - Red Hat developer account (free at [developers.redhat.com/register](https://developers.redhat.com/register))
 - Tools: `kubectl`, `curl`, `jq` (already required by aap-demo)
 
@@ -39,10 +42,10 @@ developer subscription.
 
 ### Automatic (Recommended)
 
-The addon runs automatically after `aap-demo deploy`:
+The addon runs automatically after `aap-demo-v1 deploy`:
 
 ```bash
-aap-demo deploy
+aap-demo-v1 deploy
 # ... AAP deploys ...
 # Subscription prompt appears:
 #   Red Hat username (email): your-email@example.com
@@ -52,10 +55,10 @@ aap-demo deploy
 
 ### Manual Trigger
 
-To attach a subscription to an already-deployed AAP:
+From the repository root in Bash (Git Bash on Windows), attach to an already-deployed AAP:
 
 ```bash
-aap-demo enable subscription-attach
+bash ./addons/subscription-attach/deploy.sh
 ```
 
 ### Environment Variables
@@ -67,7 +70,7 @@ export REDHAT_SUBSCRIPTION_USERNAME="your-email@example.com"
 read -r -s -p "Red Hat password: " REDHAT_SUBSCRIPTION_PASSWORD
 export REDHAT_SUBSCRIPTION_PASSWORD
 echo
-aap-demo deploy
+aap-demo-v1 deploy
 ```
 
 ### Choose Subscription Interactively
@@ -76,7 +79,7 @@ If you have multiple AAP subscriptions and want to choose which one to attach:
 
 ```bash
 export SUBSCRIPTION_INTERACTIVE=true
-aap-demo deploy
+aap-demo-v1 deploy
 
 # You'll see:
 # Available Red Hat Ansible Automation Platform subscriptions:
@@ -95,7 +98,7 @@ otherwise, it uses the first valid AAP subscription.
 For CI/CD pipelines, use QUIET mode to skip prompts:
 
 ```bash
-QUIET=true aap-demo deploy
+QUIET=true aap-demo-v1 deploy
 # Skips subscription attachment if credentials not provided
 ```
 
@@ -124,7 +127,7 @@ password: your-password
 ```bash
 # Use a custom credentials file location
 export REDHAT_SUBSCRIPTION_CREDENTIALS_FILE="/path/to/custom/credentials.yml"
-aap-demo deploy
+aap-demo-v1 deploy
 ```
 
 ## Subscription Management

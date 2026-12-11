@@ -10,8 +10,25 @@ resource: https://github.com/RedHatOfficial/aap-demo
 
 # Add-ons
 
-Add-ons are optional extras on top of AAP: monitoring, a self-service portal, demo job
-templates, a local model, and practice machines.
+Use `aap-demo addon list` to see which command installs each add-on. Use
+`aap-demo addon info NAME` for its enable, removal, and status instructions.
+Both commands work before you create a cluster.
+
+| Installer | Add-ons | Example |
+| --- | --- | --- |
+| Python | AO, APME EAP, Fleet, Keycloak, local-cache, MCP Server, monitoring, OPA | `aap-demo enable ao` |
+| Bash installer bundled with Python | EDA Playground, Product Demos, its base and individual domains | `aap-demo enable product-demos` |
+| Legacy CLI | AO PR testing, Helm portal, operator portal, Private Automation Hub remote setup | `aap-demo-v1 enable portal` |
+| Standalone Bash script in a checkout | In-cluster registry | `bash ./addons/registry/deploy.sh` from the repository root |
+| Python deployment | OLM, optional developer subscription | `aap-demo deploy` installs OLM. Choose `aap-demo deploy --auto-attach-subscription` for the subscription. |
+
+On Windows the Python commands run in PowerShell. Bundled installers use Git for Windows and
+their listed command-line tools. Run standalone Bash scripts from Git Bash. APME enablement
+requires WSL2. The operator portal requires an AMD64 cluster. See
+[the older command](older-command.md) for the legacy launcher on each OS.
+
+`aap-demo status` shows the cluster and enabled add-ons. Monitoring and APME also have
+individual reports. `aap-demo enable` lists the public choices for the Python command.
 
 ## APME Early Access portal
 
@@ -134,7 +151,7 @@ The cluster still wants about 8 processors and 24 GB of memory. Demo jobs add wo
 ## EDA Playground (experimental)
 
 `aap-demo enable eda-playground` runs the existing Bash deployment backend
-through the Python addon framework. It needs `bash`, `curl`, `jq`, `kubectl`,
+through the Python addon framework. It needs `bash`, `curl`, `jq`, `kubectl`, `base64`,
 and a running AAP demo cluster with Gateway and OpenShift Routes.
 
 ```bash
@@ -148,7 +165,7 @@ mutable tags require the explicit `EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true`
 override for disposable testing. This addon is not supported for production use.
 The live smoke test waits for the browser check by default; use
 `AAP_DEMO_LIVE_NONINTERACTIVE=true` for unattended validation, which reports
-OAuth as unverified.
+OAuth as unverified. See the [EDA Playground guide](../../addons/eda-playground/README.md) for configuration and testing.
 
 When the manual check is complete, remove the addon:
 
@@ -241,7 +258,7 @@ To reinstall AO, run `aap-demo enable ao --force`. To remove it:
 
 ```bash
 aap-demo disable ao
-AO_PURGE_DATA=1 aap-demo disable ao   # also remove its database and saved admin password
+aap-demo disable ao --purge-data   # also remove its database and saved admin password
 ```
 
 `disable ao` leaves `mcp-server` installed. Disable it by name.
@@ -262,56 +279,3 @@ aap-demo disable local-cache        # clear and remove the enabled setting
 The cache is stored per configured CRC preset under `~/.aap-demo/local-cache/`. See the
 [local-cache README](../../addons/local-cache/README.md) and [ADR-021](../adr/021-local-cache-addon.md)
 for the cache format, catalog pinning, and rewrite behavior.
-
-## Everything else
-
-Portal and the other extras are not in the new command yet.
-Asking the new command for one of them stops with a short error, and your cluster is left as it was.
-
-Use [the older command](older-command.md) for those. For example, after you have renamed it:
-
-```bash
-aap-demo-v1 enable portal
-```
-
-Each of those extras will move to the new command on its own. Until a page says otherwise, the older command
-is the way to install them. Nothing you already run with the older command is being removed in this release candidate.
-
-### EDA Playground (experimental)
-
-Use the legacy Bash command on macOS or Linux. You need a running AAP demo
-cluster, a working `kubectl` connection, AAP Gateway, and OpenShift Routes.
-The Python command and native Windows support are deferred.
-
-```bash
-aap-demo-v1 enable eda-playground
-kubectl get route eda-playground -n eda-playground
-```
-
-If the Bash command still has the `aap-demo` name, use that name instead of
-`aap-demo-v1`. Open the Route in a browser and finish AAP OAuth login manually.
-When the manual check is complete, remove the addon:
-
-```bash
-aap-demo-v1 disable eda-playground
-```
-
-The disposable-cluster smoke test waits for this browser check by default:
-
-```bash
-AAP_DEMO_RUN_LIVE_TESTS=true bash test/test-eda-playground-live.sh
-```
-
-For unattended validation, add `AAP_DEMO_LIVE_NONINTERACTIVE=true`. The harness
-then skips the wait and clearly reports OAuth as unverified.
-
-The addon creates the Gateway OAuth application and removes its owned
-application and namespace during cleanup. Retry disable if cleanup reports an
-error.
-
-The image is experimental and hosted in a maintainer's personal GHCR namespace.
-Set `EDA_PLAYGROUND_IMAGE` to a reviewed immutable digest; mutable tags require
-the explicit `EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true` override for disposable
-testing. This addon is not supported for production use. See the
-[addon README](../../addons/eda-playground/README.md) for configuration and
-limitations.

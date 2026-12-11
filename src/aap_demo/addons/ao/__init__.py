@@ -70,7 +70,15 @@ class AoAddon:
         if running is not None:
             self._adopt(ctx, aap_ns, host=host, cnpg=cnpg, running=running)
         else:
-            self._install(ctx, aap_ns, host=host, cnpg=cnpg, force=force, pull_secret=pull_secret)
+            self._install(
+                ctx,
+                aap_ns,
+                host=host,
+                cnpg=cnpg,
+                force=force,
+                pull_secret=pull_secret,
+                refresh=bool(getattr(args, "refresh_catalog", False)),
+            )
         self._connect(ctx, aap_ns, fleet_host=fleet_host)
         _record(ctx)
         ctx.console.success("Automation Orchestrator enabled")
@@ -102,7 +110,15 @@ class AoAddon:
             )
 
     def _install(
-        self, ctx: AppContext, aap_ns: str, *, host: str, cnpg: str, force: bool, pull_secret: str
+        self,
+        ctx: AppContext,
+        aap_ns: str,
+        *,
+        host: str,
+        cnpg: str,
+        force: bool,
+        pull_secret: str,
+        refresh: bool = False,
     ) -> None:
         ctx.console.info("Creating namespace and SCC grants...")
         kubectl.run(ctx.runner, "create", "namespace", NAMESPACE)
@@ -116,7 +132,9 @@ class AoAddon:
 
         ctx.console.info("Checking AAP redhat-operators catalog (for index and fallback image)...")
         catalog.require_aap_catalog(ctx)
-        state = catalog.Catalog(refresh=str(ctx.env.get("AO_REFRESH_CATALOG") or "") != "")
+        state = catalog.Catalog(
+            refresh=refresh or str(ctx.env.get("AO_REFRESH_CATALOG") or "") != ""
+        )
         catalog.ensure(ctx, state, sleep=self.sleep)
         if not catalog.package_in_catalog(ctx, NAMESPACE) and not catalog.try_fallback(
             ctx, state, sleep=self.sleep
@@ -186,10 +204,12 @@ class AoAddon:
     # -- disable ----------------------------------------------------------------
 
     def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
-        del args
         aap_ns = ctx.namespace
         ctx.console.info("Removing Automation Orchestrator...")
-        if str(ctx.env.get("AO_PURGE_DATA") or "") not in ("", "0"):
+        if getattr(args, "purge_data", False) or str(ctx.env.get("AO_PURGE_DATA") or "") not in (
+            "",
+            "0",
+        ):
             ctx.console.info("Purging retained AO database and credentials...")
             admin.forget(ctx)
             kubectl.run(

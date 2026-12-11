@@ -5,12 +5,19 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import pytest
+
 from aap_demo.addons import get, names, needs_cluster
 from aap_demo.addons.shell import scripts_root
 
 
+@pytest.fixture(autouse=True)
+def _stub_installer_bash(monkeypatch):
+    monkeypatch.setattr("aap_demo.addons.shell._installer_bash", lambda env: "bash")
+
+
 def _deploy() -> str:
-    return str(scripts_root() / "eda-playground" / "deploy.sh")
+    return (scripts_root() / "eda-playground" / "deploy.sh").as_posix()
 
 
 def test_eda_playground_is_a_public_legacy_addon() -> None:
@@ -39,7 +46,10 @@ def test_enable_uses_python_state_and_does_not_run_product_demo_wiring(
     assert call.argv == ("bash", _deploy())
     assert call.env["KUBECONFIG"] == str(app_ctx.kubeconfig)
     assert call.env["NAMESPACE"] == "aap-operator"
-    assert call.env["EDA_PLAYGROUND_STATE_DIR"] == str(app_ctx.paths.state_dir / "eda-playground")
+    assert (
+        call.env["EDA_PLAYGROUND_STATE_DIR"]
+        == (app_ctx.paths.state_dir / "eda-playground").as_posix()
+    )
     assert app_ctx.config.get("addons.enabled") == ["eda-playground"]
     assert len(app_ctx.runner.calls) == 1
 

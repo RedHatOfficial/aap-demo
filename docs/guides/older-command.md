@@ -16,55 +16,65 @@ sources:
 
 # The older command
 
-Some jobs still belong to the original bash command: the self-service portal, Automation Orchestrator,
-and a handful of others. That command keeps working. Use it for those jobs, and use the new command for
-create, deploy, day-to-day cluster care, and product demos (`aap-demo enable product-demos`).
+Use `aap-demo addon info NAME` to find the installer. Automation Orchestrator uses
+`aap-demo enable ao`. Its separate PR-testing extension uses `aap-demo-v1 enable ao-pr-testing`.
+The Helm portal, operator portal, and Private Automation Hub remote setup also use the older CLI.
 
-## Install it from a checkout
+## macOS and Linux
+
+From a checkout, you can run the older CLI directly alongside the Python command:
 
 ```bash
 git clone https://github.com/RedHatOfficial/aap-demo.git
 cd aap-demo
-./install.sh
+./aap-demo.sh enable portal
 ```
 
-`./install.sh` links `~/.local/bin/aap-demo` to `aap-demo.sh`.
-
-The pull secret for this command goes here:
+To use the short name from any directory, create a link while in the checkout.
+Keep the checkout in place and make sure `~/.local/bin` is on your PATH.
 
 ```bash
-mkdir -p ~/.aap-demo
-cp ~/Downloads/pull-secret.txt ~/.aap-demo/pull-secret.txt
+mkdir -p ~/.local/bin
+ln -s "$PWD/aap-demo.sh" ~/.local/bin/aap-demo-v1
+aap-demo-v1 help
 ```
 
-Its kubeconfig is `~/.aap-demo/kubeconfig.microshift`. Unlike the new command, that file is not copied into
-`~/.kube/config`. Updating this command is `git pull` and `./install.sh` again.
+If you previously installed the Bash CLI as `aap-demo`, follow the
+[install guide](install.md#if-an-older-aap-demo-is-already-on-this-computer).
 
-## Use both commands
+## Windows PowerShell
 
-Rename the bash command so the new one can have the `aap-demo` name:
+Install Git for Windows. From the repository root, run the Windows installer. Open a new
+PowerShell window to pick up the launchers. The Python CLI is `aap-demo`. The
+`aap-demo-v1.cmd` launcher runs the repository's PowerShell wrapper and Git Bash.
 
-```bash
-mv ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
-pipx install aap-demo
+```powershell
+.\powershell\install.ps1
 ```
 
-Then:
-
-```bash
-aap-demo deploy
+```powershell
+aap-demo addon info portal
 aap-demo-v1 enable portal
 ```
 
-If you would rather call the script directly, `./aap-demo.sh` in a checkout is the same program.
+You can also invoke `.\powershell\aap-demo.ps1 enable portal` directly from a checkout.
+See [Windows setup](../../powershell/README.md) for prerequisites.
 
-## Fleet on the older command
+## Using both commands on the same cluster
 
-`aap-demo-v1 enable fleet` still builds virtual machines with QEMU. The new command's Fleet is different:
-those machines are pods inside the cluster. Pass `--backend kube-native` on the bash command only when you
-mean the new kind.
+The older command uses `~/.aap-demo` for its settings and looks there for
+`pull-secret.txt` and `kubeconfig.microshift`. You can select an existing local
+login explicitly, for example:
 
-## What we are not doing
+```bash
+aap-demo-v1 --kubeconfig ~/.local/state/aap-demo/kubeconfig.microshift enable portal
+```
 
-We are not turning the older command off, and we are not listing features as deprecated. When a feature
-moves, its own page will say the new way to run it.
+Use the path shown by `aap-demo kubeconfig` if you configured a different location.
+To remove a Helm portal installed with the older CLI, run `aap-demo-v1 disable portal`.
+Use `aap-demo-v1 status` for its deployment report.
+
+## Fleet
+
+`aap-demo enable fleet` creates practice machines as pods. On macOS and Linux,
+the older CLI also supports host QEMU machines through `aap-demo-v1 enable fleet`.

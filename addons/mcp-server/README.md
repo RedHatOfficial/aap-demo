@@ -76,11 +76,11 @@ On CRC, AAP/AO routes use `apps.crc.testing` while an older MCP route may still 
 `*.apps.127.0.0.1.nip.io`. CoreDNS only rewrote `crc.testing`, so AO pods resolved
 nip.io to `127.0.0.1` and could not reach MCP.
 
-`aap-demo start` / `aap-demo wire` now rewrite both domains to the ingress router.
+`aap-demo start` / `aap-demo-v1 wire` now rewrite both domains to the ingress router.
 Then re-run:
 
 ```bash
-aap-demo wire
+aap-demo-v1 wire
 ```
 
 ## Removal

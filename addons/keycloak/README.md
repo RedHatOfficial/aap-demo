@@ -5,9 +5,9 @@ Local OIDC provider for testing AAP 2.6 and Automation Orchestrator authenticati
 ```bash
 aap-demo enable keycloak
 aap-demo disable keycloak
-aap-demo keycloak configure --target all
-aap-demo keycloak configure --target all --apply
-aap-demo keycloak configure --target all --map-groups --apply
+aap-demo-v1 keycloak configure --target all
+aap-demo-v1 keycloak configure --target all --apply
+aap-demo-v1 keycloak configure --target all --map-groups --apply
 ```
 
 Addon creates namespace `aap-demo-keycloak`, Route `keycloak.<cluster-domain>`, realm

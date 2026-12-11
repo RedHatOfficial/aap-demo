@@ -50,7 +50,7 @@ if [ ! -f "$GALAXY_TOKEN_FILE" ]; then
   echo "     echo \"YOUR_OFFLINE_TOKEN\" > ~/.aap-demo/galaxy-token"
   echo "     chmod 600 ~/.aap-demo/galaxy-token"
   echo ""
-  echo "  5. Re-run: aap-demo enable setup-pah"
+  echo "  5. Re-run: aap-demo-v1 enable setup-pah"
   echo ""
   echo "Documentation: docs/collection-authentication.md"
   exit 0

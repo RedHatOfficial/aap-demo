@@ -41,25 +41,25 @@ if (-not $version.Success -or $version.Stdout -notmatch '(?i)aap-demo') {
 $blocked = Invoke-AapNativeProcess -FilePath $pwsh -ArgumentList @(
   '-NoProfile', '-NonInteractive', '-File', $wrapper, 'enable', 'apme-eap'
 )
-if ($blocked.Success -or $blocked.Output -notmatch 'not available through the Windows wrapper') {
+if ($blocked.Success -or $blocked.Output -notmatch 'aap-demo enable apme-eap') {
   throw 'PowerShell wrapper did not enforce the Windows addon policy'
 }
 $blockedWithGlobalFlag = Invoke-AapNativeProcess -FilePath $pwsh -ArgumentList @(
   '-NoProfile', '-NonInteractive', '-File', $wrapper, '--force', 'enable', 'apme-eap'
 )
-if ($blockedWithGlobalFlag.Success -or $blockedWithGlobalFlag.Output -notmatch 'not available through the Windows wrapper') {
+if ($blockedWithGlobalFlag.Success -or $blockedWithGlobalFlag.Output -notmatch 'aap-demo enable apme-eap') {
   throw 'PowerShell wrapper did not enforce the addon policy when global flags precede the command'
 }
 $blockedFleet = Invoke-AapNativeProcess -FilePath $pwsh -ArgumentList @(
   '-NoProfile', '-NonInteractive', '-File', $wrapper, 'fleet', 'list'
 )
-if ($blockedFleet.Success -or $blockedFleet.Output -notmatch 'not available through the Windows wrapper') {
+if ($blockedFleet.Success -or $blockedFleet.Output -notmatch 'aap-demo fleet list') {
   throw 'PowerShell wrapper did not block the Fleet command'
 }
 $blockedCache = Invoke-AapNativeProcess -FilePath $pwsh -ArgumentList @(
   '-NoProfile', '-NonInteractive', '-File', $wrapper, 'enable', 'local-cache'
 )
-if ($blockedCache.Success -or $blockedCache.Output -notmatch 'not available through the Windows wrapper') {
+if ($blockedCache.Success -or $blockedCache.Output -notmatch 'aap-demo enable local-cache') {
   throw 'PowerShell wrapper did not block the local-cache addon'
 }
 $help = Invoke-AapNativeProcess -FilePath $pwsh -ArgumentList @(

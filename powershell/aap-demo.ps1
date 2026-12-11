@@ -56,12 +56,16 @@ function Assert-AapWindowsAddonPolicy {
   }
   if ($commandIndex -lt 0) { return }
   if ($CliArguments[$commandIndex].ToLowerInvariant() -eq 'fleet') {
-    throw "Addon 'fleet' is not available through the Windows wrapper. Use the supported Bash/Linux workflow for this addon."
+    throw "Use 'aap-demo fleet --help' for the in-cluster Fleet commands on Windows (for example, aap-demo fleet list). Host QEMU Fleet requires Linux or macOS."
   }
   if ($commandIndex + 1 -ge $CliArguments.Count) { return }
   $addon = $CliArguments[$commandIndex + 1].ToLowerInvariant()
   if ($WindowsBlockedAddons -contains $addon) {
-    throw "Addon '$addon' is not available through the Windows wrapper. Use the supported Bash/Linux workflow for this addon."
+    if ($addon -in @('apme', 'apme-eap')) {
+      if ($CliArguments[$commandIndex] -eq 'disable') { throw "Use aap-demo disable apme-eap in the Python CLI." }
+      throw "Use 'aap-demo enable apme-eap' in WSL2 to install APME. Use 'aap-demo addon info apme-eap' for its commands."
+    }
+    throw "Use the Python CLI for this add-on: aap-demo $($CliArguments[$commandIndex]) $addon"
   }
 }
 

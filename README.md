@@ -73,6 +73,9 @@ Tomorrow, `aap-demo start` turns the cluster on and `aap-demo stop` turns it
 off. [Daily use](docs/guides/daily-use.md) covers later days, including a page
 that will not load.
 
+To see which command installs an optional add-on, run `aap-demo addon list`.
+For example, `aap-demo addon info ao` shows how to install Automation Orchestrator.
+
 ## Guides
 
 | I want to… | Read this |

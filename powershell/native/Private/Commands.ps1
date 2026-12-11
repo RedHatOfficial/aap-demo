@@ -106,7 +106,7 @@ function Invoke-AapDemoWire {
 
   if (-not $Quiet) {
     Write-Host ''
-    Write-Host 'aap-demo wire - Applying addon integrations...' -ForegroundColor Cyan
+    Write-Host 'aap-demo-v1 wire - Applying addon integrations...' -ForegroundColor Cyan
     Write-Host ''
   }
   Invoke-AapAoWire -Quiet:$Quiet

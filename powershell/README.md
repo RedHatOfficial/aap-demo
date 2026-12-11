@@ -1,9 +1,8 @@
 # aap-demo on Windows (PowerShell)
 
-Install and run [aap-demo](../README.md) on Windows using PowerShell. Core lifecycle
-commands enter through PowerShell, which delegates execution to the repository's
-Git Bash CLI. Bash remains the single implementation for cluster lifecycle,
-addons, wiring, and cleanup so Windows follows the current cross-platform behavior.
+The Windows installer sets up two commands. Use `aap-demo` in PowerShell for the Python CLI.
+Use `aap-demo-v1` for commands that need the legacy Git Bash launcher. To look up an add-on,
+run `aap-demo addon info NAME`. See the [add-on guide](../docs/guides/addons.md) for Windows prerequisites.
 
 ## Requirements
 
@@ -32,7 +31,7 @@ cd aap-demo
 ### 2. Copy pull secret
 
 Download from the [Red Hat console](https://console.redhat.com/openshift/install/pull-secret),
-then copy it into place:
+then copy it into place for the legacy launcher:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.aap-demo" | Out-Null
@@ -47,93 +46,40 @@ Adjust the source path if your browser saved the file elsewhere or under a diffe
 .\powershell\install.ps1
 ```
 
-Open a **new** PowerShell window when install finishes, then:
+Open a new PowerShell window and check both launchers:
 
 ```powershell
-aap-demo help
+aap-demo --help
+aap-demo-v1 help
 ```
 
-The installer registers `aap-demo.cmd` in `%USERPROFILE%\.local\bin`. The
-command shim invokes the repository wrapper with `ExecutionPolicy Bypass`, so
-the command remains usable when the machine policy blocks `.ps1` scripts. If a
-previous install left a stale `aap-demo.ps1`, rerun the installer with:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\install.ps1
-```
-
-Before `deploy`, `redeploy`, or `enable ao`, the Windows preflight checks for
-`jq` and a working Python runtime. Missing tools are installed with winget. To
-install them manually:
-
-```powershell
-winget install --id jqlang.jq -e --source winget
-winget install --id Python.Python.3.12 -e --source winget
-```
-
-Python is used by the AAP demo provisioning and AO workflow import steps. If
-the install cannot complete, the command stops with the same commands so the
-demo content is not silently skipped.
+The installer installs the Python CLI with pipx and puts the `aap-demo-v1.cmd` shim
+in `%USERPROFILE%\.local\bin`. The shim runs the legacy repository wrapper through Git Bash.
 
 ## Quick start
 
+Follow the [installation guide](../docs/guides/install.md) to install the Python CLI
+and the [quick start](../README.md) for the Python pull-secret path and deployment settings.
+
 ```powershell
-aap-demo create        # Create OpenShift Local cluster (~10–20 min first time)
-aap-demo deploy        # Deploy AAP 2.7 (~5–15 min)
-aap-demo status        # Routes, credentials, pod counts
+aap-demo create
+aap-demo deploy
+aap-demo status
+aap-demo addon list
 ```
-
-`aap-demo create` asks for CPUs, memory, disk size, and persistent-volume size.
-Those values are saved to `%USERPROFILE%\.aap-demo\config`. Change the disk
-later with `aap-demo storage`. An existing VM keeps its current disk until
-`aap-demo destroy` and `aap-demo create`.
-
-After deploy, open the AAP route from `aap-demo status`. If your browser shows a
-certificate warning, trust the ingress CA from an elevated PowerShell — see
-[Ingress CA and browser TLS](#ingress-ca-and-browser-tls) below.
 
 ## Commands
 
-All commands run in PowerShell. Run `aap-demo help` for the full list.
+| Task | PowerShell command |
+| --- | --- |
+| Install Automation Orchestrator using Python | `aap-demo enable ao` |
+| Install Product Demos using the bundled Git Bash script | `aap-demo enable product-demos` |
+| Install or remove the Helm portal using the legacy launcher | `aap-demo-v1 enable portal` or `aap-demo-v1 disable portal` |
+| Repair certificate trust with the legacy launcher | `aap-demo-v1 trust-ca` |
+| Learn how to run the APME installer inside WSL2 | `aap-demo addon info apme-eap` |
 
-| Command                        | Description                                                        |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `aap-demo create`              | Create OpenShift Local cluster (NFS, CoreDNS, OLM, metrics-server) |
-| `aap-demo storage`             | Show or change the VM disk and persistent-volume size              |
-| `aap-demo storage 160 100`     | Set a 160GB disk and a 100GB persistent-volume pool                |
-| `aap-demo deploy`              | Deploy AAP 2.7 operator and instance via OLM                       |
-| `aap-demo deploy -Force`       | Deploy even if an AAP CR already exists                            |
-| `aap-demo redeploy`            | Clean namespace and redeploy AAP                                   |
-| `aap-demo redeploy-all`        | Destroy cluster and full redeploy                                  |
-| `aap-demo clean`               | Remove AAP deployment                                              |
-| `aap-demo destroy`             | Delete CRC cluster (`--reset` clears saved preset)                 |
-| `aap-demo stop`                | Stop CRC cluster                                                   |
-| `aap-demo start`               | Start CRC and refresh MicroShift DNS                               |
-| `aap-demo trust-ca`            | Repair ingress certificate trust without repairing cluster           |
-| `aap-demo status`              | Cluster health, namespaces, routes, admin password                 |
-| `aap-demo diagnose`            | Environment health checks                                          |
-| `aap-demo watch`               | Monitor AAP deployment until Successful                            |
-| `aap-demo idle true` / `false` | Scale AAP down/up                                                  |
-| `aap-demo kubeconfig`          | Sync kubeconfig (context: `aap-demo`)                              |
-| `aap-demo ssh`                 | SSH into CRC VM                                                    |
-| `aap-demo enable` / `disable`  | Enable or disable addons                                           |
-| `aap-demo wire`                | Apply addon integrations after deployment                          |
-| `aap-demo must-gather`         | Collect diagnostic bundle                                          |
-| `aap-demo redhat-status`       | Check Red Hat registry status                                      |
-| `aap-demo config`              | Show or set `~/.aap-demo/config` values                            |
-| `aap-demo update`              | `git pull` and reinstall launcher                                  |
-| `aap-demo help`                | Show command help                                                  |
-
-Available non-fleet addons are `mcp-server`, `portal`, `portal-operator`,
-`setup-pah`, `ao` (alias `ao-eap`), `product-demos`, and `opa`. AO's `ollama`
-provider uses Ollama running on this machine
-([ADR-046](../docs/adr/046-ao-host-ollama.md)); `aap-demo disable ollama` removes
-the in-cluster Ollama of earlier releases.
-Product Demos is exposed as one aggregate deployment on Windows. Fleet and
-`local-cache` are deferred from the Windows build. These commands are delegated
-to the same Bash addon
-scripts used on Linux and macOS. APME, Fleet, and the legacy Product Demo
-domain aliases remain unavailable through the Windows wrapper.
+See the [command reference](../docs/reference/commands.md) for the Python CLI.
+The remaining sections cover the legacy Windows wrapper.
 
 ## Environment variables
 
@@ -168,7 +114,7 @@ Example:
 ```powershell
 $env:CRC_MEMORY = 20480
 $env:NAMESPACE = 'aap-operator'
-aap-demo create
+aap-demo-v1 create
 ```
 
 ### AO and credential ownership
@@ -184,7 +130,7 @@ line. The Bash writer uses a temporary file and restrictive permissions before
 replacement.
 
 The public Windows launcher delegates `setup-pah` to Git Bash; Git Bash prints
-help showing the supported `aap-demo enable setup-pah` command. That workflow
+help showing the supported `aap-demo-v1 enable setup-pah` command. That workflow
 reads an existing `GALAXY_TOKEN_FILE` and `PAH_CONFIG_FILE`; it does not write
 a PAH config file but applies restrictive file permissions before reading either
 credential file. The module-level native PowerShell collection helper protects
@@ -193,13 +139,13 @@ protection cannot be applied. Set
 `GALAXY_TOKEN_FILE` or `PAH_CONFIG_FILE` to use an existing supported location;
 the path must support Windows ACLs.
 
-`aap-demo start` restores the CRC kubeconfig, refreshes the MicroShift DNS
-configuration, and restores the saved ingress CA environment. `aap-demo trust-ca`
+`aap-demo-v1 start` restores the CRC kubeconfig, refreshes the MicroShift DNS
+configuration, and restores the saved ingress CA environment. `aap-demo-v1 trust-ca`
 runs the targeted ingress trust repair without invoking cluster repair; after the
 Git Bash command succeeds, the Windows wrapper imports the CA into the browser
 trust store and reports a warning if that import cannot be completed.
 
-For `aap-demo enable portal`, `REGISTRY_USERNAME` and `REGISTRY_PASSWORD` may
+For `aap-demo-v1 enable portal`, `REGISTRY_USERNAME` and `REGISTRY_PASSWORD` may
 be supplied as process environment variables; the wrapper forwards them only to
 that portal deployment.
 
@@ -221,7 +167,7 @@ cd path\to\aap-demo
 .\powershell\install.ps1 -Uninstall
 ```
 
-To remove the cluster: `aap-demo destroy`
+To remove the cluster: `aap-demo-v1 destroy`
 
 ## Troubleshooting
 
@@ -273,7 +219,7 @@ is trusted on Windows.
 #### To trust the CA for Chrome/Edge
 
 1. Right-click PowerShell → **Run as administrator**
-2. Run `aap-demo deploy`
+2. Run `aap-demo-v1 deploy`
 
 `deploy` fetches the ingress CA from the CRC VM, saves a copy to
 `%USERPROFILE%\.aap-demo\crc-ingress-ca.crt`, and imports it into **Local
@@ -288,16 +234,16 @@ Skip automatic import:
 
 ```powershell
 $env:AAP_DEMO_TRUST_CA = 'false'
-aap-demo deploy
+aap-demo-v1 deploy
 ```
 
 #### Chrome or Edge still shows a red certificate banner
 
-1. Confirm you ran `aap-demo deploy` from an **elevated** PowerShell. You should
+1. Confirm you ran `aap-demo-v1 deploy` from an **elevated** PowerShell. You should
    see: `Ingress CA trusted (Windows system certificate store)`.
 2. **Fully quit** the browser (taskbar icon → Exit, or close every window).
    Reloading a tab is not enough — the trust store is read at startup.
-3. Open the AAP URL from `aap-demo status` again.
+3. Open the AAP URL from `aap-demo-v1 status` again.
 
 If you opened the route **before** the CA was trusted, clear cached security
 state for the nip.io domain:
@@ -341,7 +287,7 @@ Root Certification Authorities.
 #### After cluster recreate
 
 Destroying and recreating the cluster issues a new ingress CA. Run
-`aap-demo deploy` from an elevated PowerShell again to replace the saved cert and
+`aap-demo-v1 deploy` from an elevated PowerShell again to replace the saved cert and
 refresh the system certificate store.
 
 ### PowerShell vs PowerShell 7
@@ -358,17 +304,17 @@ Then run commands with `pwsh` instead of `powershell`.
 ## How it works
 
 ```
-aap-demo (launcher in ~/.local/bin)
-  └── aap-demo.cmd (policy-safe command shim)
+aap-demo-v1 (launcher in ~/.local/bin)
+  └── aap-demo-v1.cmd (policy-safe command shim)
         └── powershell/aap-demo.ps1
-              └── powershell/native/AapDemo.psm1  (all commands)
-              └── native process runner → oc/kubectl/helm/python/ansible
+              └── powershell/native/AapDemo.psm1
+              └── Git Bash → aap-demo.sh
 ```
 
 ## Updating
 
 ```powershell
-aap-demo update
+aap-demo-v1 update
 ```
 
 Or manually:

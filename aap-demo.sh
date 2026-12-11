@@ -210,6 +210,28 @@ for arg in "$@"; do
         *) COMMAND="$arg" ;;
       esac
       ;;
+    registry | olm | subscription-attach)
+      case "$arg:$COMMAND" in
+        registry:disable) echo "From the repository root in Bash, run: bash ./addons/registry/deploy.sh --delete" >&2 ;;
+        registry:enable) echo "From the repository root in Bash, run: bash ./addons/registry/deploy.sh" >&2 ;;
+        olm:enable) echo "OLM is installed with AAP. Run: aap-demo deploy" >&2 ;;
+        subscription-attach:enable) echo "Run: aap-demo deploy --auto-attach-subscription" >&2 ;;
+        *) echo "Run 'aap-demo addon info $arg' with the Python CLI." >&2 ;;
+      esac
+      exit 1
+      ;;
+    monitoring | prometheus)
+      if [ "$COMMAND" = "enable" ] || [ "$COMMAND" = "disable" ]; then
+        echo "Monitoring uses the Python CLI. Run: aap-demo $COMMAND monitoring" >&2
+      else
+        echo "Run 'aap-demo addon info monitoring' with the Python CLI." >&2
+      fi
+      exit 1
+      ;;
+    addon)
+      echo "For add-on commands and installers, run 'aap-demo addon list' with the Python CLI." >&2
+      exit 1
+      ;;
     fleet)
       # fleet is both a command and an addon name. enable/disable must keep it
       # as an addon; otherwise the token overwrites the command.
@@ -593,7 +615,8 @@ show_welcome() {
   cat <<EOF
 aap-demo - Deploy AAP $AAP_VERSION to OpenShift Local
 
-Usage: aap-demo [options] <command>
+Legacy Bash CLI (aap-demo-v1). For the Python add-on catalog, run: aap-demo addon list
+Usage: aap-demo-v1 [options] <command>
 
 Cluster
   create            Create the OpenShift Local cluster
@@ -621,11 +644,11 @@ Addons
   fleet             Manage fleet node VMs
 
 Examples
-  aap-demo create
-  aap-demo deploy
-  aap-demo status
+  aap-demo-v1 create
+  aap-demo-v1 deploy
+  aap-demo-v1 status
 
-Run 'aap-demo help' for the full command reference.
+Run 'aap-demo-v1 help' for the full command reference.
 EOF
 }
 
@@ -633,10 +656,12 @@ show_help() {
   cat <<EOF
 aap-demo - Deploy AAP $AAP_VERSION to OpenShift Local
 
-Usage: aap-demo [options] <command>
+Legacy Bash CLI (aap-demo-v1). For the Python add-on catalog, run: aap-demo addon list
+Usage: aap-demo-v1 [options] <command>
 
 Cluster
   create            Create the OpenShift Local cluster
+  storage [DISK_GB] [PV_GB]  Show or set disk and persistent-volume size
   start             Start a stopped cluster (re-applies CoreDNS config)
   stop              Stop the cluster
   ssh               SSH into the cluster node
@@ -655,23 +680,6 @@ AAP
   clean             Remove the AAP deployment
   redeploy          Clean and redeploy AAP
   wire              Re-run addon wiring
-
-COMMANDS:
-    create          Create OpenShift Local cluster
-                    Interactive runs also ask for disk and persistent-volume size
-    storage [DISK_GB] [PV_GB]
-                    Show or change the OpenShift Local disk and persistent-volume pool
-                    Disk must be at least 31GB and the PV pool at least 15GB
-                    Example: aap-demo storage 160 100
-    destroy [--reset] [--skip-cache] Delete local cluster (--reset also clears config)
-    stop            Stop local cluster gracefully
-    start           Start stopped cluster (re-applies CoreDNS config)
-    ssh             SSH into cluster node
-    repair          Repair cluster after crash
-    trust-ca        Repair ingress certificate trust only
-    setup           Run setup only (storage, coredns)
-    kubeconfig      Extract and merge kubeconfig
-    redeploy-all    Destroy cluster and redeploy fresh
 
 ENVIRONMENT:
     AAP_VERSION=2.6|2.7  AAP version to deploy (default: 2.7)
@@ -692,20 +700,6 @@ ENVIRONMENT:
                         Download CentOS Stream 9 GenericCloud for this architecture
     FLEET_IMAGE_SHA256  SHA256 to require before accepting a downloaded QCOW2
 
-EXAMPLES:
-    aap-demo create                              # Create OpenShift Local cluster
-    aap-demo storage                             # Show disk and persistent-volume size
-    aap-demo storage 160 100                     # Set a 160GB disk and 100GB PV pool
-    aap-demo deploy                              # Deploy AAP $AAP_VERSION
-    aap-demo enable fleet                            # Enable QEMU fleet and bring in a QCOW2
-    FLEET_DOWNLOAD_IMAGE=true aap-demo enable fleet  # Download CentOS Stream 9 without prompting
-    aap-demo fleet add 3 --image ~/rhel9.qcow2       # Create 3 managed VMs from a local image
-    aap-demo fleet list                          # Show running fleet nodes
-    aap-demo status                              # Show cluster and AAP status
-    aap-demo stop                                # Stop cluster
-    aap-demo start                               # Start stopped cluster
-    aap-demo ssh                                 # SSH into cluster node
-    aap-demo enable setup-pah                    # Configure Private Automation Hub remotes
 Health
   diagnose          Check environment health
   must-gather       Collect AAP and cluster diagnostics
@@ -716,12 +710,11 @@ Addons
   disable           Disable an addon
   fleet             Manage fleet node VMs
   keycloak          Configure Keycloak OIDC for AAP and AO
-  eda-playground    EDA Playground for testing event-driven integrations
 
 Other
   config            Configure aap-demo settings
   update            Pull latest code and reinstall
-  v2 [args...]      Run the Python v2 CLI (for example: aap-demo v2 deploy)
+  v2 [args...]      Run the Python v2 CLI (for example: aap-demo-v1 v2 deploy)
   version           Show version and build timestamp
   help              Show this help
 
@@ -774,11 +767,13 @@ EOF
   cat <<EOF
 
 Examples
-  aap-demo create
-  aap-demo deploy
-  aap-demo status
-  aap-demo enable portal
-  aap-demo idle true
+  aap-demo-v1 create
+  aap-demo-v1 deploy
+  aap-demo-v1 status
+  aap-demo-v1 enable portal
+  aap-demo-v1 storage 160 100
+  aap-demo-v1 fleet add 3 --image ~/rhel9.qcow2
+  aap-demo-v1 idle true
 
 Requirements
   - OpenShift Local — https://console.redhat.com/openshift/create/local
@@ -1155,7 +1150,7 @@ cmd_storage() {
   source "${SCRIPT_DIR}/includes/crc-storage.sh"
 
   if [ "$#" -gt 2 ]; then
-    printf "Usage: aap-demo storage [DISK_GB] [PV_GB]\n" >&2
+    printf "Usage: aap-demo-v1 storage [DISK_GB] [PV_GB]\n" >&2
     exit 1
   fi
 
@@ -1181,7 +1176,7 @@ cmd_storage() {
       CRC_PV_SIZE="$requested_pv"
     fi
     if ! aap_demo_validate_crc_storage "$CRC_DISK" "$CRC_PV_SIZE"; then
-      printf 'Usage: aap-demo storage DISK_GB [PV_GB]\n' >&2
+      printf 'Usage: aap-demo-v1 storage DISK_GB [PV_GB]\n' >&2
       exit 1
     fi
   fi
@@ -2729,7 +2724,7 @@ cmd_deploy() {
   if ! KUBECONFIG="${KUBECONFIG:-$(aap_demo_resolve_kubeconfig)}" bash "${SCRIPT_DIR}/addons/olm/deploy.sh"; then
     printf "\n\033[1;31mERROR: OLM installation failed\033[0m\n"
     printf "OLM is required for AAP deployments. Please fix OLM before continuing.\n"
-    printf "Try: \033[1maap-demo enable olm\033[0m\n\n"
+    printf "Try: \033[1maap-demo deploy\033[0m\n\n"
     exit 1
   fi
 
@@ -3871,7 +3866,7 @@ cmd_keycloak() {
     configure) bash "${SCRIPT_DIR}/addons/keycloak/configure.sh" "$@" ;;
     help | -h | --help) bash "${SCRIPT_DIR}/addons/keycloak/configure.sh" --help ;;
     *)
-      echo "Usage: aap-demo keycloak configure [--target aap|ao|all] [--map-groups] [--apply]" >&2
+      echo "Usage: aap-demo-v1 keycloak configure [--target aap|ao|all] [--map-groups] [--apply]" >&2
       return 1
       ;;
   esac
@@ -4018,6 +4013,11 @@ if [ "$COMMAND" = "enable" ]; then
   done
 fi
 
+if [ "$COMMAND" = "disable" ] && [ "${EXTRA_ARGS[0]:-}" = "setup-pah" ]; then
+  _err "Manage the configured PAH remotes in Automation Hub."
+  exit 2
+fi
+
 case "$COMMAND" in
   help | --help | -h | config | update | version | v2 | "" | destroy | status | storage)
     # These commands don't need cluster access
@@ -4079,7 +4079,7 @@ case "$COMMAND" in
     cmd_setup
     ;;
   setup-pah)
-    echo "setup-pah is now an addon. Run: aap-demo enable setup-pah"
+    echo "setup-pah is now an addon. Run: aap-demo-v1 enable setup-pah"
     ;;
   watch)
     watch_aap

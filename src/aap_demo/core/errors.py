@@ -90,7 +90,7 @@ class NotImplementedYetError(AapDemoError):
     def __init__(self, command: str) -> None:
         super().__init__(
             f"'{command}' is not yet implemented.",
-            hint="Use aap-demo-v1 for this command.",
+            hint="Run aap-demo --help to see available commands.",
         )
         self.command = command
 

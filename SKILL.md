@@ -259,7 +259,7 @@ session, use the standalone ao-pr-testing addon. It requires AO but is not
 part of the core AO addon:
 
 ```bash
-aap-demo enable ao-pr-testing
+aap-demo-v1 enable ao-pr-testing
 addons/ao-pr-testing/run-pr.sh owner/repository <pull-request-number> [head-sha]
 addons/ao-pr-testing/register-codex.sh
 ```

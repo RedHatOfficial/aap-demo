@@ -1,0 +1,2 @@
+# Bash and Git Bash execute these files directly, including on Windows.
+*.sh text eol=lf

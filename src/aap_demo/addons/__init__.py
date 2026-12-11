@@ -1,11 +1,4 @@
-"""Addon registry: one table of every addon the Python command can enable.
-
-``fleet``, ``monitoring``, ``opa``, ``ao`` and ``mcp-server`` are native Python.
-Product demos and EDA Playground run their bundled bash installers
-(``kind == "legacy"``). ``ollama`` only removes the in-cluster Ollama of earlier
-releases (ADR-046). Any other name is an error that points at the older
-command. See ADR-040.
-"""
+"""Add-on handlers, aliases, and command guidance for each supported installer."""
 
 from __future__ import annotations
 
@@ -61,7 +54,29 @@ _REGISTRY: Dict[str, Addon] = {
     _AO.name: _AO,
 }
 
-_ALIASES = {"prometheus": _MONITORING.name}
+_ALIASES = {"prometheus": _MONITORING.name, "ao-eap": _AO.name}
+
+# These add-ons still require the v1 CLI.
+_LEGACY_CLI = ("ao-pr-testing", "portal", "portal-operator", "setup-pah")
+# These directories have deploy.sh, but the v1 CLI does not accept their names.
+_OTHER_ROUTES = {
+    "registry": (
+        "Standalone Bash script",
+        "bash ./addons/registry/deploy.sh",
+        "bash ./addons/registry/deploy.sh --delete",
+    ),
+    "olm": (
+        "Part of deploy",
+        "aap-demo deploy",
+        "The Python deployment manages OLM with the cluster.",
+    ),
+    "subscription-attach": (
+        "Part of deploy",
+        "aap-demo deploy --auto-attach-subscription",
+        "Manage the attached subscription in AAP Settings.",
+    ),
+}
+
 
 #: How to run the bash command next to this one, for addons not ported yet.
 OLDER_COMMAND_GUIDE = (
@@ -81,27 +96,88 @@ def needs_cluster(name: Optional[str]) -> bool:
     return bool(addon and addon.needs_cluster)
 
 
-@overload
-def get(name: Literal["fleet"]) -> FleetAddon: ...
+def catalog_names() -> list:
+    """Include individually callable domains, cleanup actions and older installers."""
+    return sorted((*_REGISTRY, *_LEGACY_CLI, *_OTHER_ROUTES))
+
+
+def addon_info(name: str) -> Dict[str, str]:
+    """Describe the actual installer and the commands a user can run."""
+    name = _ALIASES.get(name, name)
+    status = "aap-demo status"
+    if name in _REGISTRY:
+        addon = _REGISTRY[name]
+        installer = "Python" if addon.kind == "native" else "Bundled Bash"
+        enable = f"aap-demo enable {name}"
+        disable = f"aap-demo disable {name}"
+        if name == "ollama":
+            installer, enable = (
+                "Host Ollama",
+                "Start Ollama on the host, then run aap-demo enable ao.",
+            )
+        if hasattr(addon, "status"):
+            status += f" {name}"
+    elif name in _LEGACY_CLI:
+        installer, enable = "Legacy CLI", f"aap-demo-v1 enable {name}"
+        disable = (
+            "PAH remotes are managed in Automation Hub."
+            if name == "setup-pah"
+            else f"aap-demo-v1 disable {name}"
+        )
+        status = "aap-demo-v1 status"
+    elif name in _OTHER_ROUTES:
+        installer, enable, disable = _OTHER_ROUTES[name]
+    else:
+        raise AddonError(
+            f"Unknown addon {name!r}", hint="Run aap-demo addon list to see the available names."
+        )
+    info = {
+        "name": name,
+        "installer": installer,
+        "enable": enable,
+        "disable": disable,
+        "status": status,
+    }
+    aliases = [alias for alias, target in _ALIASES.items() if target == name]
+    if aliases:
+        info["aliases"] = ", ".join(aliases)
+    if name == "apme-eap":
+        info["note"] = "On Windows, run enable inside WSL2 with access to the cluster."
+    elif installer == "Bundled Bash":
+        info["note"] = (
+            "On Windows, install Git for Windows and run the Python command in PowerShell."
+        )
+    elif installer == "Legacy CLI":
+        info["note"] = f"Set up the legacy launcher: {OLDER_COMMAND_GUIDE}"
+    elif name == "registry":
+        info["note"] = "Run the script from the repository root in Bash (Git Bash on Windows)."
+    return info
 
 
 @overload
-def get(name: str) -> Addon: ...
+def get(name: Literal["fleet"], *, action: str = "enable") -> FleetAddon: ...
 
 
-def get(name: str) -> Addon:
+@overload
+def get(name: str, *, action: str = "enable") -> Addon: ...
+
+
+def get(name: str, *, action: str = "enable") -> Addon:
     name = _ALIASES.get(name, name)
     addon = _REGISTRY.get(name)
     if addon is not None:
+        if action == "status" and not hasattr(addon, "status"):
+            raise AddonError(
+                f"{addon.name} uses the general status report.", hint="Run aap-demo status."
+            )
         return addon
-    available = ", ".join(names())
-    raise AddonError(
-        f"unknown addon {name!r}; implemented addons: {available}",
-        hint=(
-            f"The older bash command still installs it: aap-demo-v1 enable {name}. "
-            f"To set that command up, see {OLDER_COMMAND_GUIDE}"
-        ),
-    )
+    info = addon_info(name)
+    hint = info[action]
+    if name == "registry" and action != "status":
+        hint += "\n" + info["note"]
+    if name in _LEGACY_CLI:
+        hint += "\n" + info["note"]
+    raise AddonError(f"{name} uses a different command for {action}.", hint=hint)
 
 
 def registry() -> Dict[str, Addon]:

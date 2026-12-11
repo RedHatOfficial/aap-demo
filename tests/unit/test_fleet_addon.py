@@ -398,7 +398,7 @@ def test_fleet_parser_accepts_the_kubernetes_native_backend() -> None:
 
 
 def test_enable_portal_is_an_addon_error(app_ctx) -> None:
-    with pytest.raises(AddonError, match="fleet"):
+    with pytest.raises(AddonError, match="portal uses a different command"):
         addons_cli.enable(app_ctx, argparse.Namespace(addon="portal"))
     assert app_ctx.runner.calls == []
 
