@@ -153,6 +153,18 @@ def test_version_lists_loaded_plugins(
     assert "plugin:   hello (demo-plugin 1.2.3)" in capsys.readouterr().out
 
 
+def test_a_plugin_whose_attributes_raise_is_skipped(installed: List[_EntryPoint]) -> None:
+    class _Hostile:
+        def __getattr__(self, name: str) -> Any:
+            raise RuntimeError(f"no {name}")
+
+    installed.append(_EntryPoint("hostile", _Hostile()))
+    installed.append(_EntryPoint("hello", _plugin()))
+    names = _choices()
+    assert "hostile" not in names and "hello" in names
+    assert "could not be inspected: RuntimeError" in plugins.skipped[0].reason
+
+
 def test_broken_distribution_metadata_is_tolerated(installed: List[_EntryPoint]) -> None:
     class _BrokenDist:
         @property

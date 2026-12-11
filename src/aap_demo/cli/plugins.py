@@ -128,12 +128,17 @@ def register_plugins(
         except Exception as exc:  # noqa: BLE001 - any import error disables only this plugin
             skip(f"could not be loaded: {type(exc).__name__}: {exc}")
             continue
-        api = getattr(plugin, "AAP_DEMO_PLUGIN_API", None)
-        if api not in SUPPORTED_API:
+        try:
+            api = getattr(plugin, "AAP_DEMO_PLUGIN_API", None)
+            register = getattr(plugin, "register", None)
+            supported_api = api in SUPPORTED_API
+        except Exception as exc:  # noqa: BLE001 - a broken plugin object must not break aap-demo
+            skip(f"could not be inspected: {type(exc).__name__}: {exc}")
+            continue
+        if not supported_api:
             supported = ", ".join(str(v) for v in SUPPORTED_API)
             skip(f"uses plugin API {api!r}; this aap-demo supports {supported}")
             continue
-        register = getattr(plugin, "register", None)
         if not callable(register):
             skip("has no register(add) function")
             continue
