@@ -16,7 +16,7 @@ Those are the defaults. Smaller sizes are in [Settings](../reference/settings.md
 ## What to install first
 
 - [OpenShift Local](https://console.redhat.com/openshift/create/local) (the `crc` command)
-- `kubectl`
+- [`kubectl` on your PATH](install.md#install-kubectl-if-it-is-missing)
 - On Linux: `libvirt-daemon`, `libvirt-daemon-driver-storage`, and `qemu-kvm`
 
 On Linux, if `create` says the CRC daemon socket is missing, start it:
