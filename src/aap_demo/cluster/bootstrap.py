@@ -341,14 +341,13 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
             hint="Try manually: aap-demo ssh",
         )
     ctx.console.progress("Restarting MicroShift with the nip.io domain")
-    ssh_mod.exec_remote(
-        ctx.runner,
-        key,
-        "bash",
-        "-c",
-        "systemctl stop microshift; rm -rf /var/lib/microshift; systemctl start microshift",
-        sudo=True,
+    # MicroShift reconciles the router certificate for the new domain on restart.
+    # Its datastore and API signing CA must survive for CRC and existing clients.
+    restarted = ssh_mod.exec_remote(
+        ctx.runner, key, "systemctl", "restart", "microshift", sudo=True
     )
+    if not restarted.ok:
+        raise AapDemoError("Could not restart MicroShift with the nip.io domain")
     ctx.console.step("Waiting for the MicroShift API")
     remote = "kubectl --kubeconfig /var/lib/microshift/resources/kubeadmin/kubeconfig cluster-info"
     for _attempt in range(API_ATTEMPTS):
