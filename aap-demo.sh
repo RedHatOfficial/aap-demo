@@ -662,6 +662,7 @@ Usage: aap-demo-v1 [options] <command>
 Cluster
   create            Create the OpenShift Local cluster
   storage [DISK_GB] [PV_GB]  Show or set disk and persistent-volume size
+                    Disk must be at least 31GB. The PV pool must be at least 15GB and smaller than the disk.
   start             Start a stopped cluster (re-applies CoreDNS config)
   stop              Stop the cluster
   ssh               SSH into the cluster node

@@ -27,6 +27,7 @@ _CERT = "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----"
 
 @pytest.fixture(autouse=True)
 def _tools(monkeypatch, fake_runner) -> None:
+    monkeypatch.setattr("aap_demo.addons.shell._installer_bash", lambda env: "bash")
     monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda name: f"/usr/bin/{name}")
     fake_runner.ok("kubectl get ansiblemcpservers.mcpserver.ansible.com")
     fake_runner.ok(
@@ -99,7 +100,7 @@ def host_checks(monkeypatch) -> list:
 
 
 def _deploy(name: str) -> str:
-    return str(scripts_root() / name / "deploy.sh")
+    return (scripts_root() / name / "deploy.sh").as_posix()
 
 
 def _ran(app_ctx) -> list:
