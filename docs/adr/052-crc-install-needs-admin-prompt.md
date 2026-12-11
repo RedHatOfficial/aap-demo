@@ -151,7 +151,7 @@ After the installer:
 
 ### Unpack the MSI without installing it (`msiexec /a`)
 
-#380 does this. It needs no administrator rights and gets past "did not contain a crc binary". It was
+PR #380 does this. It needs no administrator rights and gets past "did not contain a crc binary". It was
 rejected because the unpacked `crc.exe` lacks the `crc-users` group, the admin helper service, and the
 daemon task, and would talk to the older CRC's daemon still running from Program Files. `create` would fail
 later, in a less obvious place.
