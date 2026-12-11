@@ -35,8 +35,8 @@ class Clock:
 
 
 def _which(*present: str):
-    def which(name: str) -> Optional[str]:
-        return f"/usr/bin/{name}" if name in present else None
+    def which(name: str, **_kwargs) -> Optional[str]:
+        return name if name in present else None
 
     return which
 
