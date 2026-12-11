@@ -70,6 +70,35 @@ jobs:
         # cluster and no network are required.
         run: python -m pytest tests/unit -q
 
+      - name: Test native OpenShift clients with isolated kubeconfigs
+        shell: bash
+        env:
+          AAP_DEMO_TEST_NATIVE_CLIENTS: '1'
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64) client=linux; digest=dfced2e340669b455ce7ad7a4536b976dbe9ebc0552eb50b0b16b434f12c3622 ;;
+            Windows/X64) client=windows; digest=79fdd46474243628024c39936d8b6b8d5b4903be0c24c5750aa8799195aeebab ;;
+            macOS/ARM64) client=mac-arm64; digest=f9b4d8f1efefbdf2a2b5c1caf614854f0df29af4a1c6cc583ac28bd3b9e40da2 ;;
+            macOS/X64) client=mac; digest=43325e763b97c468a5b659f005f01ad7932e1415656002fd58ab0fdd9d493357 ;;
+            *) exit 1 ;;
+          esac
+          ext=tar.gz
+          if [[ "$client" == windows ]]; then ext=zip; fi
+          archive="openshift-client-$client-4.22.13.$ext"
+          mkdir -p "$RUNNER_TEMP/crc-clients"
+          pushd "$RUNNER_TEMP/crc-clients"
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/4.22.13/$archive"
+          python -c 'import hashlib, pathlib, sys; sys.exit(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2])' "$archive" "$digest"
+          if [[ "$client" == windows ]]; then
+            python -m zipfile -e "$archive" .
+          else
+            tar -xzf "$archive" oc kubectl
+          fi
+          export PATH="$PWD:$PATH"
+          popd
+          python -m pytest tests/system/test_crc_clients.py -q
+
       - name: Test the native subscription credential store
         if: runner.os != 'Linux'
         env:

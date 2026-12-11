@@ -472,7 +472,7 @@ class ApmeEapAddon:
             )
             env = ctx.kube_env()
             env["PATH"] = os.pathsep.join((str(ansible_python.parent), env.get("PATH", os.defpath)))
-            env["K8S_AUTH_KUBECONFIG"] = str(ctx.kubeconfig)
+            env["K8S_AUTH_KUBECONFIG"] = env["KUBECONFIG"]
             with tempfile.TemporaryDirectory(prefix="aap-demo-apme-eap-ansible-") as ansible_tmp:
                 env["ANSIBLE_LOCAL_TEMP"] = ansible_tmp
                 env["ANSIBLE_REMOTE_TEMP"] = ansible_tmp

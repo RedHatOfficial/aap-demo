@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from aap_demo.core.errors import AapDemoError
-from aap_demo.exec.runner import CompletedCommand, FakeRunner
+from aap_demo.exec.runner import CompletedCommand, FakeRunner, SubprocessRunner
 from aap_demo.infra import crc as infra_crc
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "crc"
@@ -23,7 +27,9 @@ def _load(name: str) -> str:
     [
         ("Darwin", False, True),
         ("Darwin", True, False),
+        ("Linux", True, False),
         ("Linux", False, False),
+        ("Windows", True, False),
         ("Windows", False, False),
     ],
 )
@@ -39,6 +45,33 @@ def test_start_vm_keeps_noninteractive_macos_vm_in_its_own_session(
     assert kwargs["detach"] is detached
     assert kwargs["timeout"] == 600
     assert result is app_ctx.runner.run.return_value
+
+
+def test_start_streams_a_native_child_and_returns_its_status(app_ctx, monkeypatch, tmp_path):
+    # Substitute the VM command at the executable boundary. Popen, its session
+    # options, output streaming and the child's exit status are all real.
+    popen = subprocess.Popen
+    child = (
+        "import json, os, sys; "
+        "print(json.dumps([sys.argv[1:], os.getsid(0) if hasattr(os, 'getsid') else None])); "
+        "sys.exit(17)"
+    )
+
+    def launch(argv, **kwargs):
+        assert argv[:2] == ["crc", "start"]
+        return popen([sys.executable, "-c", child, *argv[2:]], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    app_ctx.runner = SubprocessRunner()
+    secret = str(tmp_path / "pull secret with spaces.json")
+    result = infra_crc.start_vm(app_ctx, "-p", secret, timeout=10)
+
+    assert result.returncode == 17
+    arguments, session = json.loads(result.stdout)
+    assert arguments == ["-p", secret]
+    if os.name == "posix":
+        detached = sys.platform == "darwin" and not os.isatty(0)
+        assert (session != os.getsid(0)) == detached
 
 
 def test_get_state_running_from_real_crc_json(fake_runner: FakeRunner) -> None:

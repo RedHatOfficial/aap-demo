@@ -20,7 +20,7 @@ import copy
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Mapping
 
 import yaml
 
@@ -91,7 +91,7 @@ def _rename(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def _validate(runner: Any, raw_text: str) -> None:
     """Mirrors bash's ``KUBECONFIG=$tmp kubectl config view`` validation step."""
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".yaml", delete=False) as tmp:
         tmp.write(raw_text)
         tmp_path = tmp.name
     try:
@@ -149,18 +149,35 @@ def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) ->
     return write_private(destination, render(raw_text))
 
 
-def default_kubeconfig_file(home: Path) -> Path:
-    """The file ``oc`` and ``kubectl`` read when ``KUBECONFIG`` is unset."""
-    return home / ".kube" / "config"
+def default_kubeconfig_file(env: Mapping[str, str]) -> Path:
+    """Match client-go's home-directory precedence for the default config."""
+    home = env.get("HOME")
+    if os.name == "nt":
+        drive = (
+            env.get("HOMEDRIVE", "") + env.get("HOMEPATH", "")
+            if env.get("HOMEDRIVE") and env.get("HOMEPATH")
+            else None
+        )
+        profile = env.get("USERPROFILE")
+        for candidate in (home, drive, profile):
+            if candidate and (Path(candidate) / ".kube" / "config").is_file():
+                return Path(candidate) / ".kube" / "config"
+        candidates = [Path(value) for value in (home, profile, drive) if value]
+        for directory in candidates:
+            if directory.is_dir() and os.access(directory, os.W_OK):
+                return directory / ".kube" / "config"
+        home = (
+            str(next((p for p in candidates if p.exists()), candidates[0])) if candidates else None
+        )
+    return Path(home or Path.home()) / ".kube" / "config"
 
 
 def sync_local_context(ctx: AppContext, key: Path) -> Path:
     """Refresh the managed oc login and select the demo context in the user's files."""
     managed = sync(ctx.runner, key=key, destination=ctx.paths.kubeconfig)
-    home = Path(ctx.env.get("HOME") or Path.home())
-    default = default_kubeconfig_file(home)
-    for target in dict.fromkeys((ctx.kubeconfig, default)):
-        if target.resolve() != managed.resolve():
+    default = default_kubeconfig_file(ctx.env)
+    for target in dict.fromkeys((ctx.kubeconfig.resolve(), default.resolve())):
+        if target != managed.resolve():
             activate_context(managed, target)
     return default
 
@@ -179,13 +196,17 @@ def activate_context(source: Path, target: Path) -> Path:
     existing: Dict[str, Any] = {}
     if target.is_file():
         try:
-            loaded = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+            # Windows PowerShell redirection can produce BOM-marked UTF-16.
+            # PyYAML detects the encoding when given bytes, as kubectl does.
+            loaded = yaml.safe_load(target.read_bytes())
         except yaml.YAMLError as exc:
             raise AapDemoError(
                 f"Cannot read {target}",
                 hint="Fix that kubeconfig, or move it aside and run aap-demo kubeconfig again.",
             ) from exc
-        if isinstance(loaded, dict):
+        if loaded is not None:
+            if not isinstance(loaded, dict):
+                raise AapDemoError(f"Cannot read {target}: expected a kubeconfig mapping")
             existing = loaded
 
     for key in ("clusters", "contexts", "users"):

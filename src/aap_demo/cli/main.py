@@ -513,6 +513,18 @@ def _runs_without_config(args: argparse.Namespace) -> bool:
     return command == "config" and getattr(args, "config_action", None) in ("path", "edit")
 
 
+def _aap_arguments(argv: List[str]) -> List[str]:
+    """Exclude oc's payload from early option reads, respecting global option values."""
+    if "oc" in argv:
+        root = argparse.ArgumentParser(add_help=False)
+        _add_global_options(root, {}, suppress=True)
+        root.add_argument("tail", nargs=argparse.REMAINDER)
+        options, _ = root.parse_known_args(argv)
+        if options.tail[:1] == ["oc"]:
+            return argv[: len(argv) - len(options.tail)]
+    return argv
+
+
 def _peek_global(argv: Sequence[str], name: str) -> Optional[str]:
     """Read a global option before the real parser exists (config path, quiet)."""
     for i, token in enumerate(argv):
@@ -567,7 +579,6 @@ def build_context(
 def _parse(
     argv: Sequence[str], resolved: Mapping[str, Any]
 ) -> Tuple[argparse.Namespace, argparse.Namespace, argparse.ArgumentParser]:
-    _Parser.version_footer = _Parser.version_footer and _footer_wanted(argv, resolved)
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
@@ -702,6 +713,7 @@ def run(
     runner: Optional[Any] = None,
 ) -> int:
     raw_argv: List[str] = list(sys.argv[1:] if argv is None else argv)
+    aap_argv = _aap_arguments(raw_argv)
     environ: Dict[str, str] = dict(os.environ if env is None else env)
     # QUIET counts even when a broken config leaves it out of the resolved values.
     _Parser.version_footer = not config_mod.is_true(environ.get("QUIET"))
@@ -712,7 +724,7 @@ def run(
 
     # The one-time legacy migration runs before config is read, and is cheap on
     # every subsequent invocation because it checks for config.yaml first.
-    if not any(token in raw_argv for token in ("-h", "--help")):
+    if not any(token in aap_argv for token in ("-h", "--help")):
         try:
             plan, log = migration.migrate_if_needed(paths, env=environ, secret_store=secrets)
             if plan.reason == "migrate":
@@ -726,7 +738,7 @@ def run(
         except OSError as exc:
             console.warn(f"configuration migration skipped: {exc}")
 
-    config_path = _config_path(_peek_global(raw_argv, "--config"), environ, paths)
+    config_path = _config_path(_peek_global(aap_argv, "--config"), environ, paths)
     config_error: Optional[ConfigError] = None
     try:
         file_data = config_mod.read_yaml(config_path)
@@ -753,6 +765,7 @@ def run(
             console.out(note)
         return 0
 
+    _Parser.version_footer = _Parser.version_footer and _footer_wanted(aap_argv, resolved.as_dict())
     args, supplied, parser = _parse(raw_argv, resolved.as_dict())
 
     if config_error is not None and not _runs_without_config(args):
