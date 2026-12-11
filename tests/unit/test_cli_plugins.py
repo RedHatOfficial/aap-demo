@@ -153,6 +153,19 @@ def test_version_lists_loaded_plugins(
     assert "plugin:   hello (demo-plugin 1.2.3)" in capsys.readouterr().out
 
 
+def test_broken_distribution_metadata_is_tolerated(installed: List[_EntryPoint]) -> None:
+    class _BrokenDist:
+        @property
+        def metadata(self) -> Any:
+            raise ValueError("malformed METADATA")
+
+    entry = _EntryPoint("hello", _plugin())
+    entry.dist = _BrokenDist()  # type: ignore[assignment]
+    installed.append(entry)
+    assert "hello" in _choices()
+    assert plugins.loaded == [plugins.Plugin("hello", "unknown", "")]
+
+
 def test_listing_failure_does_not_break_aap_demo(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken() -> List[Any]:
         raise OSError("bad metadata")

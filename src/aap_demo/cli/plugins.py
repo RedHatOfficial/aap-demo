@@ -67,11 +67,15 @@ def _entry_points() -> List[Any]:
 
 
 def _distribution(entry_point: Any) -> Tuple[str, str]:
-    dist = getattr(entry_point, "dist", None)
-    if dist is None:
+    """The package that provides an entry point. Broken metadata gives "unknown"."""
+    try:
+        dist = getattr(entry_point, "dist", None)
+        if dist is None:
+            return "unknown", ""
+        name = dist.metadata["Name"] if dist.metadata else "unknown"
+        return str(name), str(dist.version or "")
+    except Exception:  # noqa: BLE001 - malformed metadata must not break aap-demo
         return "unknown", ""
-    name = dist.metadata["Name"] if dist.metadata else "unknown"
-    return str(name), str(dist.version or "")
 
 
 def disabled(env: Optional[Mapping[str, str]] = None) -> bool:
