@@ -14,9 +14,11 @@ import platform
 import shutil
 import tarfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Optional, cast
+from typing import IO, Any, Callable, Dict, List, Mapping, Optional, cast
 
+from aap_demo.core import prompts
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.exec.download import curl_argv
 from aap_demo.exec.download import failed as download_failed
@@ -94,18 +96,52 @@ def extract_gzip_odc(payload: Path, dest: Path) -> None:
         _extract_odc(cast(IO[bytes], handle), dest)
 
 
-def install_managed_release(ctx: Any, *, current: Optional[str] = None) -> Path:
-    """Download the pinned CRC release into the cache and prefer it on PATH."""
+@dataclass(frozen=True)
+class InstallMethod:
+    """How one OS installs the CRC release it downloaded.
+
+    ``needs_admin`` methods ask first: install now (an elevation prompt), or
+    install it yourself and retry, or quit and run ``create`` again later.
+    ``manual_steps`` takes (release, archive name, expected SHA-256).
+    ``system_dir`` is where that OS's installer puts ``crc``.
+    """
+
+    install: Callable[..., Path]
+    needs_admin: bool = False
+    manual_steps: Optional[Callable[[str, str, str], List[str]]] = None
+    system_dir: Optional[Callable[[Mapping[str, str]], Path]] = None
+
+
+class InstallCancelled(Exception):
+    """The person declined the elevation prompt or cancelled the installer."""
+
+
+def install_managed_release(
+    ctx: Any,
+    *,
+    current: Optional[str] = None,
+    current_version: Optional[str] = None,
+    ready: Optional[Callable[[], bool]] = None,
+) -> Path:
+    """Download the pinned CRC release, verify it, and install it for this OS.
+
+    ``ready`` reports whether the pinned release is now installed. With it, a
+    person who installs CRC by hand can retry here instead of starting over.
+    """
     release = managed_crc_release()
     system = ctx.env.get("AAP_DEMO_CRC_INSTALL_OS") or platform.system()
     machine = ctx.env.get("AAP_DEMO_CRC_INSTALL_MACHINE") or platform.machine()
     filename = archive_filename(system, machine)
+    method = INSTALL_METHODS.get(system, USER_INSTALL)
     work = ctx.paths.cache_dir / "crc-install" / release
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     sums = work / "sha256sum.txt"
     archive = work / filename
+    manual = (ctx, method, release, filename, sums, current, ready)
+    if method.needs_admin and not _install_now(ctx, release, current_version):
+        return _manual_install(*manual)
     _curl(ctx, mirror_url(release, "sha256sum.txt"), sums)
     _curl(ctx, mirror_url(release, filename), archive)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -115,7 +151,102 @@ def install_managed_release(ctx: Any, *, current: Optional[str] = None) -> Path:
             "CRC download checksum did not match",
             hint=f"Expected {expected}, got {digest}",
         )
+    try:
+        return method.install(ctx, archive, release, current)
+    except InstallCancelled:
+        ctx.console.out("  The installer was cancelled.")
+        return _manual_install(*manual)
 
+
+def _install_now(ctx: Any, release: str, current_version: Optional[str]) -> bool:
+    """``--yes`` installs; a terminal asks; anything else prints the steps."""
+    if ctx.assume_yes:
+        return True
+    if not prompts.can_ask(ctx.env):
+        return False
+    found = f"found {current_version}" if current_version else "not installed"
+    ctx.console.out("")
+    ctx.console.out(
+        f"CRC {release} is required ({found}). Installing it needs administrator rights."
+    )
+    ctx.console.out("  1) Install it now: download, verify, then run the installer")
+    ctx.console.out("     (you will be asked for administrator permission)")
+    ctx.console.out("  2) I'll install it myself")
+    return prompts.choose("Choice [1]: ", ("1", "2"), default="1") == "1"
+
+
+def _manual_install(
+    ctx: Any,
+    method: InstallMethod,
+    release: str,
+    filename: str,
+    sums: Path,
+    current: Optional[str],
+    ready: Optional[Callable[[], bool]],
+) -> Path:
+    """Show the steps, then retry until CRC is installed or the person quits.
+
+    Without a terminal (or a way to check), stop so ``create`` can run again later.
+    """
+    steps = _manual_steps(ctx, method, release, filename, sums)
+    if current is None and method.needs_admin:
+        steps.append(
+            f"{len(steps) + 1}. Sign out and back in (CRC's first install adds you to a group)"
+        )
+    stop = PrerequisiteError(
+        f"Install CRC {release}, then run aap-demo create again",
+        hint="\n  ".join(steps + [f"{len(steps) + 1}. Run aap-demo create again"]),
+    )
+    if ready is None or not prompts.can_ask(ctx.env):
+        raise stop
+    ctx.console.out("")
+    ctx.console.out(f"Install CRC {release} yourself:")
+    for step in steps:
+        ctx.console.out(f"  {step}")
+    while True:
+        answer = prompts.choose(
+            "Press Enter to retry once CRC is installed, or q to quit: ", ("r", "q"), default="r"
+        )
+        if answer != "r":
+            raise stop
+        system_dir = method.system_dir(ctx.env) if method.system_dir else None
+        if system_dir is not None and any((system_dir / n).is_file() for n in ("crc", "crc.exe")):
+            _prefer_bin_dir(ctx, system_dir)
+        if ready():
+            ctx.console.out(f"  CRC {release} found.")
+            _require_sign_in(release, first_install=current is None)
+            return system_dir or Path()
+        ctx.console.out(f"  CRC {release} is not installed yet.")
+
+
+def _manual_steps(
+    ctx: Any, method: InstallMethod, release: str, filename: str, sums: Path
+) -> List[str]:
+    """Numbered steps. The checksum is shown when it can be fetched."""
+    expected = ""
+    if ctx.runner.run(curl_argv(mirror_url(release, "sha256sum.txt"), str(sums))).ok:
+        try:
+            expected = parse_sha256sum(sums.read_text(encoding="utf-8"), filename)
+        except (AapDemoError, OSError):
+            expected = ""
+    raw = method.manual_steps(release, filename, expected) if method.manual_steps else []
+    return [f"{index}. {step}" for index, step in enumerate(raw, 1)]
+
+
+def _require_sign_in(release: str, *, first_install: bool) -> None:
+    """A first install adds the user to crc-users, which applies at next sign-in."""
+    if not first_install:
+        return
+    raise PrerequisiteError(
+        f"CRC {release} is installed. Sign out of Windows and back in before you continue",
+        hint="The installer added you to the crc-users group, which applies at your next"
+        " sign-in (restart if Windows asks).\n  Then run: aap-demo create",
+    )
+
+
+def _install_from_archive(ctx: Any, archive: Path, release: str, current: Optional[str]) -> Path:
+    """Unpack into the cache and publish to ~/.local/bin. No administrator rights needed."""
+    filename = archive.name
     install_dir = ctx.paths.cache_dir / "crc" / release
     if install_dir.exists():
         shutil.rmtree(install_dir)
@@ -131,6 +262,103 @@ def install_managed_release(ctx: Any, *, current: Optional[str] = None) -> Path:
     _stop_stale_daemon(ctx)
     ctx.console.out(f"  CRC {release} installed to {install_dir}")
     return install_dir
+
+
+# Windows Installer and UAC exit codes.
+_MSI_REBOOT_REQUIRED = 3010
+_MSI_USER_CANCELLED = 1602
+_UAC_DECLINED = 1223
+WINDOWS_INSTALL_DIR = ("Red Hat OpenShift Local",)
+
+
+def windows_install_dir(env: Any) -> Path:
+    """Where CRC's MSI installs: Program Files (the 64-bit one from a 32-bit process too)."""
+    base = env.get("ProgramW6432") or env.get("ProgramFiles") or r"C:\Program Files"
+    return Path(base, *WINDOWS_INSTALL_DIR)
+
+
+def _ps_literal(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def elevated_msiexec_argv(msi: Path, log: Path) -> List[str]:
+    """Run the MSI as administrator. Windows shows its UAC prompt.
+
+    A declined prompt makes ``Start-Process`` throw; that exits 1223, the
+    Windows code for a cancelled operation.
+    """
+    arguments = f'/i "{msi}" /passive /norestart /l*v "{log}"'
+    script = (
+        "try { $p = Start-Process -FilePath msiexec.exe -ArgumentList "
+        + _ps_literal(arguments)
+        + " -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }"
+        + f" catch {{ exit {_UAC_DECLINED} }}"
+    )
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def _install_windows_msi(ctx: Any, archive: Path, release: str, current: Optional[str]) -> Path:
+    """Install the MSI from the release ZIP, as CRC's own installer does.
+
+    The MSI also creates the crc-users group, the admin helper service, and
+    the daemon task. A crc.exe unpacked into the user's profile has none of
+    them, and would talk to the daemon of the older CRC that is still installed.
+    """
+    with zipfile.ZipFile(archive) as bundle:
+        names = [
+            info.filename for info in bundle.infolist() if info.filename.lower().endswith(".msi")
+        ]
+        if not names:
+            raise AapDemoError("CRC Windows download did not contain an installer (.msi)")
+        msi = archive.parent / Path(names[0]).name
+        msi.write_bytes(bundle.read(names[0]))
+    log = archive.parent / "crc-msi-install.log"
+    ctx.console.out(
+        "  Running the CRC installer. Approve the Windows permission prompt to continue."
+    )
+    result = ctx.runner.run(elevated_msiexec_argv(msi, log), timeout=1800)
+    code = result.returncode
+    if code in (_UAC_DECLINED, _MSI_USER_CANCELLED):
+        raise InstallCancelled()
+    if code not in (0, _MSI_REBOOT_REQUIRED):
+        raise AapDemoError(
+            f"The CRC {release} installer failed (msiexec exit {code})",
+            hint=f"Installer log: {log}",
+        )
+    install_dir = windows_install_dir(ctx.env)
+    if not (install_dir / "crc.exe").is_file():
+        raise AapDemoError(
+            f"The CRC installer finished, but {install_dir}\\crc.exe is missing",
+            hint=f"Installer log: {log}",
+        )
+    _prefer_bin_dir(ctx, install_dir)
+    ctx.console.out(f"  CRC {release} installed to {install_dir}")
+    _require_sign_in(release, first_install=current is None or code == _MSI_REBOOT_REQUIRED)
+    return install_dir
+
+
+def _windows_manual_steps(release: str, filename: str, expected: str) -> List[str]:
+    check = (
+        f"Check it: (Get-FileHash {filename}).Hash should be {expected.upper()}"
+        if expected
+        else f"Check it against {mirror_url(release, 'sha256sum.txt')}"
+    )
+    return [
+        f"Download {mirror_url(release, filename)}",
+        check,
+        "Unzip it and run crc-windows-amd64.msi (it asks for administrator rights)",
+    ]
+
+
+USER_INSTALL = InstallMethod(install=_install_from_archive)
+INSTALL_METHODS: Dict[str, InstallMethod] = {
+    "Windows": InstallMethod(
+        install=_install_windows_msi,
+        needs_admin=True,
+        manual_steps=_windows_manual_steps,
+        system_dir=windows_install_dir,
+    ),
+}
 
 
 def _stop_stale_daemon(ctx: Any) -> None:
