@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, List
 
 import pytest
+import yaml
 
 from aap_demo.cli import ops
 from aap_demo.core.context import AppContext
@@ -115,6 +116,32 @@ def test_kubeconfig_happy_path_writes_and_reports_the_destination(
     assert "Current context is aap-demo" in app_ctx.console.stdout
     assert "KUBECONFIG=~/state/kubeconfig.microshift oc cluster-info" in app_ctx.console.stdout
     assert "Saved to ~/state/kubeconfig.microshift" in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize("use_default", [False, True])
+def test_sync_updates_oc_login_and_preserves_other_contexts(
+    app_ctx, fake_runner, tmp_path, monkeypatch, use_default
+) -> None:
+    default = tmp_path / ".kube" / "config"
+    selected = default if use_default else tmp_path / "legacy.yaml"
+    selected.parent.mkdir(exist_ok=True)
+    selected.write_text(SAMPLE_KUBECONFIG)
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(selected)}
+    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
+    fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    fake_runner.ok("kubectl config view")
+
+    ops.kubeconfig(app_ctx, argparse_namespace())
+
+    managed = yaml.safe_load(ops._oc_kubeconfig(app_ctx).read_text())
+    assert [entry["name"] for entry in managed["contexts"]] == ["aap-demo"]
+    shared = yaml.safe_load(selected.read_text())
+    assert shared["current-context"] == "aap-demo"
+    for field in ("clusters", "contexts", "users"):
+        assert shared[field] == yaml.safe_load(SAMPLE_KUBECONFIG)[field] + managed[field]
+    if not use_default:
+        assert yaml.safe_load(default.read_text()) == managed
 
 
 def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(

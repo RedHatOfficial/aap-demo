@@ -255,13 +255,9 @@ def kubeconfig(ctx: AppContext, args: argparse.Namespace) -> int:
 
     preset = ctx.config.get("crc.preset", "microshift")
     ctx.console.out(f"  Extracting kubeconfig from {infra_crc.get_name(preset)}...")
-    destination = kubeconfig_mod.sync(ctx.runner, key=key, destination=ctx.kubeconfig)
+    activated = kubeconfig_mod.sync_local_context(ctx, key)
     home = Path(ctx.env.get("HOME") or Path.home())
-    activated = kubeconfig_mod.activate_context(
-        destination, kubeconfig_mod.default_kubeconfig_file(home)
-    )
-
-    shown = display_path(destination, home)
+    shown = display_path(ctx.kubeconfig, home)
     ctx.console.checkpoint(f"Saved to {shown}")
     ctx.console.checkpoint(f"Current context is {kubeconfig_mod.CONTEXT_NAME}")
     ctx.console.out(f"  {display_path(activated, home)}")
