@@ -334,6 +334,7 @@ def test_shared_kubeconfig_is_not_replaced_after_unreachable_api(
     assert not fake_runner.called("ssh")
 
 
+@pytest.mark.usefixtures("symlinks")
 def test_managed_kubeconfig_symlink_is_not_replaced_after_failed_probe(
     app_ctx, fake_runner, have_kubectl, tmp_path, monkeypatch
 ):

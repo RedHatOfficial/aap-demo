@@ -5,8 +5,11 @@ whenever the VM is recreated. A browser that still trusts the previous CA
 reports the current ``*.apps.127.0.0.1.nip.io`` certificate as invalid even
 though the leaf chains to the CA that is serving it.
 
-Chrome, Chromium and Firefox on Linux read NSS databases instead of the system
-store, so Linux needs both. System trust needs sudo. NSS trust does not.
+The flow is the same on every system: fetch the CA, save it, and import it
+when the saved one changed or is not trusted. Only the store differs; see
+``TRUST_STORES``. macOS uses the System keychain (sudo). Linux needs the
+system anchors (sudo) and the NSS databases Chrome, Chromium and Firefox read.
+Windows uses the current user's Root store, which the browsers also read.
 """
 
 from __future__ import annotations
@@ -14,13 +17,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import platform
 import re
 import shlex
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, Dict, List, Optional
 
+from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.exec import ssh as ssh_mod
 
@@ -108,9 +114,15 @@ def _certs_from_secret(raw: str) -> List[str]:
 def system_trusts(ctx: AppContext, path: Path, *, system: Optional[str] = None) -> bool:
     """True when the OS trust store accepts ``path`` for TLS."""
     kind = system or platform.system()
-    if kind == "Darwin":
-        result = ctx.runner.run(["security", "verify-cert", "-p", "ssl", "-c", str(path)])
-        return bool(result.ok)
+    return _store(kind).trusts(ctx, path, kind)
+
+
+def _macos_trusts(ctx: AppContext, path: Path, _system: str) -> bool:
+    result = ctx.runner.run(["security", "verify-cert", "-p", "ssl", "-c", str(path)])
+    return bool(result.ok)
+
+
+def _linux_trusts(_ctx: AppContext, path: Path, _system: str) -> bool:
     for candidate in (RHEL_ANCHOR, DEBIAN_ANCHOR):
         if not candidate.is_file():
             continue
@@ -187,6 +199,20 @@ def _linux_trust_complete(ctx: AppContext, path: Path, *, system: str) -> bool:
     return not _nss_databases(ctx)
 
 
+TRUST_STEP = "Trusting the ingress certificate"
+
+
+def trust_step(ctx: AppContext, *, system: Optional[str] = None) -> bool:
+    """The trust step create and deploy share. A CA that is not trusted is not shown as done."""
+    ctx.console.step(TRUST_STEP)
+    trusted = install(ctx, system=system)
+    if trusted:
+        ctx.console.checkpoint("Ingress certificate is trusted locally")
+    else:
+        ctx.console.cancel_step()
+    return trusted
+
+
 def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
     """Import the cluster ingress CA into the OS trust store.
 
@@ -196,6 +222,7 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
 
     Returns True when that CA is trusted. A missing router secret is quiet:
     create can run this before ingress exists, and deploy will try again.
+    The caller owns the checklist step; see :func:`trust_step`.
     """
     if not _enabled(ctx):
         return False
@@ -215,35 +242,31 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
     destination.write_text(pem, encoding="utf-8")
     destination.chmod(0o644)
     kind = system or platform.system()
-    if saved == current and _trust_complete(ctx, destination, system=kind):
+    store = _store(kind)
+    if saved == current and store.complete(ctx, destination, kind):
         return True
-    ctx.console.step("Trusting the ingress CA")
-    problems = _import(ctx, destination, system=kind)
+    ctx.console.progress("Importing the ingress CA")
+    problems = store.import_(ctx, destination, kind)
     if not problems:
-        ctx.console.checkpoint("Ingress CA trusted")
-        ctx.console.out("  Quit the browser and reopen the AAP URL if it still warns.")
+        ctx.console.progress("Ingress CA trusted")
+        ctx.console.note("Quit the browser and reopen the AAP URL if it still warns.")
         return True
     for problem in problems:
         ctx.console.warn(f"Ingress CA saved but not trusted yet. {problem}")
     return False
 
 
-def _trust_complete(ctx: AppContext, path: Path, *, system: str) -> bool:
-    if system == "Darwin":
-        return system_trusts(ctx, path, system=system)
-    return _linux_trust_complete(ctx, path, system=system)
+def _import_darwin(ctx: AppContext, path: Path, _system: str) -> List[str]:
+    if _import_macos(ctx, path):
+        return []
+    ca = shlex.quote(str(path))
+    return [
+        "From a terminal in this Mac's desktop session, approve it with: "
+        f"sudo security add-trusted-cert -d -r trustRoot -k {SYSTEM_KEYCHAIN} {ca}"
+    ]
 
 
-def _import(ctx: AppContext, path: Path, *, system: str) -> List[str]:
-    """Import the CA and return what still needs the user. Empty means trusted."""
-    if system == "Darwin":
-        if _import_macos(ctx, path):
-            return []
-        ca = shlex.quote(str(path))
-        return [
-            "From a terminal in this Mac's desktop session, approve it with: "
-            f"sudo security add-trusted-cert -d -r trustRoot -k {SYSTEM_KEYCHAIN} {ca}"
-        ]
+def _import_linux(ctx: AppContext, path: Path, system: str) -> List[str]:
     problems = [
         _import_linux_system(ctx, path, system=system),
         _import_nss(ctx, path, system=system),
@@ -345,6 +368,141 @@ def _import_nss(ctx: AppContext, path: Path, *, system: str) -> Optional[str]:
     return f"Quit the browser, then run: {commands}"
 
 
+# ---------------------------------------------------------------------------
+# Windows: the current user's Root store
+# ---------------------------------------------------------------------------
+#
+# Chrome, Edge, and Firefox (enterprise roots, on by default) on Windows read
+# the Windows store, so one import covers the browsers too. The current user's
+# store needs no administrator. Windows always asks the user to confirm a new
+# root there, so the import only runs when someone is at the terminal.
+
+#: The certutil that ships with Windows. NSS's certutil, from Git or Firefox
+#: tools, can also be on PATH and takes different arguments.
+WINDOWS_CERTUTIL = str(
+    Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "certutil.exe"
+)
+#: Long enough for the user to read and answer the Windows dialog.
+WINDOWS_CONFIRM_TIMEOUT = 300
+_CERTUTIL_BLOCK = re.compile(r"^=+ Certificate \d+ =+$", re.MULTILINE)
+_CERTUTIL_SUBJECT = re.compile(r"^Subject:\s*CN=(.+?)\s*$", re.MULTILINE)
+_CERTUTIL_HASH = re.compile(r"^Cert Hash\(sha1\):\s*([0-9A-Fa-f ]{40,59})\s*$", re.MULTILINE)
+
+
+def _thumbprint(pem: str) -> str:
+    """The SHA-1 hash Windows stores identify certificates by. Not used for security."""
+    body = pem.replace("-----BEGIN CERTIFICATE-----", "").replace("-----END CERTIFICATE-----", "")
+    der = base64.b64decode("".join(body.split()))
+    return hashlib.sha1(der).hexdigest()  # noqa: S324 - an identifier, as Windows uses it
+
+
+def _windows_add_command(path: Path) -> str:
+    return f'certutil.exe -user -addstore Root "{path}"'
+
+
+def _windows_trusts(ctx: AppContext, path: Path, _system: str) -> bool:
+    """In the current user's or the machine's Root store. certutil exits 0 when it finds it."""
+    try:
+        thumbprint = _thumbprint(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(
+        ctx.runner.run([WINDOWS_CERTUTIL, *scope, "-store", "Root", thumbprint]).ok
+        for scope in (["-user"], [])
+    )
+
+
+def _windows_stale_cas(ctx: AppContext, keep: str) -> List[str]:
+    """Thumbprints of earlier ``CN=ingress-ca`` roots in the current user's store."""
+    listed = ctx.runner.run([WINDOWS_CERTUTIL, "-user", "-store", "Root", CA_COMMON_NAME])
+    stale = []
+    for block in _CERTUTIL_BLOCK.split(listed.stdout if listed.ok else ""):
+        subject = _CERTUTIL_SUBJECT.search(block)
+        found = _CERTUTIL_HASH.search(block)
+        if subject is None or found is None or subject.group(1) != CA_COMMON_NAME:
+            continue
+        thumbprint = found.group(1).replace(" ", "").lower()
+        if thumbprint != keep:
+            stale.append(thumbprint)
+    return stale
+
+
+def _import_windows(ctx: AppContext, path: Path, system: str) -> List[str]:
+    """Add the CA to the current user's Root store, then remove the ones it replaces."""
+    command = _windows_add_command(path)
+    if not prompts.can_ask(ctx.env):
+        return [f"Run this, and choose Yes when Windows asks: {command}"]
+    ctx.console.note("Windows will ask whether to install the ingress CA certificate. Choose Yes.")
+    added = ctx.runner.run(
+        [WINDOWS_CERTUTIL, "-user", "-addstore", "Root", str(path)],
+        timeout=WINDOWS_CONFIRM_TIMEOUT,
+    )
+    if not added.ok or not _windows_trusts(ctx, path, system):
+        return [f"Windows did not add it. Run this, and choose Yes: {command}"]
+    current = _thumbprint(path.read_text(encoding="utf-8"))
+    stale = _windows_stale_cas(ctx, current)
+    if stale:
+        ctx.console.note(
+            f"Removing {len(stale)} ingress CA from earlier clusters. Windows asks for each one."
+        )
+    for thumbprint in stale:
+        ctx.runner.run(
+            [WINDOWS_CERTUTIL, "-user", "-delstore", "Root", thumbprint],
+            timeout=WINDOWS_CONFIRM_TIMEOUT,
+        )
+    return []
+
+
+# ---------------------------------------------------------------------------
+# One flow, one store per operating system
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TrustStore:
+    """What differs between operating systems. Everything else is shared."""
+
+    #: The OS store accepts the CA for TLS.
+    trusts: Callable[[AppContext, Path, str], bool]
+    #: Every store a browser here reads trusts it, so there is nothing to import.
+    complete: Callable[[AppContext, Path, str], bool]
+    #: Import it. Returns what the user still has to do; empty means trusted.
+    import_: Callable[[AppContext, Path, str], List[str]]
+    #: ``status`` wording for browser trust, given the system answer.
+    browser: Callable[[AppContext, Path, str, bool], str]
+
+
+def _same_as_system(label: str) -> Callable[[AppContext, Path, str, bool], str]:
+    return lambda _ctx, _path, _system, trusted: label if trusted else "not trusted"
+
+
+TRUST_STORES: Dict[str, TrustStore] = {
+    "Darwin": TrustStore(
+        trusts=_macos_trusts,
+        complete=_macos_trusts,
+        import_=_import_darwin,
+        browser=_same_as_system("trusted (macOS keychain)"),
+    ),
+    "Linux": TrustStore(
+        trusts=_linux_trusts,
+        complete=lambda ctx, path, system: _linux_trust_complete(ctx, path, system=system),
+        import_=_import_linux,
+        browser=lambda ctx, path, system, _trusted: _browser_trust(ctx, path, system=system),
+    ),
+    "Windows": TrustStore(
+        trusts=_windows_trusts,
+        complete=_windows_trusts,
+        import_=_import_windows,
+        browser=_same_as_system("trusted (Windows certificate store)"),
+    ),
+}
+
+
+def _store(system: str) -> TrustStore:
+    """Other Unix systems use the Linux anchors and NSS, as before."""
+    return TRUST_STORES.get(system, TRUST_STORES["Linux"])
+
+
 def describe(ctx: AppContext, *, system: Optional[str] = None) -> dict:
     """Status fields for the TLS block. Missing file keeps the historical wording."""
     path = ctx.paths.ingress_ca
@@ -359,13 +517,10 @@ def describe(ctx: AppContext, *, system: Optional[str] = None) -> dict:
         trusted = system_trusts(ctx, path, system=kind)
     except OSError:
         trusted = False
-    if kind == "Darwin":
-        browser = "trusted (macOS keychain)" if trusted else "not trusted"
-    else:
-        try:
-            browser = _browser_trust(ctx, path, system=kind)
-        except (OSError, ValueError):
-            browser = "not trusted"
+    try:
+        browser = _store(kind).browser(ctx, path, kind, trusted)
+    except (OSError, ValueError):
+        browser = "not trusted"
     return {
         "ingress_ca_file": str(path),
         "system_trust": "trusted" if trusted else "not trusted",

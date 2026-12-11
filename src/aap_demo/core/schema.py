@@ -140,6 +140,18 @@ def cli_flag(prop: Dict[str, Any], key: str) -> Optional[List[str]]:
     return ["--" + key.replace("_", "-")]
 
 
+def cli_help(prop: Dict[str, Any]) -> Optional[str]:
+    """Help text for a property's flag.
+
+    ``description`` says what the setting does. A ``--no-*`` flag does the
+    opposite, so it gives its own text in ``x-cli: {help: ...}``.
+    """
+    spec = prop.get("x-cli", {})
+    if isinstance(spec, dict) and "help" in spec:
+        return str(spec["help"])
+    return prop.get("description")
+
+
 def validate(instance: Dict[str, Any], section_name: Optional[str] = None) -> None:
     """Validate against the root document or one section.
 

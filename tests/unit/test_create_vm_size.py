@@ -165,7 +165,33 @@ def test_create_stops_before_changing_anything_when_the_vm_does_not_fit(
     monkeypatch.setattr(
         bootstrap.infra_crc, "ensure_managed_crc", lambda *a, **k: calls.append("ensure")
     )
+    secret = app_ctx.paths.config_dir / "pull-secret.txt"
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_text("{}\n", encoding="utf-8")
     with pytest.raises(AapDemoError, match="does not fit"):
         bootstrap.create(app_ctx, host=(4, 8192), which=lambda name: None)
     assert calls == []
     assert fake_runner.commands == []
+
+
+def test_unread_host_warns_instead_of_passing(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(prompts, "can_ask", lambda env: False)
+    monkeypatch.setattr(
+        bootstrap.infra_crc, "ensure_managed_crc", lambda *a, **k: ("4.22.0", False)
+    )
+    secret = app_ctx.paths.config_dir / "pull-secret.txt"
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_text("{}\n", encoding="utf-8")
+    step = app_ctx.console.step
+
+    def stop_after_checks(name: str) -> None:
+        if name == "MicroShift":
+            raise AapDemoError("stop here")
+        step(name)
+
+    monkeypatch.setattr(app_ctx.console, "step", stop_after_checks)
+    with pytest.raises(AapDemoError, match="stop here"):
+        bootstrap.create(app_ctx, host=(0, 0), which=lambda name: None)
+    out = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Host resources could not be read" not in out
+    assert "VM size was not checked" in out
