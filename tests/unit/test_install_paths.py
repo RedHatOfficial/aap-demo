@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from aap_demo.core import bash_v1, migration, self_update
 from aap_demo.core.paths import resolve_paths
 from aap_demo.core.secrets import InMemorySecretStore

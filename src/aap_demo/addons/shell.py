@@ -117,7 +117,11 @@ def _enable_ao(ctx: AppContext, env: Dict[str, str]) -> None:
 
 
 def require_tools(
-    *, delete: bool = False, tools: Optional[Sequence[str]] = None, name: str = ""
+    *,
+    delete: bool = False,
+    tools: Optional[Sequence[str]] = None,
+    name: str = "",
+    system: Optional[str] = None,
 ) -> None:
     tools = tuple(tools or (_DELETE_TOOLS if delete else _INSTALLER_TOOLS))
     missing = []
@@ -133,10 +137,19 @@ def require_tools(
             missing.append(tool)
     if not missing:
         return
+    label = "product demos" if name == "product-demos" else (name or "the addon")
+    if "bash" in missing and (system or platform.system()) == "Windows":
+        # These installers are bash scripts waiting for their Python port. A
+        # Windows user with bash on PATH can still run them; without it, say
+        # so plainly instead of asking them to install bash.
+        raise PrerequisiteError(
+            f"{label} is not available on Windows yet",
+            hint="Its installer is still a bash script and is being ported to Python. "
+            "Run it from macOS or Linux for now.",
+        )
     hint = "Install " + ", ".join(missing) + " and run the command again."
     if "jq" in missing:
         hint += " On macOS: brew install jq"
-    label = "product demos" if name == "product-demos" else (name or "the addon")
     raise PrerequisiteError(
         label + " need " + " and ".join(missing),
         hint=hint,

@@ -55,6 +55,14 @@ function Refresh-UserPath {
   $env:Path = @($machinePath, $userPath) -join ';'
 }
 
+function Invoke-Completion([string]$Action) {
+  Refresh-UserPath
+  $launcher = Get-Command 'aap-demo' -CommandType Application -ErrorAction SilentlyContinue
+  if ($null -eq $launcher) { return $false }
+  & $launcher.Source completion powershell $Action | Out-Null
+  return ($LASTEXITCODE -eq 0)
+}
+
 function Get-OrBootstrapPython {
   $python = Get-PythonCommand
   if ($null -ne $python) { return $python }
@@ -88,7 +96,19 @@ $action = if ($RollbackToV1) { 'rollback-to-v1' } elseif ($Uninstall) { 'uninsta
 $arguments = @($SetupScript, $action, '--repo-root', $RepoRoot)
 if ($Quiet) { $arguments += '--quiet' }
 
+if ($action -ne 'install') {
+  [void](Invoke-Completion '--uninstall')
+}
+
 & $python @arguments
 if ($LASTEXITCODE -ne 0) {
   exit $LASTEXITCODE
+}
+
+if ($action -eq 'install') {
+  if (Invoke-Completion '--install') {
+    Write-Host 'Tab completion for aap-demo added to your PowerShell profile'
+  } else {
+    Write-Warning 'Could not add tab completion. Run: aap-demo completion powershell --install'
+  }
 }

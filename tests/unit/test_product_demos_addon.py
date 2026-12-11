@@ -259,6 +259,7 @@ def test_portal_stays_an_addon_error(app_ctx) -> None:
 
 def test_missing_jq_stops_before_the_installer(app_ctx, monkeypatch) -> None:
     monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda name: None)
+    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
 
     with pytest.raises(PrerequisiteError, match="jq"):
         get("product-demos").enable(app_ctx, argparse.Namespace(addon="product-demos"))
@@ -459,6 +460,30 @@ def test_disable_without_bash_names_only_bash(app_ctx, monkeypatch) -> None:
     with pytest.raises(PrerequisiteError, match="need bash$"):
         get("product-demos").disable(app_ctx, argparse.Namespace())
     assert app_ctx.runner.calls == []
+
+
+@pytest.mark.parametrize("name", ["product-demos", "product-demo-satellite", "eda-playground"])
+def test_bash_addons_on_windows_without_bash_say_not_available_yet(
+    app_ctx, monkeypatch, name
+) -> None:
+    monkeypatch.setattr("aap_demo.addons.shell.shutil.which", lambda tool: None)
+    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Windows")
+
+    with pytest.raises(PrerequisiteError, match="not available on Windows yet") as excinfo:
+        get(name).enable(app_ctx, argparse.Namespace(addon_args=[]))
+    assert "Install bash" not in (excinfo.value.hint or "")
+    assert app_ctx.runner.calls == []
+
+
+def test_bash_addons_on_windows_with_bash_still_run(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "aap_demo.addons.shell.shutil.which",
+        lambda tool: "C:/Git/bin/bash.exe" if tool == "bash" else None,
+    )
+    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Windows")
+    app_ctx.runner.ok(["bash", _deploy("product-demos"), "--delete"])
+
+    assert get("product-demos").disable(app_ctx, argparse.Namespace()) == 0
 
 
 def test_disable_removes_only_the_named_addon(app_ctx, monkeypatch) -> None:
