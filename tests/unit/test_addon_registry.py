@@ -31,6 +31,7 @@ def test_kinds_and_listed_names() -> None:
     assert get("fleet").kind == "native"
     assert get("monitoring").kind == "native"
     assert get("prometheus") is get("monitoring")
+    assert get("ao-eap") is get("ao")
     assert get("product-demos").kind == "legacy"
     assert names() == [
         "ao",
@@ -58,8 +59,8 @@ def test_needs_cluster_is_false_for_no_name_or_an_unknown_one(name) -> None:
     assert needs_cluster(name) is False
 
 
-def test_unknown_addon_lists_what_is_implemented() -> None:
-    with pytest.raises(AddonError, match="implemented addons: ao, apme-eap, eda-playground, fleet"):
+def test_portal_error_points_to_legacy_install() -> None:
+    with pytest.raises(AddonError, match="portal uses a different command"):
         get("portal")
 
 

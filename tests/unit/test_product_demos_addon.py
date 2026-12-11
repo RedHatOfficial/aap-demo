@@ -252,7 +252,7 @@ def test_product_demos_preflight_uses_the_cluster_and_portal_does_not() -> None:
 
 
 def test_portal_stays_an_addon_error(app_ctx) -> None:
-    with pytest.raises(AddonError, match="implemented addons") as excinfo:
+    with pytest.raises(AddonError, match="portal uses a different command") as excinfo:
         get("portal")
     assert "aap-demo-v1 enable portal" in (excinfo.value.hint or "")
     assert OLDER_COMMAND_GUIDE in (excinfo.value.hint or "")

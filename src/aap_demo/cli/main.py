@@ -48,7 +48,9 @@ EXAMPLES:
     aap-demo create                  # Create OpenShift Local cluster
     aap-demo deploy                  # Deploy AAP 2.7
     aap-demo status                  # Show cluster and AAP status
-    aap-demo enable product-demos    # Install Ansible product demos
+    aap-demo addon list              # Find the installer and command for every add-on
+    aap-demo enable ao               # Install Automation Orchestrator with Python
+    aap-demo enable product-demos    # Run the bundled Bash installer
     aap-demo stop                    # Stop cluster
     aap-demo start                   # Start stopped cluster
     aap-demo ssh                     # SSH into cluster node
@@ -328,7 +330,11 @@ def build_parser(
     _add_config_command(add, sub)
 
     # -- addons -------------------------------------------------------------
-    p = add("enable", "Enable an addon (fleet, monitoring, product-demos, ao, ...)")
+    p = add(
+        "enable",
+        "Enable an add-on, e.g. aap-demo enable ao. "
+        "For the legacy portal, use aap-demo-v1 enable portal. See aap-demo addon list.",
+    )
     p.add_argument("addon", nargs="?", help="Addon name; omit to list available addons")
     p.add_argument("addon_args", nargs="*", metavar="ARGS", help="Addon-specific arguments")
     p.add_argument(
@@ -337,7 +343,7 @@ def build_parser(
     p.add_argument("--no-import", action="store_true", help="Skip registering fleet nodes in AAP")
     p.set_defaults(func=addons_cli.enable)
 
-    p = add("disable", "Disable an addon")
+    p = add("disable", "Disable an add-on. Use aap-demo addon info NAME for its removal command.")
     p.add_argument("addon", nargs="?", help="Addon name")
     p.add_argument(
         "--purge-creds", action="store_true", help="Also remove stored addon credentials"
@@ -383,21 +389,37 @@ def build_parser(
     fleet_destroy.set_defaults(func=_fleet_destroy)
     p.set_defaults(func=_fleet_list)
 
-    p = add("addon", "Not yet implemented (use aap-demo-v1): list, inspect, and scaffold addons")
+    p = add("addon", "Find add-on installers and commands (no cluster required)")
     addon_sub = p.add_subparsers(dest="addon_action", metavar="<ACTION>")
-    addon_sub.add_parser("list", help="List discovered addons", parents=[globals_parser])
-    info = addon_sub.add_parser("info", help="Show an addon's manifest", parents=[globals_parser])
+    addon_sub.add_parser(
+        "list", help="List add-ons and the command for each installer", parents=[globals_parser]
+    )
+    info = addon_sub.add_parser(
+        "info", help="Show enable, removal, and status instructions", parents=[globals_parser]
+    )
     info.add_argument("name")
     create_addon = addon_sub.add_parser(
-        "create", help="Scaffold a new addon package", parents=[globals_parser]
+        "create", help="Reserved: add-on scaffolding is not implemented", parents=[globals_parser]
     )
     create_addon.add_argument("name")
     p.set_defaults(func=addons_cli.addon)
 
+    # These operations exist only in the older CLI. Give a runnable entry point
+    # without invoking Bash or consuming cluster credentials.
+    for command, example in (
+        ("wire", "wire"),
+        ("storage", "storage"),
+        ("trust-ca", "trust-ca"),
+        ("keycloak", "keycloak configure"),
+    ):
+        legacy = add(command, f"Use the legacy CLI: aap-demo-v1 {example}")
+        legacy.add_argument("legacy_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+        legacy.set_defaults(func=addons_cli.legacy_command, legacy_example=example)
+
     # -- day-2 playbooks ----------------------------------------------------
     p = add(
         "playbooks",
-        "Not yet implemented (use aap-demo-v1): run day-2 playbooks",
+        "Not yet implemented: run day-2 playbooks",
     )
     pb_sub = p.add_subparsers(dest="playbooks_action", metavar="<ACTION>")
     pb_sub.add_parser("list", help="List available playbooks", parents=[globals_parser])
@@ -420,12 +442,12 @@ def build_parser(
     p.set_defaults(func=day2.playbooks)
 
     # -- gui ----------------------------------------------------------------
-    p = add("gui", "Not yet implemented (use aap-demo-v1): start the web GUI")
+    p = add("gui", "Not yet implemented: start the web GUI")
     add_schema_arguments(p, "gui", resolved=values.get("gui", {}), suppress=suppress)
     p.set_defaults(func=gui_cli.gui)
 
     # -- completion / help --------------------------------------------------
-    p = add("completion", "Not yet implemented (use aap-demo-v1): emit a shell completion script")
+    p = add("completion", "Not yet implemented: emit a shell completion script")
     p.add_argument("shell", nargs="?", choices=("bash", "zsh", "fish", "powershell"))
     p.set_defaults(func=completion_cli.completion)
 
@@ -651,6 +673,10 @@ def _fleet_destroy(ctx: AppContext, args: argparse.Namespace) -> int:
 
 def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
     """Bash's pre-dispatch ``setup_kubeconfig`` + ``verify_cluster_type``."""
+    if command == "status" and getattr(args, "addon", None):
+        from aap_demo.addons import get
+
+        get(args.addon, action="status")
     if _addon_needs_cluster(command, args):
         preflight.setup_kubeconfig(ctx)
         preflight.warn_cluster_state(ctx)
