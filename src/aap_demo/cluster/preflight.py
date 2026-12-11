@@ -54,51 +54,58 @@ ALL_SERVERS_JSONPATH = 'jsonpath={range .clusters[*]}{.cluster.server}{"\\n"}{en
 def kubectl_install_hint(system: Optional[str] = None) -> str:
     """Return copy-pasteable kubectl installation guidance for an OS."""
     name = system or platform.system()
-    version_note = ""
-    package_version_note = (
-        "Package-manager installs may be newer; keep kubectl within one minor "
-        "version of the cluster."
-    )
+    install_docs = "https://kubernetes.io/docs/tasks/tools/"
     if name == "Darwin":
-        commands = "  brew install kubectl"
-        version_note = package_version_note
+        install_docs += "install-kubectl-macos/"
+        commands = (
+            "brew install kubernetes-cli@1.35 &&\n"
+            '  export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"'
+        )
     elif name == "Windows":
-        commands = "  winget install --id Kubernetes.kubectl -e"
-        version_note = package_version_note
+        install_docs += "install-kubectl-windows/"
+        commands = "winget install --id Kubernetes.kubectl --exact --version 1.36.4"
     elif name == "Linux":
-        commands = """  KUBECTL_ARCH="$(uname -m)"
-  case "$KUBECTL_ARCH" in
-    x86_64) KUBECTL_ARCH=amd64 ;;
-    aarch64|arm64) KUBECTL_ARCH=arm64 ;;
-    *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
-  esac
-  if [ -n "$KUBECTL_ARCH" ]; then
-    KUBECTL_VERSION="v1.35.9"
-    KUBECTL_TMP="$(mktemp -d)"
-    if curl --fail --location --silent --show-error \\
-      --output "$KUBECTL_TMP/kubectl" \\
-      "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl" &&
-      curl --fail --location --silent --show-error \\
-        --output "$KUBECTL_TMP/kubectl.sha256" \\
-        "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256" &&
-      KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
-      echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status - \\
-        && install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
-      export PATH="$HOME/.local/bin:$PATH"
-    else
-      echo "kubectl download or checksum verification failed; not installed." >&2
-    fi
-    rm -rf "$KUBECTL_TMP"
-  fi"""
+        install_docs += "install-kubectl-linux/"
+        commands = """KUBECTL_ARCH="$(uname -m)"
+case "$KUBECTL_ARCH" in
+  x86_64) KUBECTL_ARCH=amd64 ;;
+  aarch64|arm64) KUBECTL_ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
+esac
+if [ -z "$KUBECTL_ARCH" ]; then
+  echo "See the official kubectl installation options." >&2
+elif KUBECTL_TMP="$(mktemp -d)"; then
+  KUBECTL_URL="https://dl.k8s.io/release/v1.35.12/bin/linux/$KUBECTL_ARCH/kubectl"
+  if curl -fLsS -o "$KUBECTL_TMP/kubectl" "$KUBECTL_URL" &&
+    curl -fLsS -o "$KUBECTL_TMP/kubectl.sha256" "$KUBECTL_URL.sha256" &&
+    KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
+    KUBECTL_ACTUAL="$(sha256sum < "$KUBECTL_TMP/kubectl")" &&
+    [ "${KUBECTL_ACTUAL%% *}" = "$KUBECTL_SHA256" ] &&
+    install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
+    export PATH="$HOME/.local/bin:$PATH"
+  else
+    echo "Could not download, verify, or install kubectl." >&2
+  fi
+  rm -rf -- "$KUBECTL_TMP"
+else
+  echo "Could not create a temporary directory for kubectl." >&2
+fi"""
     else:
-        commands = f"  Unsupported platform: {name}. Use the official installation options below."
+        return (
+            f"Unsupported platform: {name}. See {install_docs}\n"
+            "Make sure kubectl is on PATH, then run aap-demo again."
+        )
 
+    shell_note = "Run these commands in Bash.\n" if name == "Linux" else ""
+    terminal_note = "Open a new terminal after installing. " if name == "Windows" else ""
     return (
-        "Install kubectl, then run aap-demo again.\n"
-        f"{commands}\n"
-        f"{version_note}\n"
-        "\nMake sure the install directory is on PATH.\n"
-        "More installation options: https://kubernetes.io/docs/tasks/tools/"
+        "Install kubectl for the default MicroShift 4.22 cluster:\n"
+        f"{shell_note}\n"
+        f"{commands}\n\n"
+        f"{terminal_note}Verify that kubectl is on PATH: kubectl version --client\n"
+        "For another cluster, choose a client within one minor version of its API server.\n"
+        f"Other installation options: {install_docs}\n"
+        "Once kubectl is available, run aap-demo again."
     )
 
 

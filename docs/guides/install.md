@@ -30,24 +30,36 @@ pip install aap-demo
 uv tool install aap-demo
 ```
 
+Until 2.0.0 is out, every published version is a release candidate, and these commands install the
+newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.
+To try a release candidate after that, name it, as in `pipx install 'aap-demo==2.1.0rc1'`.
+
 ## Install kubectl if it is missing
 
-The Python package installs the `aap-demo` command, but it does not install Kubernetes or OpenShift
-client binaries. If a command reports `kubectl not found`, install it and run the command again.
+Install `kubectl` separately before running a cluster command. The v2 CLI requires `kubectl` on
+`PATH` even if the OpenShift `oc` client is installed.
+
+These commands install a client for the default MicroShift 4.22 cluster, which runs Kubernetes 1.35.
+For other clusters, choose a client within one minor version of the API server. See the
+[official Kubernetes installation options](https://kubernetes.io/docs/tasks/tools/) for other versions
+or if your package manager no longer offers the version below.
 
 On macOS with Homebrew:
 
 ```bash
-brew install kubectl
+brew install kubernetes-cli@1.35 &&
+  export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"
 ```
 
 On Windows with WinGet:
 
 ```powershell
-winget install --id Kubernetes.kubectl -e
+winget install --id Kubernetes.kubectl --exact --version 1.36.4
 ```
 
-On Linux, the official download can be installed in your user bin directory:
+Open a new terminal after using WinGet so it picks up the updated `PATH`.
+
+On Linux, run the following in Bash to install the official download in your user bin directory:
 
 ```bash
 KUBECTL_ARCH="$(uname -m)"
@@ -56,35 +68,28 @@ case "$KUBECTL_ARCH" in
   aarch64|arm64) KUBECTL_ARCH=arm64 ;;
   *) echo "Unsupported architecture: $KUBECTL_ARCH" >&2; KUBECTL_ARCH="" ;;
 esac
-if [ -n "$KUBECTL_ARCH" ]; then
-  KUBECTL_VERSION="v1.35.9"
-  KUBECTL_TMP="$(mktemp -d)"
-  if curl --fail --location --silent --show-error \
-    --output "$KUBECTL_TMP/kubectl" \
-    "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl" &&
-    curl --fail --location --silent --show-error \
-      --output "$KUBECTL_TMP/kubectl.sha256" \
-      "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}/kubectl.sha256" &&
+if [ -z "$KUBECTL_ARCH" ]; then
+  echo "See the official kubectl installation options." >&2
+elif KUBECTL_TMP="$(mktemp -d)"; then
+  KUBECTL_URL="https://dl.k8s.io/release/v1.35.12/bin/linux/$KUBECTL_ARCH/kubectl"
+  if curl -fLsS -o "$KUBECTL_TMP/kubectl" "$KUBECTL_URL" &&
+    curl -fLsS -o "$KUBECTL_TMP/kubectl.sha256" "$KUBECTL_URL.sha256" &&
     KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
-    echo "$KUBECTL_SHA256  $KUBECTL_TMP/kubectl" | sha256sum --check --status - \
-      && install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
+    KUBECTL_ACTUAL="$(sha256sum < "$KUBECTL_TMP/kubectl")" &&
+    [ "${KUBECTL_ACTUAL%% *}" = "$KUBECTL_SHA256" ] &&
+    install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
     export PATH="$HOME/.local/bin:$PATH"
   else
-    echo "kubectl download or checksum verification failed; not installed." >&2
+    echo "Could not download, verify, or install kubectl." >&2
   fi
-  rm -rf "$KUBECTL_TMP"
+  rm -rf -- "$KUBECTL_TMP"
+else
+  echo "Could not create a temporary directory for kubectl." >&2
 fi
 ```
 
-If you install it in `~/.local/bin`, add that directory to your shell startup file so it remains on
-`PATH` in new terminals. See the [official Kubernetes installation options](https://kubernetes.io/docs/tasks/tools/)
-for package-manager and other platform choices. On macOS and Windows, package managers may select
-a newer client; keep `kubectl` within one minor version of the cluster. The v2 command currently
-invokes `kubectl` directly; having only the OpenShift `oc` client is not sufficient.
-
-Until 2.0.0 is out, every published version is a release candidate, and these commands install the
-newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.
-To try a release candidate after that, name it, as in `pipx install 'aap-demo==2.1.0rc1'`.
+On macOS and Linux, add the corresponding `export PATH=...` line to your shell startup file so
+`kubectl` stays available in new terminals. Run `kubectl version --client` to verify the installation.
 
 ## Update
 
