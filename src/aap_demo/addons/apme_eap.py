@@ -19,6 +19,7 @@ import aap_demo
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common import gateway, kube
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
+from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import pull_secret
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, PrerequisiteError
@@ -472,10 +473,13 @@ class ApmeEapAddon:
             )
             env = ctx.kube_env()
             env["PATH"] = os.pathsep.join((str(ansible_python.parent), env.get("PATH", os.defpath)))
-            env["K8S_AUTH_KUBECONFIG"] = env["KUBECONFIG"]
             with tempfile.TemporaryDirectory(prefix="aap-demo-apme-eap-ansible-") as ansible_tmp:
                 env["ANSIBLE_LOCAL_TEMP"] = ansible_tmp
                 env["ANSIBLE_REMOTE_TEMP"] = ansible_tmp
+                ansible_kubeconfig = kubeconfig_mod.materialize_current_context(
+                    ctx, Path(ansible_tmp) / "kubeconfig"
+                )
+                env["K8S_AUTH_KUBECONFIG"] = str(ansible_kubeconfig)
                 vars_path = _write_run_vars(ctx, generated_vars)
                 try:
                     result = ctx.runner.run(

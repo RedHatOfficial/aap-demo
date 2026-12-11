@@ -178,10 +178,11 @@ def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monk
     fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
     fake_runner.ok("kubectl config view")
 
-    ops.kubeconfig(app_ctx, argparse_namespace())
+    with pytest.raises(AapDemoError, match="symlinked kubeconfig"):
+        ops.kubeconfig(app_ctx, argparse_namespace())
 
     assert link.is_symlink()
-    assert yaml.safe_load(shared.read_text())["current-context"] == "aap-demo"
+    assert yaml.safe_load(shared.read_text())["current-context"] == "microshift"
 
 
 def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(
@@ -228,6 +229,22 @@ def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path) ->
     missing = tmp_path / "missing"
     with pytest.raises(AapDemoError, match="~/missing"):
         oc_mod.exec_oc(missing, ["cluster-info"], env={"HOME": str(tmp_path)}, exec_func=exec_func)
+
+
+def test_oc_windows_does_not_execute_a_cwd_batch_file(tmp_path: Path, monkeypatch) -> None:
+    from aap_demo.exec import oc as oc_mod
+
+    (tmp_path / "oc.cmd").write_text("echo unsafe")
+    trusted = tmp_path / "trusted"
+    trusted.mkdir()
+    trusted_oc = trusted / "oc.exe"
+    trusted_oc.write_text("binary")
+    trusted_oc.chmod(0o755)
+    monkeypatch.setattr(oc_mod.os, "name", "nt")
+    monkeypatch.setattr(oc_mod.os, "pathsep", ";")
+    monkeypatch.setattr(oc_mod, "bundled_oc", lambda _env: None)
+
+    assert oc_mod.resolve_oc({"PATH": ";".join(("", str(trusted)))}) == str(trusted_oc)
 
 
 # -- config edit / secrets migrate: no direct subprocess, no private imports --

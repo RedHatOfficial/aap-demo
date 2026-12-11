@@ -29,6 +29,27 @@ def bundled_oc(env: Mapping[str, str]) -> Optional[str]:
     return None
 
 
+def _path_oc(env: Mapping[str, str]) -> Optional[str]:
+    """Find ``oc.exe`` only in absolute PATH entries on Windows."""
+    name = "oc.exe" if os.name == "nt" else "oc"
+    for entry in (env.get("PATH") or "").split(os.pathsep):
+        if not entry:
+            continue
+        if not os.path.isabs(entry):
+            continue
+        candidate = os.path.join(entry, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return os.path.abspath(candidate)
+    return None
+
+
+def resolve_oc(env: Mapping[str, str]) -> Optional[str]:
+    """Resolve an executable without allowing Windows CWD shadowing."""
+    if os.name == "nt":
+        return bundled_oc(env) or _path_oc(env)
+    return shutil.which("oc", path=env.get("PATH")) or bundled_oc(env)
+
+
 def exec_oc(
     kubeconfig: Path,
     args: Sequence[str],
@@ -48,7 +69,7 @@ def exec_oc(
             hint="Run 'aap-demo create' or 'aap-demo kubeconfig' first.",
         )
     child_env["KUBECONFIG"] = str(kubeconfig)
-    executable = shutil.which("oc", path=child_env.get("PATH")) or bundled_oc(child_env)
+    executable = resolve_oc(child_env)
     argv = [executable or "oc", *args]
     windows = os.name == "nt" if is_windows is None else is_windows
     if windows:

@@ -17,6 +17,7 @@ kubeconfig before rewriting it, mirroring bash's own validation step.
 from __future__ import annotations
 
 import copy
+import ctypes
 import os
 import tempfile
 from pathlib import Path
@@ -113,6 +114,11 @@ def write_private(destination: Path, text: str) -> Path:
     into place, so cluster-admin credentials never exist at the process umask,
     not even for the instant between ``write_text`` and ``chmod``.
     """
+    if destination.is_symlink():
+        raise AapDemoError(
+            f"Refusing to replace symlinked kubeconfig: {destination}",
+            hint="Choose an explicit, resolved kubeconfig path.",
+        )
     destination.parent.mkdir(parents=True, exist_ok=True)
     # mkstemp creates the file 0600 (O_EXCL, mode 0600) — there is no moment
     # at which it exists at the process umask.
@@ -121,11 +127,44 @@ def write_private(destination: Path, text: str) -> Path:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
         os.chmod(tmp_name, 0o600)  # explicit, and a no-op on POSIX
+        _preserve_windows_acl(Path(tmp_name), destination)
         os.replace(tmp_name, destination)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
     return destination
+
+
+def _preserve_windows_acl(temporary: Path, destination: Path) -> None:
+    """Keep the destination DACL across ``os.replace`` on Windows."""
+    if os.name != "nt":
+        return
+    advapi32 = ctypes.windll.advapi32
+    kernel32 = ctypes.windll.kernel32
+    dacl_security_information = 0x00000004
+    security_descriptor = ctypes.c_void_p()
+    dacl = ctypes.c_void_p()
+    source = destination if destination.exists() else destination.parent
+    result = advapi32.GetNamedSecurityInfoW(
+        ctypes.c_wchar_p(str(source)),
+        1,
+        dacl_security_information,
+        None,
+        None,
+        ctypes.byref(dacl),
+        None,
+        ctypes.byref(security_descriptor),
+    )
+    if result:
+        raise OSError(result, f"GetNamedSecurityInfoW failed for {source}")
+    try:
+        result = advapi32.SetNamedSecurityInfoW(
+            ctypes.c_wchar_p(str(temporary)), 1, dacl_security_information, None, None, dacl, None
+        )
+        if result:
+            raise OSError(result, f"SetNamedSecurityInfoW failed for {temporary}")
+    finally:
+        kernel32.LocalFree(security_descriptor)
 
 
 def render(raw_text: str) -> str:
@@ -149,8 +188,10 @@ def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) ->
     return write_private(destination, render(raw_text))
 
 
-def default_kubeconfig_file(env: Mapping[str, str]) -> Path:
+def default_kubeconfig_file(env: Mapping[str, str] | Path) -> Path:
     """Match client-go's home-directory precedence for the default config."""
+    if isinstance(env, Path):
+        return env / ".kube" / "config"
     home = env.get("HOME")
     if os.name == "nt":
         drive = (
@@ -173,13 +214,26 @@ def default_kubeconfig_file(env: Mapping[str, str]) -> Path:
 
 
 def sync_local_context(ctx: AppContext, key: Path) -> Path:
-    """Refresh the managed oc login and select the demo context in the user's files."""
+    """Refresh the managed file and select the demo context in the user's files."""
     managed = sync(ctx.runner, key=key, destination=ctx.paths.kubeconfig)
     default = default_kubeconfig_file(ctx.env)
-    for target in dict.fromkeys((ctx.kubeconfig.resolve(), default.resolve())):
-        if target != managed.resolve():
+    for target in dict.fromkeys((ctx.kubeconfig, default)):
+        if target != managed:
             activate_context(managed, target)
-    return default
+    return managed
+
+
+def materialize_current_context(ctx: AppContext, destination: Path) -> Path:
+    """Write the merged current context as one private kubeconfig file."""
+    result = ctx.runner.run(
+        ["kubectl", "config", "view", "--minify", "--flatten"], env=ctx.kube_env()
+    )
+    if not result.ok or not result.stdout.strip():
+        raise AapDemoError(
+            "Could not materialize the current kubeconfig context",
+            hint=(result.stderr or result.stdout).strip() or None,
+        )
+    return write_private(destination, result.stdout)
 
 
 def activate_context(source: Path, target: Path) -> Path:

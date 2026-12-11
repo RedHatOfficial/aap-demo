@@ -114,6 +114,10 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     _registry_ready(app_ctx)
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
     app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
 
     assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
@@ -128,7 +132,8 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     )
     assert normalized(call.argv[0]).endswith("/ansible-playbook")
     assert "playbooks/deploy_apme_portal.yml" in normalized(call.argv[1])
-    assert call.env["K8S_AUTH_KUBECONFIG"] == str(app_ctx.kubeconfig)
+    assert call.env["K8S_AUTH_KUBECONFIG"] != str(app_ctx.kubeconfig)
+    assert "/aap-demo-apme-eap-ansible-" in call.env["K8S_AUTH_KUBECONFIG"]
     temp_root = tempfile.gettempdir()
     assert call.env["ANSIBLE_LOCAL_TEMP"].startswith(temp_root)
     assert call.env["ANSIBLE_REMOTE_TEMP"].startswith(temp_root)
@@ -158,6 +163,10 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     _registry_ready(app_ctx)
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
     app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
@@ -179,6 +188,10 @@ def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> 
     _registry_ready(app_ctx)
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
     app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
