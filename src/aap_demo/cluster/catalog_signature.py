@@ -16,6 +16,7 @@ print bash's specific message for each failure shape instead of a generic one.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ DEFAULT_CATALOG_TIMEOUT = 600
 CATALOG_POLL_INTERVAL = 5
 #: Bash sleeps 15s after a recovery restart before resuming the poll.
 RECOVERY_SETTLE_SECONDS = 15
+CATALOG_STARTUP_FAILURE_THRESHOLD = 15
 
 _VERSION_RE = re.compile(r"^(\d+\.\d+)")
 
@@ -322,6 +324,104 @@ def report_scc_failure(
     )
 
 
+def extend_catalog_startup_probe(ctx: AppContext, namespace: str, *, catalog_name: str) -> bool:
+    """Recreate restarted, unready catalog pods with the upstream startup window.
+
+    Some OLM releases allow only 100 seconds for the large redhat-operators
+    index to start serving. OLM also creates a separate update pod with a
+    different label. Wait until a container has restarted before replacing a
+    pod, so ordinary image pulls and first starts are left alone.
+    """
+    listed = kubectl.run(
+        ctx.runner,
+        "get",
+        "pods",
+        "-n",
+        namespace,
+        "-o",
+        "json",
+    )
+    if not listed.ok:
+        return False
+    try:
+        pods = json.loads(listed.stdout or "{}").get("items", [])
+    except (TypeError, ValueError):
+        return False
+
+    replaced_any = False
+    for pod in pods:
+        labels = (pod.get("metadata") or {}).get("labels") or {}
+        if (
+            labels.get("olm.catalogSource") != catalog_name
+            and labels.get("catalogsource.operators.coreos.com/update") != catalog_name
+        ):
+            continue
+        status = pod.get("status") or {}
+        ready = any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in status.get("conditions", [])
+        )
+        if ready:
+            continue
+        restarted = {
+            entry.get("name")
+            for entry in status.get("containerStatuses", [])
+            if int(entry.get("restartCount") or 0) > 0
+        }
+        if not restarted:
+            continue
+        changed = False
+        for container in (pod.get("spec") or {}).get("containers", []):
+            probe = container.get("startupProbe")
+            if not isinstance(probe, dict):
+                continue
+            if (
+                container.get("name") in restarted
+                and int(probe.get("failureThreshold") or 0) < CATALOG_STARTUP_FAILURE_THRESHOLD
+            ):
+                probe["failureThreshold"] = CATALOG_STARTUP_FAILURE_THRESHOLD
+                container["startupProbe"] = probe
+                changed = True
+        if not changed:
+            continue
+
+        # Pod specs cannot be updated in place for this field. Remove API-owned
+        # metadata before force-replacing; the catalog controller recreates it.
+        metadata = pod.get("metadata") or {}
+        for key in (
+            "resourceVersion",
+            "uid",
+            "creationTimestamp",
+            "managedFields",
+            "generation",
+            "selfLink",
+            "deletionTimestamp",
+            "deletionGracePeriodSeconds",
+        ):
+            metadata.pop(key, None)
+        annotations = metadata.get("annotations") or {}
+        for key in (
+            "k8s.ovn.org/pod-networks",
+            "openshift.io/scc",
+            "security.openshift.io/validated-scc-subject-type",
+            "seccomp.security.alpha.kubernetes.io/pod",
+        ):
+            annotations.pop(key, None)
+        if not annotations:
+            metadata.pop("annotations", None)
+        pod.pop("status", None)
+        ctx.events.progress(
+            f"Extending {catalog_name} startup probe to "
+            f"{CATALOG_STARTUP_FAILURE_THRESHOLD * 10}s after a restart"
+        )
+        replaced = ctx.runner.run(
+            ["kubectl", "replace", "--force", "--grace-period=0", "-f", "-"],
+            input=json.dumps(pod),
+        )
+        replaced_any = bool(replaced.ok) or replaced_any
+    return replaced_any
+
+
 def is_pulling(catalog_state: str, pod_phase: str) -> bool:
     """Ports ``catalog_pod_is_pulling`` — governs which progress line prints."""
     if catalog_state not in ("TRANSIENT_FAILURE", "CONNECTING", "", "Pending"):
@@ -522,6 +622,10 @@ def wait_for_catalog_ready(
             state["outcome"] = SCC_FAILURE
             raise waiting.Aborted("scc admission failed")
         if not has_image_pull_backoff(ctx, namespace, catalog_name=catalog_name):
+            if catalog_name == CATALOG_NAME and extend_catalog_startup_probe(
+                ctx, namespace, catalog_name=catalog_name
+            ):
+                sleep(RECOVERY_SETTLE_SECONDS)
             return False
         if has_signature_failure(ctx, namespace, catalog_name=catalog_name):
             if not state["signature_fix"] and recover_catalog_pull(

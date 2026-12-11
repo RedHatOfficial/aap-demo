@@ -225,7 +225,7 @@ See [`manifests/README.md`](manifests/README.md) for file-level detail and apply
 | `AO_IMPORT_DEMOS` | `1` | Download and synchronize upstream AO workflow exports after wiring |
 | `AO_DEMOS_REPOSITORY` | `https://github.com/ansible-tmm/aap-orchestrator-demos` | Upstream AO workflow repository |
 | `AO_DEMOS_REF` | `abcc1a1482a` | Pinned upstream demo commit |
-| `AO_LLM_PROVIDER` | `ollama` | `ollama` (Ollama on this machine), `external`, or `none` |
+| `AO_LLM_PROVIDER` | `none` (Python); `ollama` (`aap-demo-v1`) | `ollama` (Ollama on this machine), `external`, or `none` |
 | `AO_LLM_BASE_URL` | `https://api.openai.com/v1` for external, `http://192.168.127.254:11434/v1` for ollama | OpenAI-compatible endpoint AO calls |
 | `AO_LLM_MODEL` | `gpt-6-luna` | External model selected as AO's default after discovery |
 | `OLLAMA_MODEL` | the model chosen during `enable ao` | A model already pulled on the host Ollama; saved for later runs. `AO_LLM_MODEL` does not apply to Ollama |

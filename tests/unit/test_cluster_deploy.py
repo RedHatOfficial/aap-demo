@@ -44,6 +44,8 @@ def _which(*present: str):
 @pytest.fixture
 def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     """A runner that answers every call a successful deploy makes."""
+    # OLM installation is platform-independent now; its separate unit tests
+    # cover the packaged-manifest install path.
     secret = tmp_path / "pull-secret.json"
     secret.write_text("{}")
     app_ctx.config.set("deploy.pull_secret_path", str(secret))

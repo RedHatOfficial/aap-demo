@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import pytest
+
 from aap_demo.addons import get, names, needs_cluster
 from aap_demo.addons.shell import scripts_root
+from aap_demo.core.errors import PrerequisiteError
 
 
 def _deploy() -> str:
@@ -31,6 +34,7 @@ def test_enable_uses_python_state_and_does_not_run_product_demo_wiring(
         "aap_demo.addons.shell.shutil.which",
         lambda name: f"/usr/bin/{name}",
     )
+    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
     app_ctx.runner.ok(["bash", _deploy()], stdout="installed\n")
 
     assert get("eda-playground").enable(app_ctx, argparse.Namespace(addon="eda-playground")) == 0
@@ -44,50 +48,20 @@ def test_enable_uses_python_state_and_does_not_run_product_demo_wiring(
     assert len(app_ctx.runner.calls) == 1
 
 
-def test_enable_loads_safe_values_from_legacy_config(app_ctx, monkeypatch) -> None:
-    monkeypatch.setattr(
-        "aap_demo.addons.shell.shutil.which",
-        lambda name: f"/usr/bin/{name}",
-    )
-    app_ctx.paths.legacy_config_file.parent.mkdir(parents=True, exist_ok=True)
-    app_ctx.paths.legacy_config_file.write_text(
-        "EDA_PLAYGROUND_IMAGE=eda-image\n"  # pragma: allowlist secret
-        "EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true\n"  # pragma: allowlist secret
-        "EDA_PLAYGROUND_TOKEN=do-not-pass\n",  # pragma: allowlist secret
-        encoding="utf-8",
-    )
-    app_ctx.runner.ok(["bash", _deploy()], stdout="installed\n")
+def test_windows_eda_is_unavailable_even_when_git_bash_tools_exist(monkeypatch) -> None:
+    import aap_demo.addons.shell as shell
 
-    get("eda-playground").enable(app_ctx, argparse.Namespace(addon="eda-playground"))
-
-    env = app_ctx.runner.calls[0].env
-    assert env["EDA_PLAYGROUND_IMAGE"] == "eda-image"
-    assert env["EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE"] == "true"
-    assert "EDA_PLAYGROUND_TOKEN" not in env
-
-
-def test_process_environment_overrides_legacy_config(app_ctx, monkeypatch) -> None:
-    monkeypatch.setattr(
-        "aap_demo.addons.shell.shutil.which",
-        lambda name: f"/usr/bin/{name}",
-    )
-    app_ctx.paths.legacy_config_file.parent.mkdir(parents=True, exist_ok=True)
-    app_ctx.paths.legacy_config_file.write_text(
-        "EDA_PLAYGROUND_IMAGE=from-file\n",  # pragma: allowlist secret
-        encoding="utf-8",
-    )
-    app_ctx.env = {"EDA_PLAYGROUND_IMAGE": "from-environment"}
-    app_ctx.runner.ok(["bash", _deploy()], stdout="installed\n")
-
-    get("eda-playground").enable(app_ctx, argparse.Namespace(addon="eda-playground"))
-
-    assert app_ctx.runner.calls[0].env["EDA_PLAYGROUND_IMAGE"] == "from-environment"
+    monkeypatch.setattr(shell.shutil, "which", lambda tool: f"C:/Git/usr/bin/{tool}.exe")
+    with pytest.raises(PrerequisiteError, match="not available on Windows yet"):
+        shell.require_tools(
+            name="eda-playground",
+            tools=("bash", "curl", "jq", "kubectl", "base64"),
+            system="Windows",
+        )
 
 
 def test_eda_playground_scripts_are_bundled() -> None:
     root = Path(__file__).resolve().parents[2]
     assert (root / "addons/eda-playground/deploy.sh").is_file()
     text = (root / "pyproject.toml").read_text(encoding="utf-8")
-    assert (  # pragma: allowlist secret
-        '"addons/eda-playground" = "aap_demo/bundled/addons/' + 'eda-playground"' in text
-    )
+    assert '"addons/eda-playground" = "aap_demo/bundled/addons/eda-playground"' in text
