@@ -875,10 +875,8 @@ def _create(
     _configure_nipio(ctx, key, sleep=sleep)
 
     ctx.console.step("Configuring kubeconfig")
-    ctx.runner.run(["crc", "oc-env"])
-    destination = kubeconfig_mod.sync(ctx.runner, key=key, destination=ctx.kubeconfig)
-    kubeconfig_mod.activate_context(destination, kubeconfig_mod.default_kubeconfig_file(home))
-    ctx.console.checkpoint(f"Kubeconfig saved to {display_path(destination, home)}")
+    kubeconfig_mod.sync_local_context(ctx, key)
+    ctx.console.checkpoint(f"Kubeconfig saved to {display_path(ctx.kubeconfig, home)}")
     _wait_for_node(ctx, sleep=sleep)
 
     podman = which("podman")

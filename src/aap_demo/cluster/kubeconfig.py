@@ -24,6 +24,7 @@ from typing import Any, Dict
 
 import yaml
 
+from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.exec import ssh as ssh_mod
 
@@ -138,19 +139,47 @@ def render(raw_text: str) -> str:
     return yaml.safe_dump(_rename(parsed), sort_keys=False)
 
 
-def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) -> Path:
-    """Ports ``cmd_kubeconfig``. Returns ``destination``."""
+def _fetch(runner: Any, key: Path, *, validate: bool = True) -> str:
     raw_text = extract_raw(runner, key)
-
     if validate:
         _validate(runner, raw_text)
+    return render(raw_text)
 
-    return write_private(destination, render(raw_text))
+
+def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) -> Path:
+    """Ports ``cmd_kubeconfig``. Returns ``destination``."""
+    return write_private(destination, _fetch(runner, key, validate=validate))
 
 
 def default_kubeconfig_file(home: Path) -> Path:
     """The file ``oc`` and ``kubectl`` read when ``KUBECONFIG`` is unset."""
     return home / ".kube" / "config"
+
+
+def sync_local_context(ctx: AppContext, key: Path) -> Path:
+    """Refresh the managed oc login and select the demo context in the user's files."""
+    managed = ctx.paths.kubeconfig
+    selected = ctx.kubeconfig
+    home = Path(ctx.env.get("HOME") or Path.home())
+    default = default_kubeconfig_file(home)
+    shared = [default]
+    if selected != managed:
+        shared.append(selected)
+    if managed.is_symlink():
+        shared.append(managed)
+
+    text = _fetch(ctx.runner, key)
+    fresh = yaml.safe_load(text)
+    updates = {managed.resolve(): text}
+    # Resolve aliases and check every shared file before replacing any of them.
+    for target in dict.fromkeys(path.resolve() for path in shared):
+        updates[target] = _merged_context(fresh, target)
+    for target, content in updates.items():
+        try:
+            write_private(target, content)
+        except OSError as exc:
+            raise AapDemoError(f"Could not save kubeconfig {target}", hint=str(exc)) from exc
+    return default
 
 
 def activate_context(source: Path, target: Path) -> Path:
@@ -163,32 +192,34 @@ def activate_context(source: Path, target: Path) -> Path:
     fresh = yaml.safe_load(source.read_text(encoding="utf-8"))
     if not isinstance(fresh, dict):
         raise AapDemoError("Extracted kubeconfig is invalid")
+    return write_private(target.resolve(), _merged_context(fresh, target))
 
+
+def _merged_context(fresh: Dict[str, Any], target: Path) -> str:
     existing: Dict[str, Any] = {}
-    if target.is_file():
+    if target.exists():
         try:
-            loaded = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError as exc:
+            loaded = yaml.safe_load(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise AapDemoError(
                 f"Cannot read {target}",
                 hint="Fix that kubeconfig, or move it aside and run aap-demo kubeconfig again.",
             ) from exc
-        if isinstance(loaded, dict):
-            existing = loaded
+        if loaded is not None and not isinstance(loaded, dict):
+            raise AapDemoError(f"Invalid kubeconfig {target}: expected a mapping")
+        existing = loaded or {}
 
     for key in ("clusters", "contexts", "users"):
-        current = existing.get(key) or []
-        if not isinstance(current, list):
+        current = existing.get(key)
+        if current is None:
             current = []
-        kept = [
-            entry
-            for entry in current
-            if isinstance(entry, dict) and entry.get("name") != CONTEXT_NAME
-        ]
+        if not isinstance(current, list) or any(not isinstance(entry, dict) for entry in current):
+            raise AapDemoError(f"Invalid kubeconfig {target}: expected a list of {key}")
+        kept = [entry for entry in current if entry.get("name") != CONTEXT_NAME]
         incoming = [entry for entry in (fresh.get(key) or []) if isinstance(entry, dict)]
         existing[key] = kept + incoming
 
     existing["apiVersion"] = existing.get("apiVersion") or "v1"
     existing["kind"] = existing.get("kind") or "Config"
     existing["current-context"] = CONTEXT_NAME
-    return write_private(target, yaml.safe_dump(existing, sort_keys=False))
+    return yaml.safe_dump(existing, sort_keys=False)

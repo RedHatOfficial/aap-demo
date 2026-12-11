@@ -207,12 +207,15 @@ def test_create_refuses_the_openshift_preset(app_ctx) -> None:
 
 def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> None:
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    app_ctx.env = {**app_ctx.env, "KUBECONFIG": str(tmp_path / "legacy.yaml")}
     bootstrap.create(
         app_ctx,
         sleep=lambda _s: None,
         host=(8, 32768),
         which=lambda name: "/bin/" + name,
     )
+    assert app_ctx.paths.kubeconfig.is_file()
+    assert app_ctx.kubeconfig.is_file()
     assert "MicroShift: 4.22.0" in app_ctx.console.stdout
     assert runner.called("crc config set preset microshift")
     assert runner.called("crc config set modify-hosts-file false")
