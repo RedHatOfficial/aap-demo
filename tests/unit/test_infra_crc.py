@@ -99,6 +99,10 @@ def test_disk_usage_percent_from_real_crc_json() -> None:
     assert infra_crc.disk_usage_percent(data) == 30
 
 
+def test_current_disk_usage_field_wins_even_when_zero() -> None:
+    assert infra_crc.disk_usage_percent({"diskUsage": 0, "diskUse": 90, "diskSize": 100}) == 0
+
+
 def test_disk_usage_percent_zero_division_is_safe() -> None:
     assert infra_crc.disk_usage_percent({"diskUse": 5, "diskSize": 0}) == 0
 
