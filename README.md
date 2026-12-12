@@ -1,6 +1,7 @@
 # AAP Demo
 
 [![PyPI](https://img.shields.io/pypi/v/aap-demo)](https://pypi.org/project/aap-demo/)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/RedHatOfficial/aap-demo/badge)](https://scorecard.dev/viewer/?uri=github.com/RedHatOfficial/aap-demo)
 
 Ansible Automation Platform, on your own computer, for demos and trying things out.
 
