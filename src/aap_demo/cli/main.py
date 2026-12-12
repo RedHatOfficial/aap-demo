@@ -425,8 +425,24 @@ def build_parser(
     p.set_defaults(func=gui_cli.gui)
 
     # -- completion / help --------------------------------------------------
-    p = add("completion", "Not yet implemented (use aap-demo-v1): emit a shell completion script")
-    p.add_argument("shell", nargs="?", choices=("bash", "zsh", "fish", "powershell"))
+    p = add("completion", "Print or install shell completion (bash, zsh, fish, powershell)")
+    p.add_argument(
+        "shell",
+        nargs="?",
+        choices=("bash", "zsh", "fish", "powershell"),
+        help="Shell to complete in. Default: powershell on Windows, else $SHELL.",
+    )
+    which = p.add_mutually_exclusive_group()
+    which.add_argument(
+        "--install",
+        action="store_true",
+        help="Save the script and load it from the shell's startup file",
+    )
+    which.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="Remove what --install added",
+    )
     p.set_defaults(func=completion_cli.completion)
 
     add("help", "Show this help").set_defaults(func=None, command="help")
@@ -713,6 +729,13 @@ def run(
     raw_argv: List[str] = list(sys.argv[1:] if argv is None else argv)
     aap_argv = _aap_arguments(raw_argv)
     environ: Dict[str, str] = dict(os.environ if env is None else env)
+    if "_ARGCOMPLETE" in environ:
+        # A shell asking for completions; see cli/completion.py. The shell runs
+        # aap-demo with no arguments and the line in the environment, so this
+        # comes before the welcome text and the migration. argcomplete exits.
+        import argcomplete
+
+        argcomplete.autocomplete(build_parser())
     # QUIET counts even when a broken config leaves it out of the resolved values.
     _Parser.version_footer = not config_mod.is_true(environ.get("QUIET"))
 

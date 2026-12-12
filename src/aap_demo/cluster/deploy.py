@@ -249,10 +249,9 @@ def run(
     if not infra_crc.verify_version(ctx):
         raise AapDemoError("CRC version check failed")
 
-    ctx.console.step("Trusting the ingress certificate")
     from aap_demo.cluster import ingress_ca
 
-    ingress_ca.install(ctx)
+    ingress_ca.trust_step(ctx)
 
     ctx.console.step("Waiting for cluster networking")
     wait_for_ovn(ctx, sleep=sleep, clock=clock)

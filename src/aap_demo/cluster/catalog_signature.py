@@ -47,22 +47,33 @@ RECOVERY_SETTLE_SECONDS = 15
 
 _VERSION_RE = re.compile(r"^(\d+\.\d+)")
 
-#: The remote one-liner that rewrites policy.json. Byte-identical in effect to
-#: the bash heredoc: it only writes when the entry is not already
-#: ``insecureAcceptAnything``, and it prints CHANGED/UNCHANGED so the caller
-#: knows whether CRI-O needs a reload.
-_RELAX_SCRIPT = """
-import json
+#: Where the VM is told to fetch registry.redhat.io signatures. With the policy
+#: relaxed nothing checks them, but CRI-O still downloads every signature to
+#: store it with the image, and one HTTP 500 from Red Hat's signature server
+#: fails the whole pull (seen on the AAP operator bundle). Moving the file
+#: aside stops the download; the policy alone decides what is allowed.
+LOOKASIDE_CONFIG = "/etc/containers/registries.d/registry.redhat.io.yaml"
+LOOKASIDE_DISABLED_SUFFIX = ".aap-demo-disabled"
+
+#: The remote one-liner that rewrites policy.json and moves the lookaside
+#: config aside. It only changes what is not already done, and it prints
+#: CHANGED/UNCHANGED so the caller knows whether CRI-O needs a reload.
+_RELAX_SCRIPT = f"""
+import json, os
+changed = False
 p = "/etc/containers/policy.json"
 with open(p) as f: d = json.load(f)
-docker = d.setdefault("transports", {}).setdefault("docker", {})
+docker = d.setdefault("transports", {{}}).setdefault("docker", {{}})
 reg = docker.get("registry.redhat.io", [])
 if not reg or reg[0].get("type") != "insecureAcceptAnything":
-    docker["registry.redhat.io"] = [{"type": "insecureAcceptAnything"}]
+    docker["registry.redhat.io"] = [{{"type": "insecureAcceptAnything"}}]
     with open(p, "w") as f: json.dump(d, f, indent=4)
-    print("CHANGED")
-else:
-    print("UNCHANGED")
+    changed = True
+lookaside = "{LOOKASIDE_CONFIG}"
+if os.path.exists(lookaside):
+    os.replace(lookaside, lookaside + "{LOOKASIDE_DISABLED_SUFFIX}")
+    changed = True
+print("CHANGED" if changed else "UNCHANGED")
 """
 
 

@@ -148,9 +148,92 @@ def test_the_ssh_forward_is_only_checked_on_macos() -> None:
     assert "fail" not in _levels(checks)
 
 
-def test_platforms_without_ps_skip_the_daemon_check() -> None:
-    checks = _run(_probe(system="Windows", daemons=lambda: None))
-    assert "not checked on this platform" in _text(checks)
+def test_a_host_whose_processes_cannot_be_listed_skips_the_daemon_check() -> None:
+    checks = _run(_probe(system="Linux", daemons=lambda: None))
+    assert "crc daemon: could not list running processes" in _text(checks)
+    assert "fail" not in _levels(checks)
+
+
+WIN_CRC = r"C:\Program Files\Red Hat OpenShift Local\crc.exe"
+
+
+def test_the_windows_daemon_from_the_installed_crc_passes() -> None:
+    # which() reports PATHEXT's case; the process reports the file's.
+    checks = _run(
+        _probe(
+            system="Windows",
+            which_crc=lambda: WIN_CRC.replace("crc.exe", "crc.EXE"),
+            daemons=lambda: [f'"{WIN_CRC}" daemon'],
+            resolve=lambda p: p,
+        )
+    )
+    assert "crc daemon running" in _text(checks)
+    assert "fail" not in _levels(checks)
+
+
+def test_paths_differing_only_in_case_are_different_files_off_windows() -> None:
+    checks = _run(_probe(daemons=lambda: ["/usr/local/bin/CRC daemon"]))
+    assert "crc daemon runs /usr/local/bin/CRC" in _text(checks)
+
+
+def test_a_windows_daemon_from_another_install_fails() -> None:
+    old = r"C:\Users\me\old-crc\crc.exe"
+    checks = _run(
+        _probe(system="Windows", which_crc=lambda: WIN_CRC, daemons=lambda: [f'"{old}" daemon'])
+    )
+    assert f"crc daemon runs {old}" in _text(checks)
+    assert crc_host.FIX_HINT in _text(checks)
+
+
+def test_a_stopped_windows_daemon_with_a_vm_fails() -> None:
+    checks = _run(_probe(system="Windows", which_crc=lambda: WIN_CRC, daemons=lambda: []))
+    assert "crc daemon is not running" in _text(checks)
+
+
+def test_split_command_reads_quoted_windows_paths() -> None:
+    assert crc_host.split_command(f'"{WIN_CRC}" daemon --log-level debug') == (
+        WIN_CRC,
+        ["daemon", "--log-level", "debug"],
+    )
+    assert crc_host.split_command("/usr/local/crc/crc daemon") == (
+        "/usr/local/crc/crc",
+        ["daemon"],
+    )
+    assert crc_host.split_command("   ") == ("", [])
+
+
+def test_daemon_lines_reads_the_windows_process_list() -> None:
+    listing = "\r\n".join(
+        [
+            f'"{WIN_CRC}" daemon',
+            r'"C:\Program Files\Red Hat OpenShift Local\crc-background-launcher.exe" daemon',
+            "crc.exe  start",
+            "",
+        ]
+    )
+    assert crc_host.daemon_lines(listing) == [f'"{WIN_CRC}" daemon']
+    assert crc_host._is_crc_operation("CRC.EXE stop")
+
+
+def test_each_os_lists_processes_its_own_way(tmp_path: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(crc_host.shutil, "which", lambda name: f"/usr/bin/{name}")
+    seen: Dict[str, List[str]] = {}
+
+    class _Runner:
+        def __init__(self, system: str) -> None:
+            self.system = system
+
+        def run(self, argv: List[str], **_: Any) -> Any:
+            seen[self.system] = list(argv)
+            return type("R", (), {"ok": True, "stdout": f'"{WIN_CRC}" daemon\n'})()
+
+    for system in ("Windows", "Linux", "Darwin"):
+        assert crc_host.HostProbe.live(_Runner(system), tmp_path, system=system).daemons() == [
+            f'"{WIN_CRC}" daemon'
+        ]
+    assert seen["Windows"][0] == "powershell"
+    assert "crc.exe" in seen["Windows"][-1]
+    assert seen["Linux"] == seen["Darwin"] == list(crc_host.DEFAULT_PROCESS_LISTER)
 
 
 def test_daemon_lines_matches_only_the_crc_daemon() -> None:

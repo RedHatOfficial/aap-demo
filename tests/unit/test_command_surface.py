@@ -12,8 +12,6 @@ STUBS = (
     ["playbooks"],
     ["playbooks", "list"],
     ["gui"],
-    ["completion"],
-    ["completion", "bash"],
 )
 
 
@@ -21,7 +19,7 @@ def test_unimplemented_stubs_share_help_exit_and_error(tmp_path, capsys, monkeyp
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("AAP_DEMO_DIR", str(tmp_path))
     help_text = build_parser().format_help()
-    for name in ("addon", "playbooks", "gui", "completion"):
+    for name in ("addon", "playbooks", "gui"):
         assert "Not yet implemented (use aap-demo-v1)" in help_text
         assert name in help_text
 
