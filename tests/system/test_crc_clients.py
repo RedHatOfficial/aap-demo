@@ -210,5 +210,5 @@ def test_native_ssh_accepts_guest_restart_options(tmp_path):
     settings = result.stdout.lower().splitlines()
     assert "hostname 127.0.0.1" in settings
     assert "port 2222" in settings
-    assert "userknownhostsfile none" in settings
+    assert f"userknownhostsfile {os.devnull.lower()}" in settings
     assert command[-1] == "sudo systemctl restart microshift"
