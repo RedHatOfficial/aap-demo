@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- CI: every GitHub Action is pinned to a commit SHA with its version in a comment, for the
+  OpenSSF Scorecard Pinned-Dependencies check. Dependabot opens one weekly pull request to keep
+  the pins current.
 - The PyPI publish workflow uses `pypa/gh-action-pypi-publish` v1.14.3, which fixes the critical
   advisory GHSA-5xjx-3w67-w9x9 (a revoked CA in Sigstore's trust chain for Trusted Publishing). From #419.
 - `ao-pr-testing`: the plaibook review job failed on every run with "couldn't resolve module/action
