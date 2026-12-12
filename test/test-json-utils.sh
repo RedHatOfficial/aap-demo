@@ -15,9 +15,21 @@ if [ "$(aap_demo_json_value openshiftStatus "$payload")" != 'Unreachable' ]; the
   echo '✗ JSON utility did not read the OpenShift status' >&2
   exit 1
 fi
-if [ "$(aap_demo_json_disk_percent "$payload")" != '25' ]; then
-  echo '✗ JSON utility did not calculate disk percentage' >&2
-  exit 1
-fi
+assert_disk_percent() {
+  local payload="$1" expected="$2" actual
+  actual=$(aap_demo_json_disk_percent "$payload")
+  if [ "$actual" != "$expected" ]; then
+    echo "✗ Expected disk usage of $expected%, got $actual% for $payload" >&2
+    exit 1
+  fi
+}
+
+assert_disk_percent "$payload" 25
+assert_disk_percent '{"diskUsage": 29, "diskSize": 100}' 29
+assert_disk_percent '{"diskUsage": 95, "diskUse": 25, "diskSize": 100}' 95
+assert_disk_percent '{"diskUsage": 0, "diskUse": 25, "diskSize": 100}' 0
+assert_disk_percent '{"diskUsage": 25, "diskSize": 0}' 0
+assert_disk_percent '{"diskUsage": 25, "diskSize": -1}' 0
+assert_disk_percent '{"diskUsage": 25}' 0
 
 echo 'JSON utility checks passed'

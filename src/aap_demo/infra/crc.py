@@ -184,10 +184,9 @@ def disk_usage_percent(data: Dict[str, Any]) -> int:
     """CRC reports bytes under diskUsage; older status output uses diskUse."""
     used = data.get("diskUsage", data.get("diskUse", 0))
     total = data.get("diskSize", 0)
-    try:
-        return int(used / total * 100)
-    except (TypeError, ZeroDivisionError):
+    if not isinstance(used, int) or used < 0 or not isinstance(total, int) or total <= 0:
         return 0
+    return used * 100 // total
 
 
 def prune_images(ctx: Any) -> int:
