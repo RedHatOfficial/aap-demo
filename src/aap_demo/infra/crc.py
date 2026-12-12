@@ -445,7 +445,13 @@ def ensure_managed_crc(ctx: Any, *, which: Callable[[str], Optional[str]]) -> Tu
         f"(current CRC is {client or 'not installed'}, "
         f"MicroShift {microshift or 'unknown'})..."
     )
-    crc_install.install_managed_release(ctx, current=found)
+
+    def ready() -> bool:
+        check = ctx.runner.run(["crc", "version"])
+        text = check.stdout if check.ok else ""
+        return not _needs_managed_crc(crc_client_version(text), bundled_microshift_version(text))
+
+    crc_install.install_managed_release(ctx, current=found, current_version=client, ready=ready)
     if microshift:
         removed = crc_install.remove_old_bundle_cache(
             Path(ctx.env.get("HOME") or Path.home()), microshift

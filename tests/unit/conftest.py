@@ -54,3 +54,46 @@ def _no_host_tools(monkeypatch: pytest.MonkeyPatch, _stub_dir: Path) -> None:
     # subprocess.run and check_output look Popen up here, so this also covers
     # code that does not go through SubprocessRunner.
     monkeypatch.setattr(subprocess, "Popen", _GuardedPopen)
+
+
+def _find_bash() -> str:
+    """bash on PATH, or Git for Windows' bash beside git.exe; "" when there is none."""
+    found = shutil.which("bash")
+    if found:
+        return found
+    git = shutil.which("git")
+    if git and os.name == "nt":
+        # git.exe sits in <Git>\cmd or <Git>\bin; bash.exe is in <Git>\bin.
+        candidate = Path(git).resolve().parent.parent / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+@pytest.fixture
+def bash() -> str:
+    """A bash to run shell scripts under test, or skip when the machine has none."""
+    found = _find_bash()
+    if not found:
+        pytest.skip("no bash on this machine (on Windows, install Git for Windows)")
+    return found
+
+
+@pytest.fixture(scope="session")
+def _can_symlink(tmp_path_factory: pytest.TempPathFactory) -> bool:
+    probe = tmp_path_factory.mktemp("symlink-probe")
+    try:
+        (probe / "link").symlink_to(probe / "target")
+    except OSError:
+        return False
+    return True
+
+
+@pytest.fixture
+def symlinks(_can_symlink: bool) -> None:
+    """Skip a test that makes symlinks when this account may not create them.
+
+    Windows allows it only in an elevated shell or with Developer Mode on.
+    """
+    if not _can_symlink:
+        pytest.skip("this account cannot create symlinks (Windows: enable Developer Mode)")

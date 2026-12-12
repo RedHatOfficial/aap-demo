@@ -65,6 +65,9 @@ CLI_ONLY_OPTIONS = frozenset(
         "--extra-vars",
         "-e",
         "--stdin",
+        # completion --install / --uninstall: actions, not settings.
+        "--install",
+        "--uninstall",
     }
 )
 
@@ -100,7 +103,7 @@ def add_schema_arguments(
         default = values.get(key, prop.get("default"))
         kwargs: Dict[str, Any] = {
             "dest": _dest_for(section_name, key),
-            "help": prop.get("description"),
+            "help": schema.cli_help(prop),
             "default": argparse.SUPPRESS if suppress else default,
         }
 

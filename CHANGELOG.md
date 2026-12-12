@@ -6,6 +6,8 @@
   through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
   warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
   See [Writing a command plugin](docs/guides/plugins.md).
+- The PyPI publish workflow uses `pypa/gh-action-pypi-publish` v1.14.3, which fixes the critical
+  advisory GHSA-5xjx-3w67-w9x9 (a revoked CA in Sigstore's trust chain for Trusted Publishing). From #419.
 - `ao-pr-testing`: the plaibook review job failed on every run with "couldn't resolve module/action
   'aknochow.cursor.bridge'", because the source was pinned to a September commit while the
   `plaibook-ee:latest` image moved on. The addon now pins one plaibook release, `0.1.35` by default
