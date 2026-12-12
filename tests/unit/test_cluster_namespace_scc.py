@@ -61,6 +61,27 @@ def test_oc_path_grants_both_sccs_to_the_namespace_group(app_ctx) -> None:
     ]
 
 
+def test_nfs_can_grant_only_privileged_with_kubectl(app_ctx) -> None:
+    binding = scc.binding_name("privileged", "nfs-storage")
+    runner = FakeRunner().fail(["kubectl", "get", "clusterrolebinding", binding])
+    runner.ok(["kubectl", "create", "clusterrolebinding", binding])
+    app_ctx.runner = runner
+
+    scc.require_namespace_sccs(app_ctx, "nfs-storage", which=_which(), required=("privileged",))
+
+    assert len(runner.commands) == 2
+    assert runner.called(
+        [
+            "kubectl",
+            "create",
+            "clusterrolebinding",
+            binding,
+            "--clusterrole=system:openshift:scc:privileged",
+            "--group=system:serviceaccounts:nfs-storage",
+        ]
+    )
+
+
 def test_oc_path_reports_each_failure_and_still_tries_the_second(app_ctx) -> None:
     """Bash sets ``_rc=1`` and keeps going; it never returns after the first."""
 

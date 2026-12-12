@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from aap_demo import data as packaged
 from aap_demo.cluster import coredns, preflight, pull_secret
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
+from aap_demo.cluster import scc as scc_mod
 from aap_demo.core import config as config_mod
 from aap_demo.core import host as host_facts
 from aap_demo.core import prompts
@@ -472,16 +473,7 @@ def install_nfs(ctx: AppContext) -> None:
         ctx.console.checkpoint("nfs-local-rwx StorageClass already exists")
         return
     ctx.console.progress("Granting the privileged SCC")
-    ctx.runner.run(
-        [
-            "oc",
-            "adm",
-            "policy",
-            "add-scc-to-group",
-            "privileged",
-            "system:serviceaccounts:nfs-storage",
-        ]
-    )
+    scc_mod.require_namespace_sccs(ctx, "nfs-storage", required=("privileged",))
     listed = ctx.runner.run(
         [
             "kubectl",
@@ -866,7 +858,6 @@ def _create(
     _configure_nipio(ctx, key, sleep=sleep)
 
     ctx.console.step("Configuring kubeconfig")
-    ctx.runner.run(["crc", "oc-env"])
     kubeconfig_mod.sync_local_context(ctx, key)
     ctx.console.checkpoint(f"Kubeconfig saved to {display_path(ctx.kubeconfig, home)}")
     _wait_for_node(ctx, sleep=sleep)

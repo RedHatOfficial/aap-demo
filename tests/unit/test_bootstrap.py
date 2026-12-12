@@ -35,6 +35,11 @@ users:
 """
 
 
+@pytest.fixture(autouse=True)
+def _resolve_oc(monkeypatch):
+    monkeypatch.setattr(bootstrap.scc_mod, "resolve_oc", lambda _env: "oc")
+
+
 def _ssh(argv):
     text = "ok"
     joined = " ".join(argv)
