@@ -27,7 +27,8 @@ def test_native_config_guard_sync_and_oc_handoff(app_ctx, clean_env, monkeypatch
     # Put current-context and its cluster in a later file, leaving the first empty.
     home = tmp_path / "demo profile"
     home.mkdir()
-    first = home / "first config"
+    first = home / ("first;config" if os.name == "nt" else "first config")
+    first_entry = f'"{first}"' if os.name == "nt" else str(first)
     # A quoted semicolon is part of a Windows filename in Go's filepath.SplitList.
     shared = home / ("shared;config" if os.name == "nt" else "shared config")
     shared_entry = f'"{shared}"' if os.name == "nt" else str(shared)
@@ -45,7 +46,7 @@ def test_native_config_guard_sync_and_oc_handoff(app_ctx, clean_env, monkeypatch
         "HOMEDRIVE": home.drive,
         "HOMEPATH": str(home)[len(home.drive) :],
         "AAP_DEMO_DIR": str(home / "state"),
-        "KUBECONFIG": os.pathsep.join((str(first), shared_entry)),
+        "KUBECONFIG": os.pathsep.join((first_entry, shared_entry)),
         "QUIET": "true",
     }
     app_ctx.env = env
@@ -104,6 +105,16 @@ def test_native_config_guard_sync_and_oc_handoff(app_ctx, clean_env, monkeypatch
     result = subprocess.run(
         [*args, "--kubeconfig", str(first), "config", "current-context"],
         env=empty_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "aap-demo"
+
+    result = subprocess.run(
+        [*args, "config", "current-context"],
+        env={**empty_env, "AAP_DEMO_KUBECONFIG": str(first)},
         capture_output=True,
         text=True,
         timeout=30,

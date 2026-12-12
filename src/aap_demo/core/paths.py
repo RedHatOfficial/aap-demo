@@ -146,6 +146,12 @@ def _xdg_root(
     return base / APP_NAME
 
 
+def kubeconfig_env_value(path: Path) -> str:
+    """Encode one filename for client-go's KUBECONFIG list."""
+    value = str(path)
+    return f'"{value}"' if os.name == "nt" and ";" in value else value
+
+
 def display_path(path: Path, home: Path) -> str:
     """``~/...`` when ``path`` is inside ``home``.
 

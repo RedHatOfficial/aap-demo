@@ -27,6 +27,7 @@ import yaml
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
+from aap_demo.core.paths import kubeconfig_env_value
 from aap_demo.exec import ssh as ssh_mod
 
 CONTEXT_NAME = "aap-demo"
@@ -94,7 +95,9 @@ def _validate(runner: Any, raw_text: str) -> None:
     """Mirrors bash's ``KUBECONFIG=$tmp kubectl config view`` validation step."""
     with tempfile.TemporaryDirectory(prefix="aap-demo-kubeconfig-") as directory:
         path = write_private(Path(directory) / "kubeconfig", raw_text)
-        result = runner.run(["kubectl", "config", "view"], env={"KUBECONFIG": str(path)})
+        result = runner.run(
+            ["kubectl", "config", "view"], env={"KUBECONFIG": kubeconfig_env_value(path)}
+        )
     if not result.ok:
         raise AapDemoError(
             "Extracted kubeconfig is invalid",
@@ -235,7 +238,9 @@ def sync_local_context(ctx: AppContext, key: Path) -> Path:
     managed = ctx.paths.kubeconfig
     selected = ctx.kubeconfig
     default = default_kubeconfig_file(ctx.env).resolve()
-    shared = [selected] if selected != managed or managed.is_symlink() else []
+    shared = [selected] if selected != managed else []
+    if managed.is_symlink():
+        shared.append(managed)
     if default not in {path.resolve() for path in ctx.kubeconfig_files[1:]}:
         shared.append(default)
     text = _fetch(ctx.runner, key)

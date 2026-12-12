@@ -184,6 +184,31 @@ def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monk
     assert yaml.safe_load(shared.read_text())["current-context"] == "aap-demo"
 
 
+def test_sync_preserves_existing_contexts_through_a_managed_symlink(
+    app_ctx, fake_runner, tmp_path, monkeypatch
+):
+    managed = app_ctx.paths.kubeconfig
+    shared = tmp_path / "shared.yaml"
+    shared.write_text(SAMPLE_KUBECONFIG)
+    managed.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        managed.symlink_to(shared)
+    except OSError as exc:
+        pytest.skip(f"cannot create symlink on this host: {exc}")
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(tmp_path / "selected.yaml")}
+    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
+    fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    fake_runner.ok("kubectl config view")
+
+    ops.kubeconfig(app_ctx, argparse_namespace())
+
+    assert managed.is_symlink()
+    merged = yaml.safe_load(shared.read_bytes())
+    assert merged["current-context"] == "aap-demo"
+    assert [entry["name"] for entry in merged["contexts"]] == ["microshift", "aap-demo"]
+
+
 def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(
     app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:

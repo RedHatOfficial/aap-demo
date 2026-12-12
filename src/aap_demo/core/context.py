@@ -17,7 +17,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from aap_demo.core.config import Config
 from aap_demo.core.console import Console
 from aap_demo.core.events import EventEmitter
-from aap_demo.core.paths import Paths
+from aap_demo.core.paths import Paths, kubeconfig_env_value
 from aap_demo.core.secrets import SecretStore
 
 
@@ -85,5 +85,5 @@ class AppContext:
             or env.get("AAP_DEMO_KUBECONFIG")
             or not self._ambient_kubeconfig_files()
         ):
-            env["KUBECONFIG"] = str(self.kubeconfig)
+            env["KUBECONFIG"] = kubeconfig_env_value(self.kubeconfig)
         return env
