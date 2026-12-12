@@ -21,13 +21,21 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      # The base branch's copy of the check, so a pull request cannot change its own check.
+      - name: Checkout the base branch
         uses: actions/checkout@v4
         with:
-          # The base branch's copy of the check, so a pull request cannot change its own check.
           ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      # Only until the check exists on the base branch (the pull request that adds it).
+      - name: Checkout the pull request
+        if: ${{ hashFiles('base/.github/scripts/pr_hygiene.py') == '' }}
+        uses: actions/checkout@v4
+        with:
+          path: base
           persist-credentials: false
       - name: Check the pull request
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/pr_hygiene.py "$GITHUB_REPOSITORY" "$GITHUB_EVENT_PATH"
+        run: python3 base/.github/scripts/pr_hygiene.py "$GITHUB_REPOSITORY" "$GITHUB_EVENT_PATH"
