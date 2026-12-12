@@ -82,7 +82,7 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
     preflight.require_local_kubeconfig(ctx)
     ctx.console.out("")
     ctx.console.step("aap-demo start - Starting CRC cluster...")
-    started = ctx.runner.run(["crc", "start"], sink=ctx.console.log_sink(verbose=ctx.verbose))
+    started = infra_crc.start_vm(ctx)
     if not started.ok:
         raise AapDemoError(
             f"crc start failed (exit {started.returncode})",
