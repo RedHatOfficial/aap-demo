@@ -62,13 +62,16 @@ class AppContext:
         explicit = self.env.get("AAP_DEMO_KUBECONFIG")
         if explicit:
             return (Path(explicit),)
+        return self._ambient_kubeconfig_files() or (self.paths.kubeconfig,)
+
+    def _ambient_kubeconfig_files(self) -> Tuple[Path, ...]:
         value = self.env.get("KUBECONFIG", "")
         if os.name == "nt":
             # Go's filepath.SplitList allows semicolons inside double quotes.
             entries = [entry.replace('"', "") for entry in re.findall(r'(?:[^;"]|"[^"]*")+', value)]
         else:
             entries = value.split(os.pathsep)
-        return tuple(Path(entry) for entry in entries if entry) or (self.paths.kubeconfig,)
+        return tuple(dict.fromkeys(Path(entry) for entry in entries if entry))
 
     @property
     def kubeconfig(self) -> Path:
@@ -80,7 +83,7 @@ class AppContext:
         if (
             self.kubeconfig_override is not None
             or env.get("AAP_DEMO_KUBECONFIG")
-            or not env.get("KUBECONFIG", "").strip(os.pathsep)
+            or not self._ambient_kubeconfig_files()
         ):
             env["KUBECONFIG"] = str(self.kubeconfig)
         return env

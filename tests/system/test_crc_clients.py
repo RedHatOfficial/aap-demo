@@ -69,8 +69,9 @@ def test_native_config_guard_sync_and_oc_handoff(app_ctx, clean_env, monkeypatch
     monkeypatch.setattr(kubeconfig, "extract_raw", lambda *_: guest)
     # Match the command-line child's AAP_DEMO_DIR.
     app_ctx.paths = resolve_paths(env)
-    default = kubeconfig.sync_local_context(app_ctx, home / "unused-key")
-    assert default == home / ".kube" / "config"
+    managed = kubeconfig.sync_local_context(app_ctx, home / "unused-key")
+    assert managed == app_ctx.paths.kubeconfig
+    assert kubeconfig.default_kubeconfig_file(env).is_file()
     view = app_ctx.runner.run(["kubectl", "config", "view", "-o", "json"], check=True)
     merged = yaml.safe_load(view.stdout)
     assert merged["current-context"] == "aap-demo"
@@ -99,6 +100,41 @@ def test_native_config_guard_sync_and_oc_handoff(app_ctx, clean_env, monkeypatch
     assert wrapped.returncode == direct.returncode != 0
     assert wrapped.stderr == direct.stderr
 
+    empty_env = {**env, "AAP_DEMO_DIR": str(home / "empty state")}
+    result = subprocess.run(
+        [*args, "--kubeconfig", str(first), "config", "current-context"],
+        env=empty_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "aap-demo"
+
+
+def test_native_materialized_context_keeps_authentication(app_ctx, clean_env, tmp_path):
+    first, second = (tmp_path / name for name in ("first", "second"))
+    first.write_text(
+        "current-context: ignored\ncontexts: [{name: ignored, context: {cluster: local}}]\n",
+        encoding="utf-8",
+    )
+    second.write_text(
+        "clusters: [{name: local, cluster: {server: 'https://127.0.0.1:6443'}}]\n"
+        "contexts: [{name: selected, context: {cluster: local, user: selected}}]\n"
+        "users: [{name: selected, user: {token: test-token, client-key-data: YQ==}}]\n",
+        encoding="utf-8",
+    )
+    app_ctx.env = {**clean_env, "KUBECONFIG": os.pathsep.join(map(str, (first, second)))}
+    app_ctx.kube_context = "selected"
+    app_ctx.runner = SubprocessRunner(base_env=app_ctx.env)
+
+    path = kubeconfig.materialize_current_context(app_ctx, tmp_path / "flattened")
+    result = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert result["current-context"] == "selected"
+    assert result["users"] == [
+        {"name": "selected", "user": {"token": "test-token", "client-key-data": "YQ=="}}
+    ]
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows client-go has multiple home locations")
 def test_windows_default_config_matches_native_client_home(clean_env, tmp_path):
@@ -118,6 +154,34 @@ def test_windows_default_config_matches_native_client_home(clean_env, tmp_path):
     assert kubeconfig.default_kubeconfig_file(env) == default
     result = SubprocessRunner(base_env=env).run(["oc", "config", "current-context"], check=True)
     assert result.stdout.strip() == "profile-context"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows kubeconfig access control")
+def test_windows_new_kubeconfig_is_private_and_refresh_retains_its_acl(tmp_path):
+    destination = tmp_path / "demo credentials"
+
+    def read_acl():
+        return subprocess.check_output(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                "$acl = Get-Acl -LiteralPath $env:AAP_TEST_CONFIG; "
+                "$acl.AreAccessRulesProtected; $acl.Sddl",
+            ],
+            env={**os.environ, "AAP_TEST_CONFIG": str(destination)},
+            text=True,
+            timeout=20,
+        ).splitlines()
+
+    kubeconfig.write_private(destination, "original")
+    protection, descriptor = read_acl()
+    assert protection == "True"
+    assert ";;;OW)" in descriptor
+
+    kubeconfig.write_private(destination, "refreshed")
+    assert read_acl() == [protection, descriptor]
+    assert destination.read_text(encoding="utf-8") == "refreshed"
 
 
 def test_native_ssh_accepts_guest_restart_options(tmp_path):

@@ -115,7 +115,7 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.ok(
-        ["kubectl", "config", "view", "--minify", "--flatten"],
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
         stdout="apiVersion: v1\nkind: Config\n",
     )
     app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
@@ -164,7 +164,7 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.ok(
-        ["kubectl", "config", "view", "--minify", "--flatten"],
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
         stdout="apiVersion: v1\nkind: Config\n",
     )
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")
@@ -189,7 +189,7 @@ def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> 
     _namespace_missing(app_ctx)
     _registry_pull_secret_ready(app_ctx)
     app_ctx.runner.ok(
-        ["kubectl", "config", "view", "--minify", "--flatten"],
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
         stdout="apiVersion: v1\nkind: Config\n",
     )
     app_ctx.runner.fail(["~ansible-playbook$"], stderr="playbook failed")

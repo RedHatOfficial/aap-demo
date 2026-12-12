@@ -47,7 +47,24 @@ def resolve_oc(env: Mapping[str, str]) -> Optional[str]:
     """Resolve an executable without allowing Windows CWD shadowing."""
     if os.name == "nt":
         return bundled_oc(env) or _path_oc(env)
-    return shutil.which("oc", path=env.get("PATH")) or bundled_oc(env)
+    return shutil.which("oc", path=env.get("PATH", os.defpath)) or bundled_oc(env)
+
+
+def _requires_default_kubeconfig(args: Sequence[str]) -> bool:
+    if args and args[0] == "help":
+        return False
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in ("-h", "--help", "--help=true"):
+            return False
+        if arg.startswith("--kubeconfig=") and arg.partition("=")[2]:
+            return False
+        if arg == "--kubeconfig" and index + 1 < len(args):
+            value = args[index + 1]
+            if value and not value.startswith("-"):
+                return False
+    return True
 
 
 def exec_oc(
@@ -62,7 +79,7 @@ def exec_oc(
 ) -> None:
     """Replace this process with ``oc`` using ``kubeconfig`` as ``KUBECONFIG``."""
     child_env = dict(os.environ if env is None else env)
-    if not kubeconfig.is_file():
+    if _requires_default_kubeconfig(args) and not kubeconfig.is_file():
         home = Path(child_env.get("HOME") or Path.home())
         raise AapDemoError(
             f"Kubeconfig not found: {display_path(kubeconfig, home)}",
@@ -70,7 +87,11 @@ def exec_oc(
         )
     child_env["KUBECONFIG"] = str(kubeconfig)
     executable = resolve_oc(child_env)
-    argv = [executable or "oc", *args]
+    if executable is None:
+        raise PrerequisiteError(
+            "oc not found", hint="Install the OpenShift CLI and make sure it is on PATH."
+        )
+    argv = [executable, *args]
     windows = os.name == "nt" if is_windows is None else is_windows
     if windows:
         try:

@@ -178,11 +178,10 @@ def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monk
     fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
     fake_runner.ok("kubectl config view")
 
-    with pytest.raises(AapDemoError, match="symlinked kubeconfig"):
-        ops.kubeconfig(app_ctx, argparse_namespace())
+    ops.kubeconfig(app_ctx, argparse_namespace())
 
     assert link.is_symlink()
-    assert yaml.safe_load(shared.read_text())["current-context"] == "microshift"
+    assert yaml.safe_load(shared.read_text())["current-context"] == "aap-demo"
 
 
 def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(
@@ -204,13 +203,15 @@ def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(
     assert seen["args"] == ["get", "pods", "-n", "aap"]
 
 
-def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path) -> None:
+def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path, monkeypatch) -> None:
     from aap_demo.exec import oc as oc_mod
 
     secret = tmp_path / "home" / ".local" / "state" / "aap-demo" / "kubeconfig.microshift"
     secret.parent.mkdir(parents=True)
     secret.write_text("apiVersion: v1\n")
     seen: dict = {}
+    executable = str(tmp_path / "trusted" / "oc")
+    monkeypatch.setattr(oc_mod, "resolve_oc", lambda _env: executable)
 
     def exec_func(file: str, argv: list, env: dict) -> None:
         seen["argv"] = list(argv)
@@ -223,7 +224,7 @@ def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path) ->
         exec_func=exec_func,
         is_windows=False,
     )
-    assert seen["argv"] == ["oc", "cluster-info"]
+    assert seen["argv"] == [executable, "cluster-info"]
     assert seen["kubeconfig"] == str(secret)
 
     missing = tmp_path / "missing"

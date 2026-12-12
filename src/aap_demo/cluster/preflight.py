@@ -149,6 +149,12 @@ def _read_config(ctx: AppContext, *args: str) -> str:
     files = ctx.kubeconfig_files
     select = ["--kubeconfig", str(files[0])] if len(files) == 1 else []
     result = ctx.runner.run(["kubectl", *select, "config", *args], env=ctx.kube_env())
+    if (
+        not result.ok
+        and args[0] == "view"
+        and not result.stderr.strip().endswith("current-context must exist in order to minify")
+    ):
+        raise AapDemoError("Could not read the selected kubeconfig", hint=result.stderr.strip())
     return result.stdout.strip()
 
 
@@ -240,6 +246,7 @@ def setup_kubeconfig(
     *,
     which: Optional[Callable[[str], Optional[str]]] = None,
     guard: bool = True,
+    for_write: bool = False,
 ) -> Path:
     """Ports ``setup_kubeconfig``. Returns the path in use.
 
@@ -255,6 +262,9 @@ def setup_kubeconfig(
             hint="Install kubectl and make sure it is on PATH: "
             "https://kubernetes.io/docs/tasks/tools/",
         )
+    if for_write:
+        _export(ctx)
+        return ctx.kubeconfig
 
     override = ctx.kubeconfig_override
     if override is not None:

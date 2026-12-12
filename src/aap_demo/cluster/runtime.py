@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import platform
-import shutil
 import tempfile
 import time
 from contextlib import contextmanager
@@ -208,7 +207,7 @@ def repair(
     ctx: AppContext,
     *,
     sleep: Callable[[float], None] = time.sleep,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
     """Ports ``cmd_repair``: SCCs, CoreDNS, and a restart of stuck pods.
 

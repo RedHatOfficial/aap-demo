@@ -312,6 +312,8 @@ def build_parser(
             "(~/.local/state/aap-demo/kubeconfig.microshift by default)."
         ),
         add_help=False,
+        # No argv token can contain NUL. Treat leading oc flags as positional.
+        prefix_chars="\0",
         formatter_class=_Formatter,
     )
     oc_parser.add_argument("oc_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -530,12 +532,15 @@ def _runs_without_config(args: argparse.Namespace) -> bool:
 def _aap_arguments(argv: List[str]) -> List[str]:
     """Exclude oc's payload from early option reads, respecting global option values."""
     if "oc" in argv:
-        root = argparse.ArgumentParser(add_help=False)
+        root = argparse.ArgumentParser(add_help=False, exit_on_error=False)
         _add_global_options(root, {}, suppress=True)
         root.add_argument("tail", nargs=argparse.REMAINDER)
-        options, _ = root.parse_known_args(argv)
+        try:
+            options, _ = root.parse_known_args(argv)
+        except argparse.ArgumentError:
+            return argv
         if options.tail[:1] == ["oc"]:
-            return argv[: len(argv) - len(options.tail)]
+            return argv[: len(argv) - len(options.tail) + 1]
     return argv
 
 
@@ -624,7 +629,6 @@ CLUSTER_COMMANDS = frozenset(
         "status",
         "diagnose",
         "ssh",
-        "kubeconfig",
         "redhat-status",
         "rh-status",
         "clean",
@@ -643,13 +647,12 @@ CLUSTER_COMMANDS = frozenset(
 #: cluster state themselves — ``deploy`` starts or creates the cluster rather
 #: than warning about it, and printing "No cluster exists" immediately before
 #: creating one would contradict the action being taken.
-#: ``create`` belongs here too: it builds the cluster, so the "no cluster"
-#: warning would contradict the command. ``destroy`` stays out of both sets
-#: because bash runs it with no kubeconfig preflight.
-SELF_MANAGED_COMMANDS = frozenset({"deploy", "deploy-all", "redeploy", "redeploy-all", "create"})
+#: Create and kubeconfig use the write-only preflight in the dispatcher.
+#: Destroy checks the current context from its own lifecycle implementation.
+SELF_MANAGED_COMMANDS = frozenset({"deploy", "deploy-all", "redeploy", "redeploy-all"})
 
 #: These never talk to the Kubernetes API, so the remote cluster check skips them.
-NO_REMOTE_CHECK_COMMANDS = frozenset({"kubeconfig", "ssh", "stop", "redhat-status", "rh-status"})
+NO_REMOTE_CHECK_COMMANDS = frozenset({"ssh", "stop", "redhat-status", "rh-status"})
 
 
 def _fleet_list(ctx: AppContext, args: argparse.Namespace) -> int:
@@ -681,6 +684,11 @@ def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
     if _addon_needs_cluster(command, args):
         preflight.setup_kubeconfig(ctx)
         preflight.warn_cluster_state(ctx)
+        return
+    if command in {"create", "kubeconfig"}:
+        preflight.setup_kubeconfig(ctx, guard=False, for_write=True)
+        if command == "kubeconfig":
+            preflight.warn_cluster_state(ctx)
         return
     if command in SELF_MANAGED_COMMANDS:
         preflight.setup_kubeconfig(ctx)
@@ -727,7 +735,6 @@ def run(
     runner: Optional[Any] = None,
 ) -> int:
     raw_argv: List[str] = list(sys.argv[1:] if argv is None else argv)
-    aap_argv = _aap_arguments(raw_argv)
     environ: Dict[str, str] = dict(os.environ if env is None else env)
     if "_ARGCOMPLETE" in environ:
         # A shell asking for completions; see cli/completion.py. The shell runs
@@ -736,6 +743,7 @@ def run(
         import argcomplete
 
         argcomplete.autocomplete(build_parser())
+    aap_argv = _aap_arguments(raw_argv)
     # QUIET counts even when a broken config leaves it out of the resolved values.
     _Parser.version_footer = not config_mod.is_true(environ.get("QUIET"))
 

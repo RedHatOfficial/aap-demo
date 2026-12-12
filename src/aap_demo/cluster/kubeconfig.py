@@ -92,13 +92,9 @@ def _rename(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def _validate(runner: Any, raw_text: str) -> None:
     """Mirrors bash's ``KUBECONFIG=$tmp kubectl config view`` validation step."""
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".yaml", delete=False) as tmp:
-        tmp.write(raw_text)
-        tmp_path = tmp.name
-    try:
-        result = runner.run(["kubectl", "config", "view"], env={"KUBECONFIG": tmp_path})
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="aap-demo-kubeconfig-") as directory:
+        path = write_private(Path(directory) / "kubeconfig", raw_text)
+        result = runner.run(["kubectl", "config", "view"], env={"KUBECONFIG": str(path)})
     if not result.ok:
         raise AapDemoError(
             "Extracted kubeconfig is invalid",
@@ -107,13 +103,7 @@ def _validate(runner: Any, raw_text: str) -> None:
 
 
 def write_private(destination: Path, text: str) -> Path:
-    """Write ``text`` to ``destination`` so it is never world-readable.
-
-    Ports bash's ``mktemp`` + ``chmod 600`` + ``mv``:
-    the file is created 0600 *before* any content is written and then renamed
-    into place, so cluster-admin credentials never exist at the process umask,
-    not even for the instant between ``write_text`` and ``chmod``.
-    """
+    """Protect new credentials before writing them and replace the file atomically."""
     if destination.is_symlink():
         raise AapDemoError(
             f"Refusing to replace symlinked kubeconfig: {destination}",
@@ -125,9 +115,9 @@ def write_private(destination: Path, text: str) -> Path:
     fd, tmp_name = tempfile.mkstemp(dir=str(destination.parent), prefix=".kubeconfig.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            _prepare_windows_acl(Path(tmp_name), destination)
             handle.write(text)
         os.chmod(tmp_name, 0o600)  # explicit, and a no-op on POSIX
-        _preserve_windows_acl(Path(tmp_name), destination)
         os.replace(tmp_name, destination)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
@@ -135,8 +125,8 @@ def write_private(destination: Path, text: str) -> Path:
     return destination
 
 
-def _preserve_windows_acl(temporary: Path, destination: Path) -> None:
-    """Keep the destination DACL across ``os.replace`` on Windows."""
+def _prepare_windows_acl(temporary: Path, destination: Path) -> None:
+    """Set permissions before writing data and retain an existing file's DACL."""
     if os.name != "nt":
         return
     windows_dll = ctypes.windll  # type: ignore[attr-defined]
@@ -145,22 +135,45 @@ def _preserve_windows_acl(temporary: Path, destination: Path) -> None:
     dacl_security_information = 0x00000004
     security_descriptor = ctypes.c_void_p()
     dacl = ctypes.c_void_p()
-    source = destination if destination.exists() else destination.parent
-    result = advapi32.GetNamedSecurityInfoW(
-        ctypes.c_wchar_p(str(source)),
+    existing = destination.exists()
+    if existing:
+        result = advapi32.GetNamedSecurityInfoW(
+            ctypes.c_wchar_p(str(destination)),
+            1,
+            dacl_security_information,
+            None,
+            None,
+            ctypes.byref(dacl),
+            None,
+            ctypes.byref(security_descriptor),
+        )
+        if result:
+            raise OSError(result, f"GetNamedSecurityInfoW failed for {destination}")
+    elif not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        ctypes.c_wchar_p("D:P(A;;FA;;;OW)(A;;FA;;;SY)"),
         1,
-        dacl_security_information,
-        None,
-        None,
-        ctypes.byref(dacl),
-        None,
         ctypes.byref(security_descriptor),
-    )
-    if result:
-        raise OSError(result, f"GetNamedSecurityInfoW failed for {source}")
+        None,
+    ):
+        raise ctypes.WinError()  # type: ignore[attr-defined]
     try:
+        if not existing:
+            present, defaulted = ctypes.c_int(), ctypes.c_int()
+            if not advapi32.GetSecurityDescriptorDacl(
+                security_descriptor,
+                ctypes.byref(present),
+                ctypes.byref(dacl),
+                ctypes.byref(defaulted),
+            ):
+                raise ctypes.WinError()  # type: ignore[attr-defined]
+        control, revision = ctypes.c_uint16(), ctypes.c_uint32()
+        if not advapi32.GetSecurityDescriptorControl(
+            security_descriptor, ctypes.byref(control), ctypes.byref(revision)
+        ):
+            raise ctypes.WinError()  # type: ignore[attr-defined]
+        flags = dacl_security_information | (0x80000000 if control.value & 0x1000 else 0)
         result = advapi32.SetNamedSecurityInfoW(
-            ctypes.c_wchar_p(str(temporary)), 1, dacl_security_information, None, None, dacl, None
+            ctypes.c_wchar_p(str(temporary)), 1, ctypes.c_uint32(flags), None, None, dacl, None
         )
         if result:
             raise OSError(result, f"SetNamedSecurityInfoW failed for {temporary}")
@@ -179,14 +192,17 @@ def render(raw_text: str) -> str:
     return yaml.safe_dump(_rename(parsed), sort_keys=False)
 
 
-def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) -> Path:
-    """Ports ``cmd_kubeconfig``. Returns ``destination``."""
+def _fetch(runner: Any, key: Path, *, validate: bool = True) -> str:
     raw_text = extract_raw(runner, key)
 
     if validate:
         _validate(runner, raw_text)
+    return render(raw_text)
 
-    return write_private(destination, render(raw_text))
+
+def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) -> Path:
+    """Ports ``cmd_kubeconfig``. Returns ``destination``."""
+    return write_private(destination, _fetch(runner, key, validate=validate))
 
 
 def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
@@ -215,24 +231,38 @@ def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
 
 
 def sync_local_context(ctx: AppContext, key: Path) -> Path:
-    """Refresh the managed file and select the demo context in the user's files."""
-    managed = sync(ctx.runner, key=key, destination=ctx.paths.kubeconfig)
-    default = default_kubeconfig_file(ctx.env)
-    for target in dict.fromkeys((ctx.kubeconfig, default)):
-        if target != managed:
-            activate_context(managed, target)
+    """Refresh the managed login and merge the context into the selected file."""
+    managed = ctx.paths.kubeconfig
+    selected = ctx.kubeconfig
+    default = default_kubeconfig_file(ctx.env).resolve()
+    shared = [selected] if selected != managed or managed.is_symlink() else []
+    if default not in {path.resolve() for path in ctx.kubeconfig_files[1:]}:
+        shared.append(default)
+    text = _fetch(ctx.runner, key)
+    fresh = yaml.safe_load(text)
+    updates = {managed.resolve(): text}
+    # Parse each shared file before replacing any file.
+    for target in dict.fromkeys(path.resolve() for path in shared):
+        updates[target] = _merged_context(fresh, target)
+    for target, content in updates.items():
+        try:
+            write_private(target, content)
+        except OSError as exc:
+            raise AapDemoError(f"Could not save kubeconfig {target}", hint=str(exc)) from exc
     return managed
 
 
 def materialize_current_context(ctx: AppContext, destination: Path) -> Path:
     """Write the merged current context as one private kubeconfig file."""
+    select = [f"--context={ctx.kube_context}"] if ctx.kube_context else []
     result = ctx.runner.run(
-        ["kubectl", "config", "view", "--minify", "--flatten"], env=ctx.kube_env()
+        ["kubectl", "config", "view", *select, "--minify", "--flatten", "--raw"],
+        env=ctx.kube_env(),
     )
     if not result.ok or not result.stdout.strip():
         raise AapDemoError(
             "Could not materialize the current kubeconfig context",
-            hint=(result.stderr or result.stdout).strip() or None,
+            hint=result.stderr.strip() or None,
         )
     return write_private(destination, result.stdout)
 
@@ -247,14 +277,18 @@ def activate_context(source: Path, target: Path) -> Path:
     fresh = yaml.safe_load(source.read_text(encoding="utf-8"))
     if not isinstance(fresh, dict):
         raise AapDemoError("Extracted kubeconfig is invalid")
+    target = target.resolve()
+    return write_private(target, _merged_context(fresh, target))
 
+
+def _merged_context(fresh: Dict[str, Any], target: Path) -> str:
     existing: Dict[str, Any] = {}
-    if target.is_file():
+    if target.exists():
         try:
             # Windows PowerShell redirection can produce BOM-marked UTF-16.
             # PyYAML detects the encoding when given bytes, as kubectl does.
             loaded = yaml.safe_load(target.read_bytes())
-        except yaml.YAMLError as exc:
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise AapDemoError(
                 f"Cannot read {target}",
                 hint="Fix that kubeconfig, or move it aside and run aap-demo kubeconfig again.",
@@ -265,18 +299,16 @@ def activate_context(source: Path, target: Path) -> Path:
             existing = loaded
 
     for key in ("clusters", "contexts", "users"):
-        current = existing.get(key) or []
-        if not isinstance(current, list):
+        current = existing.get(key)
+        if current is None:
             current = []
-        kept = [
-            entry
-            for entry in current
-            if isinstance(entry, dict) and entry.get("name") != CONTEXT_NAME
-        ]
+        if not isinstance(current, list) or any(not isinstance(entry, dict) for entry in current):
+            raise AapDemoError(f"Invalid kubeconfig {target}: expected a list of {key}")
+        kept = [entry for entry in current if entry.get("name") != CONTEXT_NAME]
         incoming = [entry for entry in (fresh.get(key) or []) if isinstance(entry, dict)]
         existing[key] = kept + incoming
 
     existing["apiVersion"] = existing.get("apiVersion") or "v1"
     existing["kind"] = existing.get("kind") or "Config"
     existing["current-context"] = CONTEXT_NAME
-    return write_private(target, yaml.safe_dump(existing, sort_keys=False))
+    return yaml.safe_dump(existing, sort_keys=False)

@@ -98,13 +98,10 @@ def ensure(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = None,  # type: ignore[assignment]
+    which: Optional[Callable[[str], Optional[str]]] = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Optional[str]:
     """Ports ``setup_namespace``. Returns the pull-secret path bash left in ``PULL_SECRET``."""
-    import shutil
-
-    resolve = which if which is not None else shutil.which
     ns = namespace or ctx.namespace
 
     ctx.console.progress(f"Setting up namespace {ns}")
@@ -112,7 +109,7 @@ def ensure(
     # Bash swallows the failure: the namespace usually already exists.
     ctx.runner.run(["kubectl", "create", "namespace", ns])
 
-    scc_mod.require_namespace_sccs(ctx, ns, which=resolve)
+    scc_mod.require_namespace_sccs(ctx, ns, which=which)
     label(ctx, ns)
 
     path = pull_secret_mod.ensure(ctx, ns)

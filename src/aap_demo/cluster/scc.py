@@ -18,12 +18,11 @@ missing only ``privileged`` still gets ``anyuid`` and sees both fix hints.
 
 from __future__ import annotations
 
-import shutil
 from typing import Callable, List, Optional
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
-from aap_demo.exec.oc import bundled_oc
+from aap_demo.exec.oc import bundled_oc, resolve_oc
 
 #: The two SCCs, in the order bash grants them.
 #: Per ADR-012, in single-node MicroShift local development environments,
@@ -86,12 +85,10 @@ def _grant_with_kubectl(ctx: AppContext, namespace: str) -> List[str]:
 def _failed_grants(
     ctx: AppContext,
     namespace: Optional[str],
-    which: Callable[[str], Optional[str]],
+    which: Optional[Callable[[str], Optional[str]]],
 ) -> List[str]:
     ns = namespace or ctx.namespace
-    if which("oc"):
-        return _grant_with_oc(ctx, ns, "oc")
-    executable = bundled_oc(ctx.env) if which("crc") else None
+    executable = resolve_oc(ctx.env) if which is None else which("oc") or bundled_oc(ctx.env)
     if executable:
         return _grant_with_oc(ctx, ns, executable)
     return _grant_with_kubectl(ctx, ns)
@@ -101,7 +98,7 @@ def grant_namespace_sccs(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Optional[Callable[[str], Optional[str]]] = None,
 ) -> bool:
     """Ports ``_grant_sccs`` — returns False where bash returned ``_rc=1``."""
     return not _failed_grants(ctx, namespace, which)
@@ -111,7 +108,7 @@ def require_namespace_sccs(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
     """Grant both SCCs, then stop when one was refused.
 

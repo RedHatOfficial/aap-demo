@@ -52,7 +52,7 @@ def test_idle_fails_when_no_aap_exists(app_ctx) -> None:
 
 
 def test_repair_stops_when_an_scc_grant_fails(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().fail("oc adm policy", stderr="forbidden")
+    app_ctx.runner = FakeRunner().fail("/bin/oc adm policy", stderr="forbidden")
     with pytest.raises(AapDemoError, match="Failed to grant anyuid and privileged SCC"):
         runtime.repair(
             app_ctx,
@@ -65,7 +65,7 @@ def test_repair_stops_when_an_scc_grant_fails(app_ctx) -> None:
 
 def test_repair_deletes_crashloop_pods(app_ctx) -> None:
     runner = FakeRunner()
-    runner.ok("oc adm policy")
+    runner.ok("/bin/oc adm policy")
     runner.ok("kubectl get configmap", stdout="")
     runner.ok(
         "kubectl get pods",
