@@ -182,7 +182,9 @@ def get_name(preset: str) -> str:
 
 def disk_usage_percent(data: Dict[str, Any]) -> int:
     """CRC reports bytes under diskUsage; older status output uses diskUse."""
-    used = data.get("diskUsage", data.get("diskUse", 0))
+    used = data.get("diskUsage")
+    if used is None:
+        used = data.get("diskUse", 0)
     total = data.get("diskSize", 0)
     if not isinstance(used, int) or used < 0 or not isinstance(total, int) or total <= 0:
         return 0

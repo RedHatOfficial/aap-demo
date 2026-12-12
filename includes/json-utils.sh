@@ -28,9 +28,9 @@ aap_demo_json_disk_percent() {
   local json="${1:-}"
   local disk_use disk_size
   disk_use=$(aap_demo_json_value diskUsage "$json") || return
-  if [ -z "$disk_use" ]; then
-    disk_use=$(aap_demo_json_value diskUse "$json") || return
-  fi
+  case "${disk_use//[[:space:]]/}" in
+    '' | null | None) disk_use=$(aap_demo_json_value diskUse "$json") || return ;;
+  esac
   disk_size=$(aap_demo_json_value diskSize "$json") || return
   awk -v used="$disk_use" -v total="$disk_size" 'BEGIN {
     if (used ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ && total ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ && total > 0)

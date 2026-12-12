@@ -28,6 +28,7 @@ assert_disk_percent "$payload" 25
 assert_disk_percent '{"diskUsage": 29, "diskSize": 100}' 29
 assert_disk_percent '{"diskUsage": 95, "diskUse": 25, "diskSize": 100}' 95
 assert_disk_percent '{"diskUsage": 0, "diskUse": 25, "diskSize": 100}' 0
+assert_disk_percent '{"diskUsage": null , "diskUse": 25, "diskSize": 100}' 25
 assert_disk_percent '{"diskUsage": 25, "diskSize": 0}' 0
 assert_disk_percent '{"diskUsage": 25, "diskSize": -1}' 0
 assert_disk_percent '{"diskUsage": 25}' 0

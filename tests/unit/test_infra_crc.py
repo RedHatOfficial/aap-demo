@@ -75,8 +75,10 @@ def test_disk_usage_percent_from_real_crc_json() -> None:
     assert infra_crc.disk_usage_percent(data) == 30
 
 
-def test_current_disk_usage_field_wins_even_when_zero() -> None:
-    assert infra_crc.disk_usage_percent({"diskUsage": 0, "diskUse": 90, "diskSize": 100}) == 0
+@pytest.mark.parametrize(("current", "expected"), [(75, 75), (0, 0), (None, 90)])
+def test_disk_usage_percent_uses_current_field_when_available(current, expected) -> None:
+    data = {"diskUsage": current, "diskUse": 90, "diskSize": 100}
+    assert infra_crc.disk_usage_percent(data) == expected
 
 
 def test_disk_usage_percent_truncates_after_scaling() -> None:
