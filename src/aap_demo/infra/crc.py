@@ -181,19 +181,14 @@ def get_name(preset: str) -> str:
 
 
 def disk_usage_percent(data: Dict[str, Any]) -> int:
-    """Ports the disk-usage percentage calc in ``cmd_diagnose``.
-
-    Mirrors bash's ``d.get('diskUse',0)`` / ``d.get('diskSize',1)`` exactly:
-    the default applies only when the key is *absent*, not when it is present
-    and zero — an explicit ``diskSize: 0`` still divides by zero and falls
-    back to 0, same as bash's ``2>/dev/null || echo "0"``.
-    """
-    used = data.get("diskUse", 0)
-    total = data.get("diskSize", 1)
-    try:
-        return int(used / total * 100)
-    except (TypeError, ZeroDivisionError):
+    """CRC reports bytes under diskUsage; older status output uses diskUse."""
+    used = data.get("diskUsage")
+    if used is None:
+        used = data.get("diskUse", 0)
+    total = data.get("diskSize", 0)
+    if not isinstance(used, int) or used < 0 or not isinstance(total, int) or total <= 0:
         return 0
+    return used * 100 // total
 
 
 def prune_images(ctx: Any) -> int:
