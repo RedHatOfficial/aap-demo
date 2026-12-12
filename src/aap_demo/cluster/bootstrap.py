@@ -22,6 +22,7 @@ from aap_demo import data as packaged
 from aap_demo.cluster import coredns, preflight, pull_secret
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core import config as config_mod
+from aap_demo.core import host as host_facts
 from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
@@ -54,39 +55,11 @@ HOST_NETWORK_SYSTEMS = ("Darwin", "Windows")
 #: Set to false, 0, no or off to create the VM without host network access.
 HOST_NETWORK_ENV = "AAP_DEMO_HOST_NETWORK_ACCESS"
 
-HostResources = Tuple[int, int]
+HostResources = host_facts.HostResources
 
 
 def _which(name: str) -> Optional[str]:
     return shutil.which(name)
-
-
-def _host_resources(runner: Any) -> HostResources:
-    system = platform.system()
-    if system == "Darwin":
-        cpus = runner.run(["sysctl", "-n", "hw.ncpu"])
-        mem = runner.run(["sysctl", "-n", "hw.memsize"])
-        try:
-            cpu_count = int((cpus.stdout or "0").strip() or "0")
-            memory_mb = int((mem.stdout or "0").strip() or "0") // 1024 // 1024
-        except ValueError:
-            return 0, 0
-        return cpu_count, memory_mb
-    if system == "Linux":
-        cpus = runner.run(["nproc"])
-        try:
-            cpu_count = int((cpus.stdout or "0").strip() or "0")
-        except ValueError:
-            cpu_count = 0
-        memory_mb = 0
-        meminfo = Path("/proc/meminfo")
-        if meminfo.is_file():
-            for line in meminfo.read_text(encoding="utf-8").splitlines():
-                if line.startswith("MemTotal:"):
-                    memory_mb = int(line.split()[1]) // 1024
-                    break
-        return cpu_count, memory_mb
-    return 0, 0
 
 
 def _positive(name: str, value: int) -> None:
@@ -114,14 +87,8 @@ def _resources(ctx: AppContext) -> Tuple[int, int, int, int]:
 
 
 def _swap_mb() -> int:
-    """Linux swap counts toward what a VM can use. macOS manages its own."""
-    meminfo = Path("/proc/meminfo")
-    if platform.system() != "Linux" or not meminfo.is_file():
-        return 0
-    for line in meminfo.read_text(encoding="utf-8").splitlines():
-        if line.startswith("SwapTotal:"):
-            return int(line.split()[1]) // 1024
-    return 0
+    """Swap that counts toward what a VM can use. See ``host.SWAP_READERS``."""
+    return host_facts.swap_mb()
 
 
 def _require_host_fit(cpus: int, memory_mb: int, host: HostResources) -> None:
@@ -165,6 +132,20 @@ def _ask_vm_size(ctx: AppContext, host: HostResources, *, which: Callable) -> No
     saved.setdefault("schema_version", config_mod.SCHEMA_VERSION)
     saved.setdefault("crc", {}).update(cpus=chosen[0], memory_mb=chosen[1])
     config_mod.write(path, saved)
+
+
+def _require_pull_secret(ctx: AppContext, home: Path) -> Path:
+    """The pull secret's path. Raises when it is not set or the file is missing."""
+    secret = pull_secret.discover(ctx)
+    if secret is not None:
+        return secret
+    configured = pull_secret.configured_path(ctx)
+    if configured is None:
+        raise AapDemoError("Pull secret is not set", hint=pull_secret.unset_hint(ctx))
+    raise AapDemoError(
+        f"Pull secret file not found: {display_path(configured, home)}",
+        hint=pull_secret.unset_hint(ctx),
+    )
 
 
 def _persistent_store_ok(ctx: AppContext) -> bool:
@@ -716,9 +697,14 @@ def _create(
                 ),
             )
 
+    # Local checks first: a missing pull secret must stop create before it asks
+    # questions, downloads a bundle, runs crc setup, or deletes a cluster to
+    # upgrade CRC.
+    secret = _require_pull_secret(ctx, home)
+
     target = _target_version(ctx, home, state)
 
-    host_info = host if host is not None else _host_resources(ctx.runner)
+    host_info = host if host is not None else host_facts.resources()
     _ask_vm_size(ctx, host_info, which=which)
     vm_cpus, vm_memory, disk_gb, pv_gb = _resources(ctx)
     _require_host_fit(vm_cpus, vm_memory, host_info)
@@ -740,10 +726,10 @@ def _create(
         # A new VM: what was recorded about the old cluster no longer holds (#387).
         _forget_old_cluster(ctx)
     steps = [
-        "MicroShift",
         "Checking host resources",
-        "Preflight",
         "Checking the pull secret",
+        "MicroShift",
+        "Preflight",
         "Starting CRC",
         "Waiting for CRC SSH",
         "Checking the CRI-O pull secret",
@@ -764,6 +750,21 @@ def _create(
         ]
     )
     ctx.console.tasks(steps, title="Creating aap-demo crc cluster")
+    ctx.console.step("Checking host resources")
+    cpus, memory_mb = host_info
+    if cpus > 0 and memory_mb > 0:
+        if cpus < 4 or memory_mb < 10240:
+            ctx.console.warn("MicroShift requires at least 4 CPUs and 10GB RAM.")
+            ctx.console.note(f"Your host has {cpus} CPUs and {memory_mb // 1024}GB RAM.")
+        ctx.console.checkpoint(f"Host has {cpus} CPUs and {memory_mb // 1024}GB RAM")
+    else:
+        ctx.console.warn(
+            "Could not read this computer's CPUs and RAM, so the VM size was not checked"
+        )
+
+    ctx.console.step("Checking the pull secret")
+    ctx.console.checkpoint(f"Pull secret: {display_path(secret, home)}")
+
     ctx.console.step("MicroShift")
     bundle_path: Optional[Path] = None
     if target is not None and not target.builtin and state == infra_crc.STATE_NOT_CREATED:
@@ -773,15 +774,6 @@ def _create(
     if target is not None and not target.stable:
         ctx.console.warn(f"MicroShift {shown} is not a version aap-demo has tested")
     ctx.console.checkpoint(f"MicroShift: {shown}")
-    ctx.console.step("Checking host resources")
-    cpus, memory_mb = host_info
-    if cpus > 0 and memory_mb > 0:
-        if cpus < 4 or memory_mb < 10240:
-            ctx.console.warn("MicroShift requires at least 4 CPUs and 10GB RAM.")
-            ctx.console.note(f"Your host has {cpus} CPUs and {memory_mb // 1024}GB RAM.")
-        ctx.console.checkpoint(f"Host has {cpus} CPUs and {memory_mb // 1024}GB RAM")
-    else:
-        ctx.console.checkpoint("Host resources could not be read")
 
     ctx.console.step("Preflight")
 
@@ -864,21 +856,6 @@ def _create(
     ctx.runner.run(["crc", "config", "set", "modify-hosts-file", "false"])
     ctx.console.checkpoint("Completed Preflight")
 
-    ctx.console.step("Checking the pull secret")
-    secret = pull_secret.discover(ctx)
-    if secret is None:
-        configured = pull_secret.configured_path(ctx)
-        if configured is None:
-            raise AapDemoError(
-                "Pull secret is not set",
-                hint=pull_secret.unset_hint(ctx),
-            )
-        raise AapDemoError(
-            f"Pull secret file not found: {display_path(configured, home)}",
-            hint=pull_secret.unset_hint(ctx),
-        )
-    ctx.console.checkpoint(f"Pull secret: {display_path(secret, home)}")
-
     _start_crc(ctx, secret, bundle=bundle_path)
     if not _persistent_store_ok(ctx):
         raise AapDemoError("Persistent CRI-O storage setup failed")
@@ -942,18 +919,7 @@ def _create(
     _ensure_stable(ctx, secret, sleep=sleep)
     from aap_demo.cluster import ingress_ca
 
-    ctx.console.step("Trusting the ingress certificate")
-    trusted = ingress_ca.install(ctx)
-    active = ctx.console._active
-    on_trust_step = (
-        active is not None
-        and ctx.console._tasks[active].title == "Trusting the ingress certificate"
-    )
-    if on_trust_step:
-        if trusted:
-            ctx.console.checkpoint("Ingress certificate is trusted locally")
-        else:
-            ctx.console.cancel_step()
+    ingress_ca.trust_step(ctx)
     if not infra_crc.wait_until_stable(
         ctx.runner,
         kubeconfig=ctx.kubeconfig,
@@ -1037,18 +1003,30 @@ def destroy(
 
     def _delete_vm():
         # detach keeps crc off this terminal. Its delete UI opens /dev/tty and
-        # erases the live line; a new session cannot open /dev/tty.
+        # erases the live line; a new session cannot open /dev/tty. Only -f is
+        # used: without it crc asks to confirm, reads no answer, deletes
+        # nothing, and still exits 0.
         deleted_vm = ctx.runner.run(["crc", "delete", "-f"], detach=True)
-        if not deleted_vm.ok:
-            deleted_vm = ctx.runner.run(["crc", "delete"], detach=True)
+        if not deleted_vm.ok and infra_crc.machine_exists(home):
+            # Hyper-V refuses to remove a VM that is still stopping ("machine in
+            # invalid state for action"). Stop it outright, then try once more.
+            ctx.runner.run(["crc", "stop", "-f"], detach=True)
+            deleted_vm = ctx.runner.run(["crc", "delete", "-f"], detach=True)
         return deleted_vm
 
     # Paint from this thread. crc holds the wait long enough that the
     # checklist's own refresh thread stops, which is why clean spins and
     # destroy did not.
     deleted = ctx.console.paint_while(_delete_vm)
-    if not deleted.ok:
-        raise AapDemoError("CRC delete failed — config preserved")
+    # Success is the VM being gone, not crc's exit code.
+    if not deleted.ok or infra_crc.machine_exists(home):
+        detail = (deleted.stderr or deleted.stdout or "").strip()
+        raise AapDemoError(
+            "CRC delete failed — the VM still exists; config preserved",
+            hint=(f"crc said: {detail[-400:]}\n  " if detail else "")
+            + "Try again: aap-demo destroy --yes. "
+            + "If it fails again: crc stop -f, then crc delete -f",
+        )
     ctx.console.checkpoint("CRC cluster deleted")
     _forget_old_cluster(ctx)
 
