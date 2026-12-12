@@ -42,8 +42,8 @@ def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
     """Ports ``CRC_SSH_OPTS`` (includes/infra-crc.sh:32) — *non-interactive* only.
 
     ``BatchMode=yes`` and ``LogLevel=ERROR`` belong to the scripted paths that
-    capture output; the interactive ``aap-demo ssh`` session uses
-    :data:`INTERACTIVE_SSH_OPTIONS` instead.
+    capture output. :func:`interactive_ssh_options` defines the options
+    for an interactive ``aap-demo ssh`` session.
     """
     return [
         "-i",
@@ -64,7 +64,7 @@ def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
 
 
 def interactive_ssh_options(key: Path) -> List[str]:
-    """Exactly the options bash's ``cmd_ssh`` passes.
+    """Use the same connection options as bash's ``cmd_ssh`` on each host.
 
     Deliberately *not* ``CRC_SSH_OPTS``: ``BatchMode=yes`` would disable
     password/passphrase prompting, so a passphrase-protected key could not be
