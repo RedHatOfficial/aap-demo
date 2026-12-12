@@ -18,11 +18,11 @@ missing only ``privileged`` still gets ``anyuid`` and sees both fix hints.
 
 from __future__ import annotations
 
-import shutil
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Sequence
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
+from aap_demo.exec.oc import bundled_oc, resolve_oc
 
 #: The two SCCs, in the order bash grants them.
 #: Per ADR-012, in single-node MicroShift local development environments,
@@ -40,11 +40,13 @@ def binding_name(scc: str, namespace: str) -> str:
     return f"system:openshift:scc:{scc}:{namespace}"
 
 
-def _grant_with_oc(ctx: AppContext, namespace: str) -> List[str]:
+def _grant_with_oc(
+    ctx: AppContext, namespace: str, executable: str, required: Sequence[str]
+) -> List[str]:
     failed: List[str] = []
-    for scc in SCCS:
+    for scc in required:
         result = ctx.runner.run(
-            ["oc", "adm", "policy", "add-scc-to-group", scc, group_for(namespace)]
+            [executable, "adm", "policy", "add-scc-to-group", scc, group_for(namespace)]
         )
         if result.ok:
             continue
@@ -59,10 +61,10 @@ def _grant_with_oc(ctx: AppContext, namespace: str) -> List[str]:
     return failed
 
 
-def _grant_with_kubectl(ctx: AppContext, namespace: str) -> List[str]:
+def _grant_with_kubectl(ctx: AppContext, namespace: str, required: Sequence[str]) -> List[str]:
     ctx.console.out("  'oc' not found — granting SCCs via kubectl...")
     failed: List[str] = []
-    for scc in SCCS:
+    for scc in required:
         name = binding_name(scc, namespace)
         if ctx.runner.run(["kubectl", "get", "clusterrolebinding", name]).ok:
             continue
@@ -85,35 +87,35 @@ def _grant_with_kubectl(ctx: AppContext, namespace: str) -> List[str]:
 def _failed_grants(
     ctx: AppContext,
     namespace: Optional[str],
-    which: Callable[[str], Optional[str]],
+    which: Optional[Callable[[str], Optional[str]]],
+    required: Sequence[str],
 ) -> List[str]:
     ns = namespace or ctx.namespace
-    if which("oc") is not None:
-        return _grant_with_oc(ctx, ns)
-    return _grant_with_kubectl(ctx, ns)
+    executable = resolve_oc(ctx.env) if which is None else which("oc") or bundled_oc(ctx.env)
+    if executable:
+        return _grant_with_oc(ctx, ns, executable, required)
+    return _grant_with_kubectl(ctx, ns, required)
 
 
 def grant_namespace_sccs(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Optional[Callable[[str], Optional[str]]] = None,
 ) -> bool:
     """Ports ``_grant_sccs`` — returns False where bash returned ``_rc=1``."""
-    return not _failed_grants(ctx, namespace, which)
+    return not _failed_grants(ctx, namespace, which, SCCS)
 
 
 def require_namespace_sccs(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Optional[Callable[[str], Optional[str]]] = None,
+    required: Sequence[str] = SCCS,
 ) -> None:
-    """Grant both SCCs, then stop when one was refused.
-
-    Both grants are still attempted. The error names every SCC that failed.
-    """
-    failed = _failed_grants(ctx, namespace, which)
+    """Attempt each requested SCC grant and report all refusals."""
+    failed = _failed_grants(ctx, namespace, which, required)
     if not failed:
         return
     ns = namespace or ctx.namespace
@@ -122,32 +124,6 @@ def require_namespace_sccs(
         f"Failed to grant {names} SCC to namespace {ns}",
         hint="Run the command printed above, then retry.",
     )
-
-
-def oc_env_path(
-    ctx: AppContext, *, which: Callable[[str], Optional[str]] = shutil.which
-) -> Optional[str]:
-    """Ports the ``crc oc-env`` PATH prepend in ``setup_namespace``.
-
-    Bash only reaches for CRC's bundled ``oc`` when ``oc`` is missing but
-    ``crc`` is present, and it takes the *first* directory of the first
-    ``PATH=`` line ``crc oc-env`` prints. Returned rather than exported so the
-    caller can decide how to fold it into the runner's environment — a Python
-    process has no ambient ``export`` for its children (see cluster/preflight).
-    """
-    if which("oc") is not None or which("crc") is None:
-        return None
-    result = ctx.runner.run(["crc", "oc-env"])
-    if not result.ok:
-        return None
-    for line in result.stdout.splitlines():
-        if "PATH=" not in line:
-            continue
-        _, _, rest = line.partition("PATH=")
-        candidate = rest.strip().strip('"').split(":")[0]
-        if candidate:
-            return candidate
-    return None
 
 
 def shared_binding_name(scc: str) -> str:
@@ -203,6 +179,5 @@ __all__: List[str] = [
     "require_namespace_sccs",
     "grant_present",
     "group_for",
-    "oc_env_path",
     "shared_binding_name",
 ]

@@ -153,7 +153,9 @@ def test_preflight_guards_commands_that_use_the_api(
 ) -> None:
     seen: List[bool] = []
     monkeypatch.setattr(
-        main_mod.preflight, "setup_kubeconfig", lambda ctx, guard=True: seen.append(guard)
+        main_mod.preflight,
+        "setup_kubeconfig",
+        lambda ctx, guard=True, for_write=False: seen.append(guard),
     )
     monkeypatch.setattr(main_mod.preflight, "warn_cluster_state", lambda ctx: None)
     monkeypatch.setattr(main_mod, "_addon_needs_cluster", lambda command, args: False)

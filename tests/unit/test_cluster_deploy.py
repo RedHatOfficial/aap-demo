@@ -49,6 +49,7 @@ def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     app_ctx.config.set("deploy.pull_secret_path", str(secret))
     app_ctx.env = {"HOME": str(tmp_path), "AAP_OCP_VERSION": "4.20"}
     monkeypatch.setattr("shutil.which", _which("kubectl", "oc"))
+    monkeypatch.setattr("aap_demo.cluster.scc.resolve_oc", lambda _env: "oc")
 
     runner = FakeRunner()
     # Specific rules first: FakeRunner matches in registration order, so the
@@ -680,6 +681,7 @@ def test_setup_says_what_bash_says(app_ctx) -> None:
 
 def test_clean_confirms_then_tears_down(app_ctx, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr("shutil.which", _which("kubectl"))
+    monkeypatch.setattr("aap_demo.cluster.scc.resolve_oc", lambda _env: None)
     app_ctx.env = {"HOME": str(tmp_path)}  # no CRC SSH key -> no image prune
     runner = FakeRunner()
     runner.ok("kubectl config current-context", stdout="crc-admin")
@@ -707,6 +709,7 @@ def test_clean_confirms_then_tears_down(app_ctx, monkeypatch, tmp_path) -> None:
 
 def test_clean_skips_the_confirmation_when_quiet(app_ctx, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr("shutil.which", _which("kubectl"))
+    monkeypatch.setattr("aap_demo.cluster.scc.resolve_oc", lambda _env: None)
     app_ctx.env = {"HOME": str(tmp_path)}
     app_ctx.console.quiet = True
     runner = FakeRunner()

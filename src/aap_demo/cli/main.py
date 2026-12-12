@@ -312,6 +312,8 @@ def build_parser(
             "(~/.local/state/aap-demo/kubeconfig.microshift by default)."
         ),
         add_help=False,
+        # No argv token can contain NUL. Treat leading oc flags as positional.
+        prefix_chars="\0",
         formatter_class=_Formatter,
     )
     oc_parser.add_argument("oc_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -527,6 +529,21 @@ def _runs_without_config(args: argparse.Namespace) -> bool:
     return command == "config" and getattr(args, "config_action", None) in ("path", "edit")
 
 
+def _aap_arguments(argv: List[str]) -> List[str]:
+    """Exclude oc's payload from early option reads, respecting global option values."""
+    if "oc" in argv:
+        root = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+        _add_global_options(root, {}, suppress=True)
+        root.add_argument("tail", nargs=argparse.REMAINDER)
+        try:
+            options, _ = root.parse_known_args(argv)
+        except argparse.ArgumentError:
+            return argv
+        if options.tail[:1] == ["oc"]:
+            return argv[: len(argv) - len(options.tail) + 1]
+    return argv
+
+
 def _peek_global(argv: Sequence[str], name: str) -> Optional[str]:
     """Read a global option before the real parser exists (config path, quiet)."""
     for i, token in enumerate(argv):
@@ -581,7 +598,6 @@ def build_context(
 def _parse(
     argv: Sequence[str], resolved: Mapping[str, Any]
 ) -> Tuple[argparse.Namespace, argparse.Namespace, argparse.ArgumentParser]:
-    _Parser.version_footer = _Parser.version_footer and _footer_wanted(argv, resolved)
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
@@ -613,7 +629,6 @@ CLUSTER_COMMANDS = frozenset(
         "status",
         "diagnose",
         "ssh",
-        "kubeconfig",
         "redhat-status",
         "rh-status",
         "clean",
@@ -632,13 +647,12 @@ CLUSTER_COMMANDS = frozenset(
 #: cluster state themselves — ``deploy`` starts or creates the cluster rather
 #: than warning about it, and printing "No cluster exists" immediately before
 #: creating one would contradict the action being taken.
-#: ``create`` belongs here too: it builds the cluster, so the "no cluster"
-#: warning would contradict the command. ``destroy`` stays out of both sets
-#: because bash runs it with no kubeconfig preflight.
-SELF_MANAGED_COMMANDS = frozenset({"deploy", "deploy-all", "redeploy", "redeploy-all", "create"})
+#: Create and kubeconfig use the write-only preflight in the dispatcher.
+#: Destroy checks the current context from its own lifecycle implementation.
+SELF_MANAGED_COMMANDS = frozenset({"deploy", "deploy-all", "redeploy", "redeploy-all"})
 
 #: These never talk to the Kubernetes API, so the remote cluster check skips them.
-NO_REMOTE_CHECK_COMMANDS = frozenset({"kubeconfig", "ssh", "stop", "redhat-status", "rh-status"})
+NO_REMOTE_CHECK_COMMANDS = frozenset({"ssh", "stop", "redhat-status", "rh-status"})
 
 
 def _fleet_list(ctx: AppContext, args: argparse.Namespace) -> int:
@@ -670,6 +684,11 @@ def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
     if _addon_needs_cluster(command, args):
         preflight.setup_kubeconfig(ctx)
         preflight.warn_cluster_state(ctx)
+        return
+    if command in {"create", "kubeconfig"}:
+        preflight.setup_kubeconfig(ctx, guard=False, for_write=True)
+        if command == "kubeconfig":
+            preflight.warn_cluster_state(ctx)
         return
     if command in SELF_MANAGED_COMMANDS:
         preflight.setup_kubeconfig(ctx)
@@ -724,6 +743,7 @@ def run(
         import argcomplete
 
         argcomplete.autocomplete(build_parser())
+    aap_argv = _aap_arguments(raw_argv)
     # QUIET counts even when a broken config leaves it out of the resolved values.
     _Parser.version_footer = not config_mod.is_true(environ.get("QUIET"))
 
@@ -733,7 +753,7 @@ def run(
 
     # The one-time legacy migration runs before config is read, and is cheap on
     # every subsequent invocation because it checks for config.yaml first.
-    if not any(token in raw_argv for token in ("-h", "--help")):
+    if not any(token in aap_argv for token in ("-h", "--help")):
         try:
             plan, log = migration.migrate_if_needed(paths, env=environ, secret_store=secrets)
             if plan.reason == "migrate":
@@ -747,7 +767,7 @@ def run(
         except OSError as exc:
             console.warn(f"configuration migration skipped: {exc}")
 
-    config_path = _config_path(_peek_global(raw_argv, "--config"), environ, paths)
+    config_path = _config_path(_peek_global(aap_argv, "--config"), environ, paths)
     config_error: Optional[ConfigError] = None
     try:
         file_data = config_mod.read_yaml(config_path)
@@ -774,6 +794,7 @@ def run(
             console.out(note)
         return 0
 
+    _Parser.version_footer = _Parser.version_footer and _footer_wanted(aap_argv, resolved.as_dict())
     args, supplied, parser = _parse(raw_argv, resolved.as_dict())
 
     if config_error is not None and not _runs_without_config(args):

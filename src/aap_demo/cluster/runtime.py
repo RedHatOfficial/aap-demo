@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import platform
-import shutil
 import tempfile
 import time
 from contextlib import contextmanager
@@ -83,7 +82,7 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
     preflight.require_local_kubeconfig(ctx)
     ctx.console.out("")
     ctx.console.step("aap-demo start - Starting CRC cluster...")
-    started = ctx.runner.run(["crc", "start"], sink=ctx.console.log_sink(verbose=ctx.verbose))
+    started = infra_crc.start_vm(ctx)
     if not started.ok:
         raise AapDemoError(
             f"crc start failed (exit {started.returncode})",
@@ -208,7 +207,7 @@ def repair(
     ctx: AppContext,
     *,
     sleep: Callable[[float], None] = time.sleep,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    which: Optional[Callable[[str], Optional[str]]] = None,
 ) -> None:
     """Ports ``cmd_repair``: SCCs, CoreDNS, and a restart of stuck pods.
 

@@ -19,10 +19,16 @@ CRC_SSH_PORT = 2222
 CRC_SSH_USER = "core@127.0.0.1"
 
 
+def crc_home(env: Mapping[str, str]) -> Path:
+    """CRC uses Go's UserHomeDir, which reads USERPROFILE on Windows."""
+    return Path(
+        (env.get("USERPROFILE") if os.name == "nt" else None) or env.get("HOME") or Path.home()
+    )
+
+
 def crc_machines_dir(env: Mapping[str, str]) -> Path:
     """``~/.crc/machines/crc`` — CRC's own directory, not one of ours."""
-    home = Path(env.get("HOME") or Path.home())
-    return home / ".crc" / "machines" / "crc"
+    return crc_home(env) / ".crc" / "machines" / "crc"
 
 
 def detect_ssh_key(machines_dir: Path) -> Optional[Path]:
@@ -53,7 +59,7 @@ def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        f"UserKnownHostsFile={os.devnull}",
         "-o",
         "LogLevel=ERROR",
         "-o",
@@ -77,7 +83,7 @@ def interactive_ssh_options(key: Path) -> List[str]:
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        f"UserKnownHostsFile={os.devnull}",
     ]
 
 

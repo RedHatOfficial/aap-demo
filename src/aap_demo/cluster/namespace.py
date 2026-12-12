@@ -6,7 +6,7 @@ mode in the current tool. It is, in bash's sequence:
 
 1. clear a ``Terminating`` namespace (wait 15 × 2s, then strip finalizers),
 2. ``kubectl create namespace``,
-3. put CRC's bundled ``oc`` on PATH when the host has no ``oc``,
+3. locate the host or bundled OpenShift client,
 4. **grant the SCCs**,
 5. label the namespace ``pod-security…=privileged``,
 6. create the pull secret and patch the default ServiceAccount.
@@ -29,7 +29,6 @@ from aap_demo.cluster import pull_secret as pull_secret_mod
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core.context import AppContext
 from aap_demo.exec import kubectl
-from aap_demo.exec.runner import EnvRunner
 
 #: Bash polls 15 times at 2s while a namespace finishes terminating
 #: — 30 seconds, then force-clears.
@@ -91,18 +90,6 @@ def clear_terminating(
         sleep(2)
 
 
-def _prepend_oc_to_path(ctx: AppContext, which: Callable[[str], Optional[str]]) -> None:
-    """Step 3 — CRC ships an ``oc`` the host may not have."""
-    extra = scc_mod.oc_env_path(ctx, which=which)
-    if not extra:
-        return
-    env = dict(ctx.env)
-    env["PATH"] = extra + ":" + env.get("PATH", "")
-    ctx.env = env
-    inner = ctx.runner.inner if isinstance(ctx.runner, EnvRunner) else ctx.runner
-    ctx.runner = EnvRunner(inner, ctx.kube_env())
-
-
 def label(ctx: AppContext, namespace: str) -> Any:
     return ctx.runner.run(["kubectl", "label", "namespace", namespace, *PSA_LABELS, "--overwrite"])
 
@@ -111,13 +98,10 @@ def ensure(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = None,  # type: ignore[assignment]
+    which: Optional[Callable[[str], Optional[str]]] = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Optional[str]:
     """Ports ``setup_namespace``. Returns the pull-secret path bash left in ``PULL_SECRET``."""
-    import shutil
-
-    resolve = which if which is not None else shutil.which
     ns = namespace or ctx.namespace
 
     ctx.console.progress(f"Setting up namespace {ns}")
@@ -125,8 +109,7 @@ def ensure(
     # Bash swallows the failure: the namespace usually already exists.
     ctx.runner.run(["kubectl", "create", "namespace", ns])
 
-    _prepend_oc_to_path(ctx, resolve)
-    scc_mod.require_namespace_sccs(ctx, ns, which=resolve)
+    scc_mod.require_namespace_sccs(ctx, ns, which=which)
     label(ctx, ns)
 
     path = pull_secret_mod.ensure(ctx, ns)

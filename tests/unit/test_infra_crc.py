@@ -17,6 +17,23 @@ def _load(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def test_start_keeps_the_native_crc_merge_out_of_the_users_kubeconfig(app_ctx, tmp_path) -> None:
+    selected = tmp_path / "shared"
+    selected.write_text("keep this context", encoding="utf-8")
+    app_ctx.env = {"KUBECONFIG": str(selected)}
+    app_ctx.runner = FakeRunner().ok("crc start")
+
+    assert infra_crc.start_vm(app_ctx).ok
+
+    child_env = app_ctx.runner.calls[-1].env
+    assert child_env is not None
+    scratch = Path(child_env["KUBECONFIG"].strip('"'))
+    assert scratch != selected
+    assert not scratch.parent.exists()
+    assert selected.read_text(encoding="utf-8") == "keep this context"
+    assert app_ctx.env == {"KUBECONFIG": str(selected)}
+
+
 def test_get_state_running_from_real_crc_json(fake_runner: FakeRunner) -> None:
     fake_runner.ok("crc status -o json", stdout=_load("status_running.json"))
     assert infra_crc.get_state(fake_runner) == infra_crc.STATE_RUNNING

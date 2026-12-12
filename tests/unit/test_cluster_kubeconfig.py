@@ -240,3 +240,15 @@ def test_activate_context_keeps_other_contexts_and_selects_aap_demo(
     names = {entry["name"] for entry in loaded["contexts"]}
     assert names == {"other", "aap-demo"}
     assert loaded["current-context"] == "aap-demo"
+
+
+def test_activate_context_preserves_unreadable_shared_config(tmp_path):
+    source = tmp_path / "managed"
+    source.write_text(kubeconfig_mod.render(SAMPLE_KUBECONFIG), encoding="utf-8")
+    shared = tmp_path / "shared"
+    original = "- unexpected list\n".encode("utf-16")
+    shared.write_bytes(original)
+
+    with pytest.raises(AapDemoError, match="expected a kubeconfig mapping"):
+        kubeconfig_mod.activate_context(source, shared)
+    assert shared.read_bytes() == original
