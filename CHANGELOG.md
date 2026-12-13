@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Command plugins (ADR-051): an installed Python package can add a top-level `aap-demo` command
+  through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
+  warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
+  See [Writing a command plugin](docs/guides/plugins.md).
 - CI: every workflow declares read-only top-level `permissions:` (OpenSSF Scorecard
   Token-Permissions). The one job that needs write access, Retry Unplaced Jobs, gets it at the job
   level.

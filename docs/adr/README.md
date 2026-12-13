@@ -95,6 +95,7 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [047](047-apme-abbenay-bundled-config.md) | APME Abbenay Bundled Config on Redeploy | Accepted |
 | [050](050-python-cli-windows-default.md) | Python CLI as the Windows Default | Accepted |
 | [049](049-olm-from-packaged-manifests.md) | OLM from Packaged Manifests on Every Platform | Proposed |
+| [051](051-cli-command-plugins.md) | CLI Command Plugins | Proposed |
 | [052](052-crc-install-needs-admin-prompt.md) | Ask Before a CRC Install That Needs Administrator Rights | Proposed |
 
 ## Creating a New ADR
