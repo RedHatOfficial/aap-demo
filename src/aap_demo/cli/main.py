@@ -312,6 +312,8 @@ def build_parser(
             "(~/.local/state/aap-demo/kubeconfig.microshift by default)."
         ),
         add_help=False,
+        # No argv token can contain NUL. Treat leading oc flags as positional too.
+        prefix_chars="\0",
         formatter_class=_Formatter,
     )
     oc_parser.add_argument("oc_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
@@ -579,9 +581,13 @@ def build_context(
 
 
 def _parse(
-    argv: Sequence[str], resolved: Mapping[str, Any]
+    argv: Sequence[str],
+    resolved: Mapping[str, Any],
+    *,
+    bootstrap_argv: Optional[Sequence[str]] = None,
 ) -> Tuple[argparse.Namespace, argparse.Namespace, argparse.ArgumentParser]:
-    _Parser.version_footer = _Parser.version_footer and _footer_wanted(argv, resolved)
+    footer_argv = _bootstrap_argv(argv) if bootstrap_argv is None else bootstrap_argv
+    _Parser.version_footer = _Parser.version_footer and _footer_wanted(footer_argv, resolved)
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
@@ -606,14 +612,12 @@ def _parse(
 #: ``NotImplementedYetError`` before touching a cluster, so running the
 #: preflight for it would turn a clear "not yet implemented" into a spurious
 #: kubectl/kubeconfig failure.
-#: ``create``/``deploy``/``redeploy``… take ``setup_kubeconfig`` *without* the
-#: warning — see :data:`SELF_MANAGED_COMMANDS`.
+#: The create and deploy commands handle their own CRC state messages.
 CLUSTER_COMMANDS = frozenset(
     {
         "status",
         "diagnose",
         "ssh",
-        "kubeconfig",
         "redhat-status",
         "rh-status",
         "clean",
@@ -632,13 +636,12 @@ CLUSTER_COMMANDS = frozenset(
 #: cluster state themselves — ``deploy`` starts or creates the cluster rather
 #: than warning about it, and printing "No cluster exists" immediately before
 #: creating one would contradict the action being taken.
-#: ``create`` belongs here too: it builds the cluster, so the "no cluster"
-#: warning would contradict the command. ``destroy`` stays out of both sets
+#: ``destroy`` stays out of both sets
 #: because bash runs it with no kubeconfig preflight.
-SELF_MANAGED_COMMANDS = frozenset({"deploy", "deploy-all", "redeploy", "redeploy-all", "create"})
+SELF_MANAGED_COMMANDS = frozenset({"deploy", "deploy-all", "redeploy", "redeploy-all"})
 
 #: These never talk to the Kubernetes API, so the remote cluster check skips them.
-NO_REMOTE_CHECK_COMMANDS = frozenset({"kubeconfig", "ssh", "stop", "redhat-status", "rh-status"})
+NO_REMOTE_CHECK_COMMANDS = frozenset({"ssh", "stop", "redhat-status", "rh-status"})
 
 
 def _fleet_list(ctx: AppContext, args: argparse.Namespace) -> int:
@@ -670,6 +673,11 @@ def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
     if _addon_needs_cluster(command, args):
         preflight.setup_kubeconfig(ctx)
         preflight.warn_cluster_state(ctx)
+        return
+    if command in ("create", "kubeconfig"):
+        preflight.setup_kubeconfig(ctx, guard=command == "create", for_write=True)
+        if command == "kubeconfig":
+            preflight.warn_cluster_state(ctx)
         return
     if command in SELF_MANAGED_COMMANDS:
         preflight.setup_kubeconfig(ctx)
@@ -709,6 +717,22 @@ def _addon_needs_cluster(command: str, args: argparse.Namespace) -> bool:
     return False
 
 
+def _bootstrap_argv(argv: Sequence[str]) -> Sequence[str]:
+    """Keep the oc payload out of option checks that run before the main parser."""
+    if "oc" not in argv:
+        return argv
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    _add_global_options(parser, {}, suppress=True)
+    parser.add_argument("tail", nargs=argparse.REMAINDER)
+    try:
+        parsed, _ = parser.parse_known_args(argv)
+    except argparse.ArgumentError:
+        return argv
+    if parsed.tail and parsed.tail[0] == "oc":
+        return argv[: len(argv) - len(parsed.tail) + 1]
+    return argv
+
+
 def run(
     argv: Optional[Sequence[str]] = None,
     *,
@@ -726,6 +750,7 @@ def run(
         argcomplete.autocomplete(build_parser())
     # QUIET counts even when a broken config leaves it out of the resolved values.
     _Parser.version_footer = not config_mod.is_true(environ.get("QUIET"))
+    bootstrap_argv = _bootstrap_argv(raw_argv)
 
     paths = resolve_paths(environ)
     console = Console(quiet=config_mod.is_true(environ.get("QUIET")), env=environ)
@@ -747,7 +772,7 @@ def run(
         except OSError as exc:
             console.warn(f"configuration migration skipped: {exc}")
 
-    config_path = _config_path(_peek_global(raw_argv, "--config"), environ, paths)
+    config_path = _config_path(_peek_global(bootstrap_argv, "--config"), environ, paths)
     config_error: Optional[ConfigError] = None
     try:
         file_data = config_mod.read_yaml(config_path)
@@ -774,7 +799,7 @@ def run(
             console.out(note)
         return 0
 
-    args, supplied, parser = _parse(raw_argv, resolved.as_dict())
+    args, supplied, parser = _parse(raw_argv, resolved.as_dict(), bootstrap_argv=bootstrap_argv)
 
     if config_error is not None and not _runs_without_config(args):
         raise config_error

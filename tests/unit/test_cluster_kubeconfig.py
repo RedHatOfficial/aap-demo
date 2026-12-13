@@ -240,3 +240,57 @@ def test_activate_context_keeps_other_contexts_and_selects_aap_demo(
     names = {entry["name"] for entry in loaded["contexts"]}
     assert names == {"other", "aap-demo"}
     assert loaded["current-context"] == "aap-demo"
+
+
+@pytest.mark.parametrize("invalid", ["[invalid YAML", "- unrelated\n", "contexts: invalid\n"])
+def test_sync_validates_shared_destinations_before_writing(app_ctx, ssh_key, tmp_path, invalid):
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(tmp_path / "selected.yaml")}
+    default = tmp_path / ".kube" / "config"
+    default.parent.mkdir()
+    default.write_text(invalid)
+    managed = app_ctx.paths.kubeconfig
+    managed.parent.mkdir(parents=True, exist_ok=True)
+    managed.write_text("# old managed credentials\n")
+    app_ctx.kubeconfig.write_text(SAMPLE_KUBECONFIG)
+    app_ctx.runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    app_ctx.runner.ok("kubectl config view")
+
+    with pytest.raises(AapDemoError, match="config|Cannot read"):
+        kubeconfig_mod.sync_local_context(app_ctx, ssh_key)
+
+    assert default.read_text() == invalid
+    assert managed.read_text() == "# old managed credentials\n"
+    assert app_ctx.kubeconfig.read_text() == SAMPLE_KUBECONFIG
+
+
+@pytest.mark.usefixtures("symlinks")
+def test_sync_preserves_aliases_and_merges_into_a_shared_managed_file(
+    app_ctx, ssh_key, tmp_path, monkeypatch
+) -> None:
+    managed = app_ctx.paths.kubeconfig
+    managed.parent.mkdir(parents=True, exist_ok=True)
+    managed.write_text(SAMPLE_KUBECONFIG)
+    default = tmp_path / ".kube" / "config"
+    default.parent.mkdir()
+    default.symlink_to(managed)
+    selected = tmp_path / "selected.yaml"
+    selected.symlink_to(managed)
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(selected)}
+    app_ctx.runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    app_ctx.runner.ok("kubectl config view")
+    actual_write = kubeconfig_mod.write_private
+    written = []
+
+    def record_write(target, content):
+        written.append(target)
+        return actual_write(target, content)
+
+    monkeypatch.setattr(kubeconfig_mod, "write_private", record_write)
+
+    kubeconfig_mod.sync_local_context(app_ctx, ssh_key)
+
+    assert written == [managed.resolve()]
+    assert selected.is_symlink() and default.is_symlink()
+    loaded = yaml.safe_load(default.read_text())
+    assert loaded["current-context"] == "aap-demo"
+    assert {entry["name"] for entry in loaded["contexts"]} == {"aap-demo", "microshift"}
