@@ -6,6 +6,12 @@
   through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
   warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
   See [Writing a command plugin](docs/guides/plugins.md).
+- CI: every workflow declares read-only top-level `permissions:` (OpenSSF Scorecard
+  Token-Permissions). The one job that needs write access, Retry Unplaced Jobs, gets it at the job
+  level.
+- CI: every GitHub Action is pinned to a commit SHA with its version in a comment, for the
+  OpenSSF Scorecard Pinned-Dependencies check. Dependabot opens one weekly pull request to keep
+  the pins current.
 - CI: a PR Hygiene check for pull requests that are ready for review: a linked issue, a filled-in
   test plan, and signed-off commits with verified signatures. It fails only maintainers' pull
   requests; other contributors get warnings. The `no-issue` label skips the issue check.
