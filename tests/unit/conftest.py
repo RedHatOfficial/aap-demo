@@ -57,17 +57,10 @@ def _no_host_tools(monkeypatch: pytest.MonkeyPatch, _stub_dir: Path) -> None:
 
 
 def _find_bash() -> str:
-    """bash on PATH, or Git for Windows' bash beside git.exe; "" when there is none."""
-    found = shutil.which("bash")
-    if found:
-        return found
-    git = shutil.which("git")
-    if git and os.name == "nt":
-        # git.exe sits in <Git>\cmd or <Git>\bin; bash.exe is in <Git>\bin.
-        candidate = Path(git).resolve().parent.parent / "bin" / "bash.exe"
-        if candidate.is_file():
-            return str(candidate)
-    return ""
+    """Find usable Bash while skipping the Windows System32 WSL launcher."""
+    from aap_demo.core.platform_tools import find_bash
+
+    return find_bash() or ""
 
 
 @pytest.fixture

@@ -15,6 +15,7 @@ from aap_demo.exec.runner import (
     CompletedCommand,
     FakeRunner,
     SubprocessRunner,
+    command_argv_for_platform,
 )
 
 # -- FakeRunner -------------------------------------------------------------
@@ -42,6 +43,22 @@ def test_wildcard_token_matches_anything() -> None:
 def test_regex_token_matches() -> None:
     runner = FakeRunner().ok(["kubectl", "get", "~^(pods|pvc)$"])
     assert runner.run(["kubectl", "get", "pvc"]).ok
+
+
+def test_windows_kubectl_uses_oc_when_kubectl_is_missing() -> None:
+    def which(name: str) -> str | None:
+        return r"C:\Program Files\OpenShift\oc.exe" if name == "oc" else None
+
+    assert command_argv_for_platform(["kubectl", "get", "pods"], windows=True, which=which) == [
+        r"C:\Program Files\OpenShift\oc.exe",
+        "get",
+        "pods",
+    ]
+    assert command_argv_for_platform(["kubectl", "get", "pods"], windows=False, which=which) == [
+        "kubectl",
+        "get",
+        "pods",
+    ]
 
 
 def test_callable_result_sees_the_argv() -> None:
@@ -86,6 +103,22 @@ def test_input_and_env_are_recorded() -> None:
     assert call.env == {"KUBECONFIG": "/kc"}
 
 
+def test_file_stream_paths_are_recorded_and_passed_through(tmp_path: Path) -> None:
+    from aap_demo.exec.runner import EnvRunner
+
+    source = tmp_path / "source.tar"
+    destination = tmp_path / "destination.tar"
+    runner = FakeRunner().ok("ssh")
+    wrapped = EnvRunner(runner, {"KUBECONFIG": "config"})
+
+    wrapped.run(["ssh", "host"], stdin_path=source, stdout_path=destination)
+
+    call = runner.calls[0]
+    assert call.stdin_path == source
+    assert call.stdout_path == destination
+    assert call.env == {"KUBECONFIG": "config"}
+
+
 def test_streaming_mode_emits_log_events() -> None:
     sink = ListSink()
     emitter = EventEmitter(sink=sink)
@@ -101,6 +134,26 @@ def test_streaming_mode_emits_log_events() -> None:
 def test_real_runner_captures_output() -> None:
     result = SubprocessRunner().run([sys.executable, "-c", "print('hello')"])
     assert result.ok and result.stdout.strip() == "hello"
+
+
+def test_real_runner_streams_binary_files_without_buffering_them(tmp_path: Path) -> None:
+    source = tmp_path / "source.tar"
+    destination = tmp_path / "destination.tar"
+    payload = bytes(range(256)) * 32
+    source.write_bytes(payload)
+
+    result = SubprocessRunner().run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())",
+        ],
+        stdin_path=source,
+        stdout_path=destination,
+    )
+
+    assert result.ok
+    assert destination.read_bytes() == payload
 
 
 def test_real_runner_reports_a_non_zero_exit() -> None:
