@@ -237,14 +237,42 @@ def grant_scc(ctx: AppContext, scc: str, account: str, namespace: str) -> None:
         )
 
 
+def _grant_scc_to_namespace_service_accounts(ctx: AppContext, scc: str, namespace: str) -> None:
+    """Grant an SCC to namespace SAs whose names are created dynamically by OLM."""
+    binding = f"aap-demo-scc-{scc}-{namespace}-serviceaccounts"
+    manifest = yaml.safe_dump(
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {"name": binding},
+            "roleRef": {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "ClusterRole",
+                "name": f"system:openshift:scc:{scc}",
+            },
+            "subjects": [{"kind": "Group", "name": f"system:serviceaccounts:{namespace}"}],
+        },
+        sort_keys=False,
+    )
+    applied = kubectl.apply_stdin(ctx.runner, manifest)
+    if not applied.ok:
+        raise AddonError(
+            f"Failed to grant SCC '{scc}' to ServiceAccounts in namespace '{namespace}'.",
+            hint=f"The current user must be allowed to create the SCC binding '{binding}'.",
+        )
+
+
 def grant_sccs(ctx: AppContext, accounts: Sequence[str], namespace: str) -> None:
-    """Grant nonroot-v2, then drop the broader grants of earlier releases.
+    """Grant nonroot-v2 to AO and OLM accounts, then drop broader legacy grants.
 
     SCCs are checked when a pod is admitted, so running pods keep theirs; the
-    narrower grant is in place before any of them restarts.
+    narrower grant is in place before any of them restarts. OLM names bundle
+    unpack ServiceAccounts dynamically, so its unpack jobs need the namespace
+    ServiceAccount group binding too.
     """
     for account in accounts:
         grant_scc(ctx, SCC, account, namespace)
+    _grant_scc_to_namespace_service_accounts(ctx, SCC, namespace)
     _delete_bindings(
         ctx,
         [_binding(scc, a, namespace) for a in accounts for scc in LEGACY_SCCS],
@@ -256,7 +284,10 @@ def remove_sccs(ctx: AppContext, accounts: Sequence[str], namespace: str) -> Non
     """Delete AO's SCC bindings; they are cluster-scoped and outlive the namespace."""
     _delete_bindings(
         ctx,
-        [_binding(scc, a, namespace) for a in accounts for scc in (SCC, *LEGACY_SCCS)],
+        [
+            *(_binding(scc, a, namespace) for a in accounts for scc in (SCC, *LEGACY_SCCS)),
+            f"aap-demo-scc-{SCC}-{namespace}-serviceaccounts",
+        ],
         f"Could not remove AO's SCC grants in {namespace}.",
     )
 

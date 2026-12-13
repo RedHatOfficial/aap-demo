@@ -66,11 +66,9 @@ def _client(routes: Dict[str, Handler]) -> Tuple[AoClient, FakeHttp]:
 # -- LLM settings -------------------------------------------------------------------
 
 
-def test_llm_defaults_to_the_hosts_ollama_with_no_model(app_ctx) -> None:
+def test_llm_defaults_to_none_without_a_model(app_ctx) -> None:
     settings = llm.settings(app_ctx)
-    assert (settings.provider, settings.model) == ("ollama", "")
-    assert settings.base_url == "http://192.168.127.254:11434/v1"
-    assert settings.integration == "aap-demo Ollama"
+    assert (settings.provider, settings.model) == ("none", "")
 
 
 @pytest.mark.parametrize(("answer", "provider"), [("1", "ollama"), ("2", "external"), ("", "none")])
@@ -98,29 +96,32 @@ def test_choose_provider_does_not_override_explicit_provider(app_ctx, monkeypatc
     assert app_ctx.config.get("addons.options.ao.llm_provider") is None
 
 
-def test_none_provider_explains_how_to_enable_ai(app_ctx) -> None:
-    app_ctx.env["AO_LLM_PROVIDER"] = "none"
-
+def test_default_none_provider_explains_how_to_enable_ai(app_ctx) -> None:
     wiring.wire_llm(app_ctx, _client({})[0])
 
     assert "AO_LLM_PROVIDER=ollama or external" in app_ctx.console.stdout
 
 
 def test_ollama_model_comes_from_the_environment_then_config(app_ctx) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "ollama"
     app_ctx.config.set("addons.options", {"ao": {"ollama_model": "saved:1b"}})
     assert llm.settings(app_ctx).model == "saved:1b"
-    app_ctx.env = {"OLLAMA_MODEL": "env:7b"}
+    app_ctx.env = {"AO_LLM_PROVIDER": "ollama", "OLLAMA_MODEL": "env:7b"}
     assert llm.settings(app_ctx).model == "env:7b"
 
 
 def test_ollama_ignores_the_external_providers_saved_url_and_model(app_ctx) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "ollama"
     app_ctx.config.set(
         "addons.options",
         {"ao": {"llm_base_url": "https://api.example/v1", "llm_model": "gpt-x"}},
     )
     settings = llm.settings(app_ctx)
     assert (settings.base_url, settings.model) == ("http://192.168.127.254:11434/v1", "")
-    app_ctx.env = {"AO_LLM_BASE_URL": "http://10.0.0.5:11434/v1"}
+    app_ctx.env = {
+        "AO_LLM_PROVIDER": "ollama",
+        "AO_LLM_BASE_URL": "http://10.0.0.5:11434/v1",
+    }
     assert llm.settings(app_ctx).base_url == "http://10.0.0.5:11434/v1"
 
 
@@ -265,7 +266,7 @@ def test_a_cursor_that_never_ends_stops_at_the_page_limit() -> None:
 
 
 def test_rebind_updates_only_aap_demo_agentic_nodes(app_ctx) -> None:
-    app_ctx.env = {"OLLAMA_MODEL": "granite:8b"}
+    app_ctx.env = {"AO_LLM_PROVIDER": "ollama", "OLLAMA_MODEL": "granite:8b"}
     workflow = {
         "id": "w1",
         "labels": {"aap-demo": "true"},
@@ -301,6 +302,7 @@ def test_rebind_updates_only_aap_demo_agentic_nodes(app_ctx) -> None:
 
 
 def test_rebind_warns_when_the_model_is_missing(app_ctx) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "ollama"
     ao, _http = _client(
         {
             "GET /credentials": _reply({"resources": []}),
@@ -312,6 +314,7 @@ def test_rebind_warns_when_the_model_is_missing(app_ctx) -> None:
 
 
 def test_wire_llm_without_an_ollama_model_only_warns(app_ctx) -> None:
+    app_ctx.env["AO_LLM_PROVIDER"] = "ollama"
     ao, http = _client({})
     wiring.wire_llm(app_ctx, ao)
     assert http.calls == []
@@ -337,7 +340,7 @@ def _created_config(http: "FakeHttp") -> Dict[str, Any]:
 
 
 def test_wire_llm_points_ao_at_the_hosts_ollama_over_http(app_ctx) -> None:
-    app_ctx.env = {"OLLAMA_MODEL": "granite:8b"}
+    app_ctx.env = {"AO_LLM_PROVIDER": "ollama", "OLLAMA_MODEL": "granite:8b"}
     ao, http = _client(_llm_routes("granite:8b"))
     wiring.wire_llm(app_ctx, ao)
     config = _created_config(http)
@@ -362,7 +365,7 @@ def test_external_llm_allows_http_only_for_an_http_url(app_ctx, url, allow_http)
 @pytest.mark.parametrize(
     ("env", "host"),
     [
-        ({}, "192.168.127.254"),
+        ({"AO_LLM_PROVIDER": "ollama"}, "192.168.127.254"),
         ({"AO_LLM_PROVIDER": "external", "AO_LLM_BASE_URL": "http://llm.lan:8000/v1"}, "llm.lan"),
         ({"AO_LLM_PROVIDER": "none"}, ""),
     ],

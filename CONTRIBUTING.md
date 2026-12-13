@@ -4,7 +4,7 @@ Thanks for helping. This page is how to set up the project, check your change,
 commit it, and open a pull request.
 
 The current command is developed on `main`. The published package on that
-branch is version `2.0.0rc3`. Open pull requests against `main`.
+branch is version `2.0.0rc4`. Open pull requests against `main`.
 
 ## Set up
 
@@ -22,7 +22,7 @@ python -m pip install -e ".[dev]"
 On Windows, activate the virtual environment with `.venv\Scripts\activate`.
 
 That install uses the code in your checkout, and it includes pytest and Ruff.
-After it finishes, `aap-demo version` should print `2.0.0rc3`.
+After it finishes, `aap-demo version` should print `2.0.0rc4`.
 
 Optional: install the git hooks so formatting and commit-message checks run
 when you commit.
@@ -97,6 +97,13 @@ The title uses the same conventional format as the commit subject. Fill in the
 pull request template. The test plan should list the commands you ran and what
 you saw. A docs-only change can list markdownlint. Save a full cluster
 lifecycle test for a machine you can throw away.
+
+The PR Hygiene check looks for a linked issue (`Fixes #N`), a filled-in test
+plan, and commits that are signed off and carry a verified signature. For
+maintainers it is a failing check. For everyone else it only leaves warnings,
+and a maintainer helps with anything missing before merging. Draft pull
+requests are not checked until they are marked ready for review. A change with
+no issue can get the `no-issue` label from a maintainer.
 
 The hooks refuse a commit made directly on `main` or `master`. Use a branch.
 

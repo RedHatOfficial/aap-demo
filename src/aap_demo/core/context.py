@@ -15,6 +15,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from aap_demo.core.config import Config
 from aap_demo.core.console import Console
+from aap_demo.core.errors import UsageError
 from aap_demo.core.events import EventEmitter
 from aap_demo.core.paths import Paths
 from aap_demo.core.secrets import SecretStore
@@ -57,9 +58,17 @@ class AppContext:
     def kubeconfig(self) -> Path:
         if self.kubeconfig_override is not None:
             return self.kubeconfig_override
-        env_path = self.env.get("AAP_DEMO_KUBECONFIG") or self.env.get("KUBECONFIG")
-        if env_path:
-            return Path(env_path)
+        explicit = self.env.get("AAP_DEMO_KUBECONFIG")
+        if explicit:
+            return Path(explicit).expanduser()
+        paths = [path for path in self.env.get("KUBECONFIG", "").split(os.pathsep) if path]
+        if len(paths) > 1:
+            raise UsageError(
+                "KUBECONFIG selects multiple files",
+                hint="Select a single file with --kubeconfig PATH or AAP_DEMO_KUBECONFIG.",
+            )
+        if paths:
+            return Path(paths[0]).expanduser()
         return self.paths.kubeconfig
 
     def kube_env(self) -> Dict[str, str]:

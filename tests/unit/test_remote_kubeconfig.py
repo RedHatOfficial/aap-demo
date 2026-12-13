@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
 
 import pytest
 
@@ -145,20 +144,29 @@ def test_guard_false_skips_the_check(app_ctx: AppContext, kubeconfig: Path) -> N
 
 
 @pytest.mark.parametrize(
-    ("command", "guard"),
-    [("status", True), ("clean", True), ("stop", False), ("ssh", False), ("kubeconfig", False)],
+    ("command", "guard", "for_write"),
+    [
+        ("status", True, False),
+        ("clean", True, False),
+        ("stop", False, False),
+        ("ssh", False, False),
+        ("create", True, True),
+        ("kubeconfig", False, True),
+    ],
 )
 def test_preflight_guards_commands_that_use_the_api(
-    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch, command: str, guard: bool
+    app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch, command: str, guard: bool, for_write: bool
 ) -> None:
-    seen: List[bool] = []
+    seen = []
     monkeypatch.setattr(
-        main_mod.preflight, "setup_kubeconfig", lambda ctx, guard=True: seen.append(guard)
+        main_mod.preflight,
+        "setup_kubeconfig",
+        lambda ctx, guard=True, for_write=False: seen.append((guard, for_write)),
     )
     monkeypatch.setattr(main_mod.preflight, "warn_cluster_state", lambda ctx: None)
     monkeypatch.setattr(main_mod, "_addon_needs_cluster", lambda command, args: False)
     main_mod._preflight(app_ctx, command, None)  # type: ignore[arg-type]
-    assert seen == [guard]
+    assert seen == [(guard, for_write)]
 
 
 def test_a_hung_crc_ip_counts_as_not_local(app_ctx: AppContext, kubeconfig: Path) -> None:

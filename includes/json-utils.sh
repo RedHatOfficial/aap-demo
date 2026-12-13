@@ -27,21 +27,43 @@ aap_demo_json_value() {
 aap_demo_json_disk_percent() {
   local json="${1:-}"
   if command -v jq >/dev/null 2>&1; then
-    printf '%s' "$json" | jq -r 'if (.diskSize // 0) > 0 then (((.diskUse // 0) / .diskSize * 100) | floor) else 0 end'
+    printf '%s' "$json" | jq -r '
+      (.diskUsage // .diskUse // 0) as $used | (.diskSize // 0) as $total |
+      if ($used | type) == "number" and ($total | type) == "number" and $used >= 0 and $total > 0
+      then ($used * 100 / $total | floor)
+      else 0 end'
     return
   fi
-  if command -v python3 >/dev/null 2>&1 && python3 -c 'import json' >/dev/null 2>&1; then
-    printf '%s' "$json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(int((d.get("diskUse",0) / (d.get("diskSize",1) or 1)) * 100))'
-    return
-  fi
-  if command -v python >/dev/null 2>&1 && python -c 'import json' >/dev/null 2>&1; then
-    printf '%s' "$json" | python -c 'import json,sys; d=json.load(sys.stdin); print(int((d.get("diskUse",0) / (d.get("diskSize",1) or 1)) * 100))'
-    return
-  fi
+  local python
+  for python in python3 python; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" -c 'import json' >/dev/null 2>&1; then
+      printf '%s' "$json" | "$python" -c '
+import json
+import sys
+
+data = json.load(sys.stdin)
+used = data.get("diskUsage")
+if used is None:
+    used = data.get("diskUse", 0)
+total = data.get("diskSize", 0)
+if isinstance(used, int) and used >= 0 and isinstance(total, int) and total > 0:
+    print(used * 100 // total)
+else:
+    print(0)'
+      return
+    fi
+  done
   local disk_use disk_size
-  disk_use=$(aap_demo_json_value diskUse "$json")
-  disk_size=$(aap_demo_json_value diskSize "$json")
-  awk -v used="$disk_use" -v total="$disk_size" 'BEGIN { if (total > 0) print int((used / total) * 100); else print 0 }'
+  disk_use=$(aap_demo_json_value diskUsage "$json") || return
+  case "${disk_use//[[:space:]]/}" in
+    '' | null) disk_use=$(aap_demo_json_value diskUse "$json") || return ;;
+  esac
+  disk_size=$(aap_demo_json_value diskSize "$json") || return
+  awk -v used="$disk_use" -v total="$disk_size" 'BEGIN {
+    if (used ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ && total ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ && total > 0)
+      print int(used * 100 / total)
+    else print 0
+  }'
 }
 
 aap_demo_json_clear_namespace_finalizers() {

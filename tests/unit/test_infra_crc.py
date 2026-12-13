@@ -75,12 +75,29 @@ def test_disk_usage_percent_from_real_crc_json() -> None:
     assert infra_crc.disk_usage_percent(data) == 30
 
 
-def test_disk_usage_percent_zero_division_is_safe() -> None:
-    assert infra_crc.disk_usage_percent({"diskUse": 5, "diskSize": 0}) == 0
+@pytest.mark.parametrize(("current", "expected"), [(75, 75), (0, 0), (None, 90)])
+def test_disk_usage_percent_uses_current_field_when_available(current, expected) -> None:
+    data = {"diskUsage": current, "diskUse": 90, "diskSize": 100}
+    assert infra_crc.disk_usage_percent(data) == expected
 
 
-def test_disk_usage_percent_defaults_to_zero_on_missing_fields() -> None:
-    assert infra_crc.disk_usage_percent({}) == 0
+def test_disk_usage_percent_truncates_after_scaling() -> None:
+    assert infra_crc.disk_usage_percent({"diskUsage": 29, "diskSize": 100}) == 29
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        {"diskUsage": 5},
+        {"diskUsage": 5, "diskSize": 0},
+        {"diskUsage": 5, "diskSize": -1},
+        {"diskUsage": -1, "diskSize": 100},
+        {"diskUsage": None, "diskSize": 100},
+    ],
+)
+def test_disk_usage_percent_defaults_to_zero_on_unavailable_values(data) -> None:
+    assert infra_crc.disk_usage_percent(data) == 0
 
 
 def test_release_is_newer_compares_numeric_crc_versions() -> None:
