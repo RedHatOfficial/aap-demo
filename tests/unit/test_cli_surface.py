@@ -11,6 +11,7 @@ from typing import List
 
 import pytest
 
+from aap_demo.cli import ops
 from aap_demo.cli.main import build_parser, run
 from aap_demo.core.console import RecordingConsole
 
@@ -48,7 +49,16 @@ BASH_COMMANDS = [
 BASH_ALIASES = {"rh-status": "redhat-status", "deploy-all": "deploy"}
 
 #: New in the rewrite.
-NEW_COMMANDS = ["addon", "playbooks", "gui", "completion", "oc", "fleet", "ocp-version-list"]
+NEW_COMMANDS = [
+    "addon",
+    "playbooks",
+    "gui",
+    "completion",
+    "oc",
+    "fleet",
+    "ocp-version-list",
+    "trust-ca",
+]
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +95,44 @@ def test_aliases_resolve(alias: str, target: str, subcommands: List[str]) -> Non
 @pytest.mark.parametrize("command", NEW_COMMANDS)
 def test_new_commands_exist(command: str, subcommands: List[str]) -> None:
     assert command in subcommands
+
+
+def test_trust_ca_command_invokes_ingress_import(app_ctx, monkeypatch) -> None:
+    from aap_demo.cli import lifecycle
+
+    calls = []
+    monkeypatch.setattr(lifecycle.ingress_ca, "install", lambda ctx: calls.append(ctx) or True)
+
+    assert lifecycle.trust_ca(app_ctx, None) == 0
+    assert calls == [app_ctx]
+
+
+def test_trust_ca_cli_entry_uses_selected_cluster_preflight(tmp_path, monkeypatch) -> None:
+    from aap_demo.cli import main as cli_main
+
+    selected_kubeconfig = tmp_path / "crc-kubeconfig"
+    observed = {}
+
+    def setup_kubeconfig(ctx, *, guard=True):
+        observed["context"] = ctx.kube_context
+        observed["kubeconfig"] = ctx.kubeconfig_override
+        observed["guard"] = guard
+
+    monkeypatch.setattr(cli_main.preflight, "setup_kubeconfig", setup_kubeconfig)
+    monkeypatch.setattr(cli_main.preflight, "warn_cluster_state", lambda _ctx: None)
+    monkeypatch.setattr(cli_main.lifecycle, "trust_ca", lambda _ctx, _args: 0)
+
+    result = run(
+        ["--kubeconfig", str(selected_kubeconfig), "--context", "crc", "trust-ca"],
+        env={"HOME": str(tmp_path), "AAP_DEMO_SKIP_MIGRATION": "1"},
+    )
+
+    assert result == 0
+    assert observed == {
+        "context": "crc",
+        "kubeconfig": selected_kubeconfig,
+        "guard": True,
+    }
 
 
 def test_help_carries_the_bash_trailer_sections(help_text: str) -> None:
@@ -142,10 +190,37 @@ def test_branch_flag_is_gone() -> None:
         parser.parse_args(["--branch", "main", "version"])
 
 
-def test_oc_forwards_its_flags_instead_of_treating_them_as_aap_demo_options() -> None:
-    args = build_parser().parse_args(["oc", "get", "pods", "-n", "aap", "--context", "other"])
+@pytest.mark.parametrize(
+    "oc_args",
+    [
+        ["get", "pods", "-n", "aap", "--context", "other"],
+        ["-n", "aap", "get", "pods"],
+        ["--request-timeout=5s", "get", "nodes"],
+        ["--kubeconfig", "other.yaml", "get", "nodes"],
+        ["--help"],
+        ["exec", "pod", "--", "echo", "--verbose"],
+    ],
+)
+def test_oc_forwards_its_flags_instead_of_treating_them_as_aap_demo_options(oc_args) -> None:
+    args = build_parser().parse_args(["--context", "demo", "oc", *oc_args])
     assert args.command == "oc"
-    assert args.oc_args == ["get", "pods", "-n", "aap", "--context", "other"]
+    assert args.context == "demo"
+    assert args.oc_args == oc_args
+
+
+def test_oc_payload_cannot_select_the_wrapper_config(tmp_path, monkeypatch) -> None:
+    child_config = tmp_path / "child.yaml"
+    child_config.write_text("[invalid aap-demo YAML")
+    payload = ["exec", "pod", "--", "client", "--config", str(child_config)]
+    forwarded = []
+    monkeypatch.setattr(ops.oc_mod, "exec_oc", lambda _path, args, **_kw: forwarded.extend(args))
+
+    result = run(
+        ["-n", "oc", "oc", *payload],
+        env={"HOME": str(tmp_path), "AAP_DEMO_DIR": str(tmp_path / "app"), "QUIET": "1"},
+    )
+    assert result == 0
+    assert forwarded == payload
 
 
 def test_unknown_command_is_a_usage_error() -> None:
@@ -233,9 +308,10 @@ def test_unported_commands_fail_cleanly(command: str, tmp_path, capsys) -> None:
     assert "not yet implemented" in capsys.readouterr().err
 
 
-def test_set_requires_key_value(tmp_path, capsys) -> None:
+def test_set_requires_key_value(tmp_path, capsys, monkeypatch) -> None:
     from aap_demo.cli.main import main
 
+    monkeypatch.setenv("AAP_DEMO_DIR", str(tmp_path))
     rc = main(["--set", "BROKEN", "version"])
     assert rc == 2
     assert "KEY=VALUE" in capsys.readouterr().err

@@ -228,9 +228,18 @@ def test_sccs_grant_nonroot_and_drop_the_broad_legacy_grants(app_ctx, monkeypatc
     monkeypatch.setattr(
         catalog, "grant_scc", lambda _c, scc, account, _ns: granted.append(f"{scc}/{account}")
     )
+    monkeypatch.setattr(
+        catalog,
+        "_grant_scc_to_namespace_service_accounts",
+        lambda _c, scc, _ns: granted.append(f"{scc}/namespace-serviceaccounts"),
+    )
     app_ctx.runner = FakeRunner().ok("kubectl delete clusterrolebinding")
     catalog.grant_sccs(app_ctx, ("default", "redhat-operators"), NAMESPACE)
-    assert granted == ["nonroot-v2/default", "nonroot-v2/redhat-operators"]
+    assert granted == [
+        "nonroot-v2/default",
+        "nonroot-v2/redhat-operators",
+        "nonroot-v2/namespace-serviceaccounts",
+    ]
     deleted = [c for c in app_ctx.runner.commands if "delete clusterrolebinding" in c][0]
     for scc in ("anyuid", "privileged"):
         for account in ("default", "redhat-operators"):
@@ -238,8 +247,21 @@ def test_sccs_grant_nonroot_and_drop_the_broad_legacy_grants(app_ctx, monkeypatc
     assert "nonroot-v2" not in deleted
 
 
+def test_sccs_grant_nonroot_v2_to_namespace_service_accounts(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().ok("kubectl apply -f -").ok("kubectl delete clusterrolebinding")
+
+    catalog.grant_sccs(app_ctx, ("default", "redhat-operators"), NAMESPACE)
+
+    manifests = [yaml.safe_load(call.input) for call in app_ctx.runner.calls if call.input]
+    binding = next(m for m in manifests if m["metadata"]["name"].endswith("-serviceaccounts"))
+    assert binding["kind"] == "ClusterRoleBinding"
+    assert binding["roleRef"]["name"] == "system:openshift:scc:nonroot-v2"
+    assert binding["subjects"] == [{"kind": "Group", "name": f"system:serviceaccounts:{NAMESPACE}"}]
+
+
 def test_a_failed_legacy_scc_cleanup_stops_with_the_command(app_ctx, monkeypatch) -> None:
     monkeypatch.setattr(catalog, "grant_scc", lambda *_a: None)
+    monkeypatch.setattr(catalog, "_grant_scc_to_namespace_service_accounts", lambda *_a: None)
     app_ctx.runner = FakeRunner().fail("kubectl delete clusterrolebinding")
     with pytest.raises(AddonError, match="anyuid and privileged") as excinfo:
         catalog.grant_sccs(app_ctx, ("default",), NAMESPACE)
@@ -258,3 +280,4 @@ def test_disable_removes_every_scc_binding(app_ctx) -> None:
     deleted = app_ctx.runner.commands[0]
     for scc in ("nonroot-v2", "anyuid", "privileged"):
         assert f"aap-demo-scc-{scc}-{NAMESPACE}-default" in deleted
+    assert f"aap-demo-scc-nonroot-v2-{NAMESPACE}-serviceaccounts" in deleted
