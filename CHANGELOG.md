@@ -4,6 +4,9 @@
 
 - CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results
   for the README badge, and uploads them to code scanning.
+- CI: a PR Hygiene check for pull requests that are ready for review: a linked issue, a filled-in
+  test plan, and signed-off commits with verified signatures. It fails only maintainers' pull
+  requests; other contributors get warnings. The `no-issue` label skips the issue check.
 - The PyPI publish workflow uses `pypa/gh-action-pypi-publish` v1.14.3, which fixes the critical
   advisory GHSA-5xjx-3w67-w9x9 (a revoked CA in Sigstore's trust chain for Trusted Publishing). From #419.
 - `ao-pr-testing`: the plaibook review job failed on every run with "couldn't resolve module/action

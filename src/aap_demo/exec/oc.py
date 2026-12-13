@@ -18,6 +18,23 @@ from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.core.paths import display_path
 
 
+def _requires_default_kubeconfig(args: Sequence[str]) -> bool:
+    if args and args[0] == "help":
+        return False
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in ("-h", "--help", "--help=true"):
+            return False
+        if arg.startswith("--kubeconfig=") and arg.partition("=")[2]:
+            return False
+        if arg == "--kubeconfig" and index + 1 < len(args):
+            value = args[index + 1]
+            if value and not value.startswith("-"):
+                return False
+    return True
+
+
 def exec_oc(
     kubeconfig: Path,
     args: Sequence[str],
@@ -30,7 +47,7 @@ def exec_oc(
 ) -> None:
     """Replace this process with ``oc`` using ``kubeconfig`` as ``KUBECONFIG``."""
     child_env = dict(os.environ if env is None else env)
-    if not kubeconfig.is_file():
+    if _requires_default_kubeconfig(args) and not kubeconfig.is_file():
         home = Path(child_env.get("HOME") or Path.home())
         raise AapDemoError(
             f"Kubeconfig not found: {display_path(kubeconfig, home)}",

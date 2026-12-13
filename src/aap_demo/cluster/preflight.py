@@ -22,6 +22,7 @@ script.
 from __future__ import annotations
 
 import ipaddress
+import os
 import shlex
 import shutil
 from pathlib import Path
@@ -55,6 +56,17 @@ def _export(ctx: AppContext, path: Path) -> None:
     inner = ctx.runner.inner if isinstance(ctx.runner, EnvRunner) else ctx.runner
     ctx.env = {**ctx.env, "KUBECONFIG": str(path)}
     ctx.runner = EnvRunner(inner, ctx.kube_env())
+
+
+def has_kubectl(
+    which: Optional[Callable[[str], Optional[str]]] = None,
+    *,
+    windows: Optional[bool] = None,
+) -> bool:
+    """OpenShift's ``oc`` client also supplies the kubectl commands used here."""
+    finder = shutil.which if which is None else which
+    is_windows = os.name == "nt" if windows is None else windows
+    return finder("kubectl") is not None or (is_windows and finder("oc") is not None)
 
 
 def _refresh_from_vm(ctx: AppContext, path: Path) -> bool:
@@ -234,40 +246,38 @@ def setup_kubeconfig(
     *,
     which: Optional[Callable[[str], Optional[str]]] = None,
     guard: bool = True,
+    for_write: bool = False,
 ) -> Path:
     """Ports ``setup_kubeconfig``. Returns the path in use.
 
     ``guard=False`` is for the commands that never talk to the Kubernetes API.
+    ``for_write=True`` lets create and kubeconfig populate a new destination
+    without probing the API or refreshing the managed file during preflight.
     ``which`` is resolved on each call. A default argument would capture
     ``shutil.which`` at import, so a test patch — and a kubectl installed
     later on PATH — would never be seen.
     """
     finder = shutil.which if which is None else which
-    if finder("kubectl") is None:
+    if not has_kubectl(finder):
         raise PrerequisiteError(
             "kubectl not found",
-            hint="Install kubectl and make sure it is on PATH: "
+            hint="Install kubectl (or the OpenShift CLI on Windows) and make sure it is on PATH: "
             "https://kubernetes.io/docs/tasks/tools/",
         )
 
-    override = ctx.kubeconfig_override
-    if override is not None:
-        # Bash exits 1 rather than falling back when an explicit
-        # --kubeconfig does not exist.
-        if not override.is_file():
-            raise AapDemoError(f"Kubeconfig file not found: {override}")
-        _export(ctx, override)
-        _apply_context(ctx)
-        if guard:
-            _reject_remote(ctx, override, finder)
-        return override
-
     path = ctx.kubeconfig
-    path.parent.mkdir(parents=True, exist_ok=True)
+    override = ctx.kubeconfig_override
+    if override is not None and not for_write and not path.is_file():
+        raise AapDemoError(f"Kubeconfig file not found: {path}")
+    if not for_write and override is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
     _export(ctx, path)
-    _apply_context(ctx)
+    if not for_write or path.is_file():
+        _apply_context(ctx)
     if guard:
         _reject_remote(ctx, path, finder)
+    if override is not None or for_write:
+        return path
     # Refresh only after the context is known to be local, so a reachable remote
     # context can't skip the refresh and stay the target.
     try:

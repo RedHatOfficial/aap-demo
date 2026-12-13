@@ -98,6 +98,13 @@ pull request template. The test plan should list the commands you ran and what
 you saw. A docs-only change can list markdownlint. Save a full cluster
 lifecycle test for a machine you can throw away.
 
+The PR Hygiene check looks for a linked issue (`Fixes #N`), a filled-in test
+plan, and commits that are signed off and carry a verified signature. For
+maintainers it is a failing check. For everyone else it only leaves warnings,
+and a maintainer helps with anything missing before merging. Draft pull
+requests are not checked until they are marked ready for review. A change with
+no issue can get the `no-issue` label from a maintainer.
+
 The hooks refuse a commit made directly on `main` or `master`. Use a branch.
 
 ## Release
