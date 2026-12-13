@@ -23,8 +23,8 @@ from aap_demo.exec import kubectl
 NAME = "ao"
 NAMESPACE = postgres.NAMESPACE
 CATALOG_ACCOUNT = "redhat-operators"
-# PostgreSQL and OLM's bundle unpack jobs run as default; a catalog pod, when
-# one runs here, as the CatalogSource's own account.
+# PostgreSQL runs as default; a catalog pod as its own account. OLM creates a
+# hash-named ServiceAccount for each bundle unpack job, covered by the namespace group grant.
 SCC_ACCOUNTS = ("default", CATALOG_ACCOUNT)
 DELETE_ATTEMPTS = 60
 DELETE_INTERVAL = 5

@@ -157,6 +157,7 @@ def _present_tools(monkeypatch: pytest.MonkeyPatch) -> None:
         "aap_demo.addons.shell.shutil.which",
         lambda name: f"/usr/bin/{name}",
     )
+    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
 
 
 def _deploy(name: str) -> str:
@@ -325,6 +326,16 @@ def test_enable_passes_domain_selection_and_a_galaxy_token(app_ctx, monkeypatch)
     assert _token_files(app_ctx) == []
 
 
+def test_wire_removes_token_when_wiring_command_fails(app_ctx) -> None:
+    import aap_demo.addons.shell as shell
+
+    app_ctx.secrets.set("galaxy-token", "offline-token")
+    with pytest.raises(AssertionError, match="unregistered command"):
+        shell._wire(app_ctx, {})
+
+    assert _token_files(app_ctx) == []
+
+
 def test_locked_keyring_does_not_fail_a_finished_install(app_ctx, monkeypatch) -> None:
     import keyring.errors
 
@@ -392,6 +403,7 @@ def test_disable_needs_only_bash(app_ctx, monkeypatch, name) -> None:
         "aap_demo.addons.shell.shutil.which",
         lambda tool: "/bin/bash" if tool == "bash" else None,
     )
+    monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
     app_ctx.runner.ok(["bash", _deploy(name), "--delete"])
 
     assert get(name).disable(app_ctx, argparse.Namespace()) == 0
@@ -420,15 +432,19 @@ def test_bash_addons_on_windows_without_bash_say_not_available_yet(
     assert app_ctx.runner.calls == []
 
 
-def test_bash_addons_on_windows_with_bash_still_run(app_ctx, monkeypatch) -> None:
+def test_bash_addons_on_windows_with_bash_are_unavailable(app_ctx, monkeypatch) -> None:
+    bash = "C:/Git/bin/bash.exe"
+    tools = {"bash": bash, "curl": "C:/Git/usr/bin/curl.exe", "jq": "C:/Git/usr/bin/jq.exe"}
     monkeypatch.setattr(
         "aap_demo.addons.shell.shutil.which",
-        lambda tool: "C:/Git/bin/bash.exe" if tool == "bash" else None,
+        lambda tool: tools.get(tool),
     )
     monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Windows")
-    app_ctx.runner.ok(["bash", _deploy("product-demos"), "--delete"])
 
-    assert get("product-demos").disable(app_ctx, argparse.Namespace()) == 0
+    with pytest.raises(PrerequisiteError, match="not available on Windows yet"):
+        get("product-demos").enable(app_ctx, argparse.Namespace(addon_args=[]))
+
+    assert app_ctx.runner.calls == []
 
 
 def test_disable_removes_only_the_named_addon(app_ctx, monkeypatch) -> None:

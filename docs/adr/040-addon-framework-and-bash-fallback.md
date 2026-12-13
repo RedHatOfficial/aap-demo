@@ -120,9 +120,9 @@ registered from a single list.
 - **State:** a legacy addon is recorded in `addons.enabled`, as ADR-039 does for
   product-demos. The scripts read `AAP_DEMO_ENABLED_ADDONS` instead of grepping
   `~/.aap-demo/config`. That is the `lib.sh` change ADR-039 made, applied to every addon.
-- **Windows:** the fallback needs bash. On Windows that means Git Bash (ADR-031).
-  If bash is missing, the error says so and names the addon. It doesn't fall
-  through to a confusing script error.
+- **Windows:** Bash-only addons are unavailable until their installers are ported
+  to Python. The command names the addon and says it is not available on Windows
+  yet; it does not discover or run Git Bash as a stopgap.
 - **Errors:** a name that is neither native nor legacy is an error that lists
   both groups. When a script fails, the error gives its exit code and the path of
   the script that ran.
@@ -139,11 +139,11 @@ AO, with the two add-ons it needs, is the first group on this fallback:
 - **Wiring:** a `self_wire` option sets `AAP_DEMO_WIRE_AFTER_DEPLOY=1` for these three,
   because AO wires itself to AAP before it imports its workflows. Product demos keep the
   post-install step.
-- **What `aap-demo.sh` did before `deploy.sh`:** a `prepare` hook covers it. mcp-server and,
-  with the default `AO_LLM_PROVIDER=ollama`, ollama are enabled first and recorded in
-  `addons.enabled`. The LLM provider comes from `AO_LLM_PROVIDER`, with no prompt, so
-  nothing is saved to `~/.aap-demo/config`. The product-demos question became a note.
-  The pull secret this command found is passed as `PULL_SECRET_PATH`.
+- **What `aap-demo.sh` did before `deploy.sh`:** a `prepare` hook covers it. The native
+  MCP Server addon is enabled first and recorded in `addons.enabled`. The Python command
+  prompts for an LLM provider when interactive and defaults to `none`; it does not install
+  an Ollama addon. The product-demos question became a note. The pull secret this command
+  found is passed as `PULL_SECRET_PATH`.
 - **Not yet:** `AAP_DEMO_DIR` is not set, so AO's saved admin password stays in
   `~/.aap-demo/ao/`, where an existing install already has it.
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -29,6 +30,22 @@ from typing import (
 )
 
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
+
+
+def command_argv_for_platform(
+    argv: Sequence[str],
+    *,
+    windows: Optional[bool] = None,
+    which: Callable[[str], Optional[str]] = shutil.which,
+) -> List[str]:
+    """Run kubectl through ``oc`` on Windows when only the OpenShift CLI exists."""
+    command = [str(arg) for arg in argv]
+    is_windows = os.name == "nt" if windows is None else windows
+    if command and is_windows and command[0].lower() == "kubectl" and which("kubectl") is None:
+        oc = which("oc")
+        if oc:
+            command[0] = oc
+    return command
 
 
 @dataclass(frozen=True)
@@ -64,11 +81,11 @@ class CommandRunner(Protocol):
         *,
         input: Optional[str] = None,
         stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
         capture: bool = True,
-        stdout_path: Optional[Path] = None,
         cwd: Optional[str] = None,
         sink: Optional[Any] = None,
         detach: bool = False,
@@ -93,17 +110,21 @@ class SubprocessRunner:
         *,
         input: Optional[str] = None,
         stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
         capture: bool = True,
-        stdout_path: Optional[Path] = None,
         cwd: Optional[str] = None,
         sink: Optional[Any] = None,
         detach: bool = False,
     ) -> CompletedCommand:
         args = [str(a) for a in argv]
+        if input is not None and stdin_path is not None:
+            raise ValueError("input and stdin_path cannot both be provided")
         if sink is not None:
+            if stdin_path is not None or stdout_path is not None:
+                raise ValueError("file-backed stdin/stdout cannot be combined with streaming logs")
             result = self._run_streaming(
                 args, env=env, cwd=cwd, sink=sink, timeout=timeout, detach=detach
             )
@@ -112,10 +133,10 @@ class SubprocessRunner:
                 args,
                 input=input,
                 stdin_path=stdin_path,
+                stdout_path=stdout_path,
                 timeout=timeout,
                 env=env,
                 capture=capture,
-                stdout_path=stdout_path,
                 cwd=cwd,
                 detach=detach,
             )
@@ -129,59 +150,61 @@ class SubprocessRunner:
         *,
         input: Optional[str],
         stdin_path: Optional[Path],
+        stdout_path: Optional[Path],
         timeout: Optional[float],
         env: Optional[Mapping[str, str]],
         capture: bool,
-        stdout_path: Optional[Path],
         cwd: Optional[str],
         detach: bool = False,
     ) -> CompletedCommand:
+        command = command_argv_for_platform(args)
+        stdin_file = None
+        stdout_file = None
         try:
+            if stdin_path is not None:
+                stdin_file = Path(stdin_path).open("rb")
+            if stdout_path is not None:
+                target = Path(stdout_path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                stdout_file = target.open("wb")
             # A detached child must not read the terminal. Otherwise crc delete
             # waits for a second Enter and the checklist never appears.
-            output = stdout_path.open("wb") if stdout_path else None
-            source = stdin_path.open("rb") if stdin_path else None
-            try:
-                proc = subprocess.run(  # noqa: S603 - argv list, never shell=True
-                    args,
-                    input=input if source is None else None,
-                    stdin=source or (subprocess.DEVNULL if detach and input is None else None),
-                    capture_output=capture and output is None,
-                    stdout=output,
-                    stderr=subprocess.PIPE if capture and output is not None else None,
-                    text=output is None,
-                    timeout=timeout,
-                    env=self._env_for(env),
-                    cwd=cwd,
-                    start_new_session=detach,
-                )
-            finally:
-                if output is not None:
-                    output.close()
-                if source is not None:
-                    source.close()
+            proc = subprocess.run(  # noqa: S603 - argv list, never shell=True
+                command,
+                input=input if stdin_file is None else None,
+                stdin=(
+                    stdin_file
+                    if stdin_file is not None
+                    else subprocess.DEVNULL
+                    if detach and input is None
+                    else None
+                ),
+                capture_output=capture if stdout_file is None else False,
+                stdout=stdout_file,
+                stderr=subprocess.PIPE if capture and stdout_file is not None else None,
+                text=True,
+                timeout=timeout,
+                env=self._env_for(env),
+                cwd=cwd,
+                start_new_session=detach,
+            )
         except FileNotFoundError as exc:
             raise PrerequisiteError(
-                f"required command not found: {args[0]}",
-                hint=f"Install {args[0]} and make sure it is on PATH.",
+                f"required command not found: {command[0]}",
+                hint=f"Install {command[0]} and make sure it is on PATH.",
             ) from exc
         except subprocess.TimeoutExpired as exc:
-            raise AapDemoError(f"command timed out after {timeout}s: {' '.join(args)}") from exc
+            raise AapDemoError(f"command timed out after {timeout}s: {' '.join(command)}") from exc
+        finally:
+            if stdin_file is not None:
+                stdin_file.close()
+            if stdout_file is not None:
+                stdout_file.close()
         return CompletedCommand(
-            argv=tuple(args),
+            argv=tuple(command),
             returncode=proc.returncode,
-            stdout=(
-                proc.stdout.decode(errors="replace")
-                if isinstance(proc.stdout, bytes)
-                else proc.stdout
-            )
-            or "",
-            stderr=(
-                proc.stderr.decode(errors="replace")
-                if isinstance(proc.stderr, bytes)
-                else proc.stderr
-            )
-            or "",
+            stdout=proc.stdout or "",
+            stderr=proc.stderr or "",
         )
 
     def _run_streaming(
@@ -196,9 +219,10 @@ class SubprocessRunner:
     ) -> CompletedCommand:
         """Line-by-line stdout/stderr as ``kind="log"`` events."""
         lines: List[str] = []
+        command = command_argv_for_platform(args)
         try:
             proc = subprocess.Popen(  # noqa: S603 - argv list, never shell=True
-                args,
+                command,
                 stdin=subprocess.DEVNULL if detach else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -210,8 +234,8 @@ class SubprocessRunner:
             )
         except FileNotFoundError as exc:
             raise PrerequisiteError(
-                f"required command not found: {args[0]}",
-                hint=f"Install {args[0]} and make sure it is on PATH.",
+                f"required command not found: {command[0]}",
+                hint=f"Install {command[0]} and make sure it is on PATH.",
             ) from exc
 
         assert proc.stdout is not None
@@ -231,10 +255,10 @@ class SubprocessRunner:
         except subprocess.TimeoutExpired as exc:
             proc.kill()
             proc.wait()
-            raise AapDemoError(f"command timed out after {timeout}s: {' '.join(args)}") from exc
+            raise AapDemoError(f"command timed out after {timeout}s: {' '.join(command)}") from exc
 
         return CompletedCommand(
-            argv=tuple(args), returncode=proc.returncode, stdout="\n".join(lines)
+            argv=tuple(command), returncode=proc.returncode, stdout="\n".join(lines)
         )
 
 
@@ -258,11 +282,11 @@ class EnvRunner:
         *,
         input: Optional[str] = None,
         stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
         capture: bool = True,
-        stdout_path: Optional[Path] = None,
         cwd: Optional[str] = None,
         sink: Optional[Any] = None,
         detach: bool = False,
@@ -274,11 +298,11 @@ class EnvRunner:
             argv,
             input=input,
             stdin_path=stdin_path,
+            stdout_path=stdout_path,
             timeout=timeout,
             env=merged,
             check=check,
             capture=capture,
-            stdout_path=stdout_path,
             cwd=cwd,
             sink=sink,
             detach=detach,
@@ -293,10 +317,10 @@ class Invocation:
     argv: Tuple[str, ...]
     input: Optional[str] = None
     stdin_path: Optional[Path] = None
+    stdout_path: Optional[Path] = None
     env: Optional[Dict[str, str]] = None
     cwd: Optional[str] = None
     timeout: Optional[float] = None
-    stdout_path: Optional[Path] = None
 
 
 @dataclass
@@ -345,11 +369,11 @@ class FakeRunner:
         *,
         input: Optional[str] = None,
         stdin_path: Optional[Path] = None,
+        stdout_path: Optional[Path] = None,
         timeout: Optional[float] = None,
         env: Optional[Mapping[str, str]] = None,
         check: bool = False,
         capture: bool = True,
-        stdout_path: Optional[Path] = None,
         cwd: Optional[str] = None,
         sink: Optional[Any] = None,
         detach: bool = False,
@@ -361,10 +385,10 @@ class FakeRunner:
                 argv=args,
                 input=input,
                 stdin_path=stdin_path,
+                stdout_path=stdout_path,
                 env=dict(env) if env else None,
                 cwd=cwd,
                 timeout=timeout,
-                stdout_path=stdout_path,
             )
         )
         result = self._match(args)
@@ -378,6 +402,11 @@ class FakeRunner:
             stdout=result.stdout,
             stderr=result.stderr,
         )
+        if stdout_path is not None:
+            target = Path(stdout_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(result.stdout, encoding="utf-8")
+            result = CompletedCommand(argv=args, returncode=result.returncode, stderr=result.stderr)
         if sink is not None:
             for line in result.stdout.splitlines():
                 sink.log(line)
