@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- CI: every workflow declares read-only top-level `permissions:` (OpenSSF Scorecard
+  Token-Permissions). The one job that needs write access, Retry Unplaced Jobs, gets it at the job
+  level.
 - CI: every GitHub Action is pinned to a commit SHA with its version in a comment, for the
   OpenSSF Scorecard Pinned-Dependencies check. Dependabot opens one weekly pull request to keep
   the pins current.

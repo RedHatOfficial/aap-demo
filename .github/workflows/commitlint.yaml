@@ -6,6 +6,10 @@ name: Commit Lint
     branches: [main, master]
     types: [opened, synchronize, reopened, edited]
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   commitlint:
     name: Conventional Commits
