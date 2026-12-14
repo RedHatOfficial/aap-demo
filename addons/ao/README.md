@@ -215,7 +215,7 @@ See [`manifests/README.md`](manifests/README.md) for file-level detail and apply
 | `FORCE` | unset | Set to `1` or use `--force` to reinstall |
 | `AO_REFRESH_CATALOG` | unset | Set to `1` to restart the AO catalog pod before install |
 | `AO_INDEX_IMAGE` | auto | Pin operator index image explicitly |
-| `AO_FALLBACK_INDEX_IMAGE` | `...v4.22-automation-orchestrator-operator-early-access-1787151066` | Used when default AAP catalog lacks AO |
+| `AO_FALLBACK_INDEX_IMAGE` | `registry.redhat.io/redhat/redhat-operator-index:v4.22` | GA Red Hat catalog used when the default catalog image is unavailable or lacks AO |
 | `AO_OPERATOR_CHANNEL` | `stable` | OLM subscription channel (`early-access` also available in the index) |
 | `AO_INSTALL_PLAN_APPROVAL` | `Automatic` | OLM InstallPlan policy; use `Manual` for an explicit review point |
 | `AO_PULL_SECRET_NAME` | `automation-orchestrator-pull-secret` | Registry pull secret in AO namespace |
@@ -271,12 +271,12 @@ AO_OPERATOR_CHANNEL=early-access aap-demo enable ao
 
 ### Catalog fallback
 
-If AO is missing from the default `redhat-operator-index:vX.Y`, the script copies a fallback early-access
-index into the AO namespace automatically. Pin explicitly:
+If the default catalog has no usable image or does not expose AO, the script uses the supported GA
+`redhat-operators` catalog index for OpenShift 4.22 in the AO namespace. The default subscription
+uses the `stable` channel. Override the fallback image when needed:
 
 ```bash
-AO_INDEX_IMAGE=registry.redhat.io/redhat/redhat-operator-index:v4.22-automation-orchestrator-operator-early-access-1787151066 \
-  FORCE=1 aap-demo enable ao
+AO_FALLBACK_INDEX_IMAGE=registry.redhat.io/redhat/redhat-operator-index:v4.22 aap-demo enable ao
 ```
 
 Refresh the AO catalog pod:

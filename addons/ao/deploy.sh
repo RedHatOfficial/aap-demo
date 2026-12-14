@@ -55,7 +55,7 @@ REPO_ROOT="${SCRIPT_DIR}/../.."
 # shellcheck source=../../includes/olm-catalog-signature.sh
 source "${REPO_ROOT}/includes/olm-catalog-signature.sh"
 CATALOG_SOURCE_TEMPLATE="${REPO_ROOT}/config/olm/catalogsource.yaml"
-AO_FALLBACK_INDEX_IMAGE="${AO_FALLBACK_INDEX_IMAGE:-registry.redhat.io/redhat/redhat-operator-index:v4.22-automation-orchestrator-operator-early-access-1787151066}"
+AO_FALLBACK_INDEX_IMAGE="${AO_FALLBACK_INDEX_IMAGE:-registry.redhat.io/redhat/redhat-operator-index:v4.22}"
 AO_FALLBACK_CATALOG_NAME="${AO_FALLBACK_CATALOG_NAME:-ao-fallback}"
 AO_ACTIVE_INDEX_IMAGE=""
 AO_INDEX_FALLBACK_USED=0
@@ -230,12 +230,6 @@ try_fallback_operator_index() {
   if [ "${AO_INDEX_FALLBACK_USED:-0}" = "1" ]; then
     return 1
   fi
-  local _current_index
-  _current_index=$(resolve_operator_index_image)
-  if [ "$_current_index" = "$AO_FALLBACK_INDEX_IMAGE" ]; then
-    return 1
-  fi
-
   echo "  Switching AO catalog to fallback index..."
   echo "    $(short_image_ref "$AO_FALLBACK_INDEX_IMAGE")"
   AO_ACTIVE_INDEX_IMAGE="$AO_FALLBACK_INDEX_IMAGE"
@@ -407,7 +401,7 @@ select_ao_index_image() {
     return 0
   fi
   if [ "${AO_DISABLE_INDEX_FALLBACK:-}" != "1" ]; then
-    echo "  automation-orchestrator-operator not in default catalog — using fallback index" >&2
+    echo "  Default redhat-operators CatalogSource has no usable image; using fallback index" >&2
     echo "    $(short_image_ref "$AO_FALLBACK_INDEX_IMAGE")" >&2
     AO_ACTIVE_INDEX_IMAGE="$AO_FALLBACK_INDEX_IMAGE"
     AO_INDEX_FALLBACK_USED=1

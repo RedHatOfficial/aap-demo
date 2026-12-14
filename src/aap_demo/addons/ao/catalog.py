@@ -27,10 +27,7 @@ CATALOG = "redhat-operators"
 PACKAGE = "automation-orchestrator-operator"
 PULL_SECRET = "redhat-operators-pull-secret"  # pragma: allowlist secret
 SOURCE_NAMESPACES = ("aap-operator", "openshift-marketplace", "olm")
-DEFAULT_FALLBACK_INDEX = (
-    "registry.redhat.io/redhat/redhat-operator-index:"
-    "v4.22-automation-orchestrator-operator-early-access-1787151066"
-)
+DEFAULT_FALLBACK_INDEX = "registry.redhat.io/redhat/redhat-operator-index:v4.22"
 DEFAULT_FALLBACK_NAME = "ao-fallback"
 PACKAGE_ATTEMPTS = 24
 PACKAGE_INTERVAL = 5
@@ -124,7 +121,7 @@ def select_index(ctx: AppContext, catalog: Catalog) -> str:
         return aap_image
     if ctx.env.get("AO_DISABLE_INDEX_FALLBACK") != "1":
         ctx.console.info(
-            "automation-orchestrator-operator not in default catalog; using fallback index"
+            "Default redhat-operators CatalogSource has no usable image; using fallback index"
         )
         ctx.console.info(f"  {_short(fallback_index(ctx))}")
         catalog.active_image = fallback_index(ctx)
@@ -523,7 +520,7 @@ def try_fallback(ctx: AppContext, catalog: Catalog, *, sleep: Sleep = time.sleep
     """Switch to the fallback index once. False when it is off or already used."""
     if ctx.env.get("AO_DISABLE_INDEX_FALLBACK") == "1" or ctx.env.get("AO_INDEX_IMAGE"):
         return False
-    if catalog.fallback_used or select_index(ctx, catalog) == fallback_index(ctx):
+    if catalog.fallback_used:
         return False
     ctx.console.info("Switching AO catalog to fallback index...")
     ctx.console.info(f"  {_short(fallback_index(ctx))}")

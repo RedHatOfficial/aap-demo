@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import Dict, List
 
 import pytest
@@ -15,6 +17,8 @@ from aap_demo.core.errors import AddonError, UsageError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 AAP_INDEX = "registry.redhat.io/redhat/redhat-operator-index:v4.22"
+EXPECTED_FALLBACK_INDEX = AAP_INDEX
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _ok(stdout: str = "") -> CompletedCommand:
@@ -85,6 +89,46 @@ def test_index_prefers_the_environment(app_ctx) -> None:
 def test_index_reuses_aaps_catalog(app_ctx) -> None:
     app_ctx.runner = _catalog_runner(source_image=AAP_INDEX)
     assert catalog.select_index(app_ctx, catalog.Catalog()) == AAP_INDEX
+
+
+def test_fallback_defaults_to_supported_ga_catalog_in_both_implementations(app_ctx) -> None:
+    assert catalog.fallback_index(app_ctx) == EXPECTED_FALLBACK_INDEX
+
+    shell = (REPO_ROOT / "addons/ao/deploy.sh").read_text(encoding="utf-8")
+    assert re.search(
+        rf'AO_FALLBACK_INDEX_IMAGE="\$\{{AO_FALLBACK_INDEX_IMAGE:-{re.escape(EXPECTED_FALLBACK_INDEX)}\}}"',
+        shell,
+    )
+    assert "Default redhat-operators CatalogSource has no usable image" in shell
+
+
+def test_fallback_image_environment_override_is_preserved(app_ctx) -> None:
+    app_ctx.env = {"AO_FALLBACK_INDEX_IMAGE": "custom-fallback:1"}
+    assert catalog.fallback_index(app_ctx) == "custom-fallback:1"
+
+
+def test_missing_default_catalog_image_has_accurate_fallback_message(app_ctx) -> None:
+    app_ctx.runner = _catalog_runner(source_image="")
+
+    assert catalog.select_index(app_ctx, catalog.Catalog()) == EXPECTED_FALLBACK_INDEX
+    output = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Default redhat-operators CatalogSource has no usable image" in output
+    assert "not in default catalog" not in output
+
+
+def test_try_fallback_runs_when_source_and_fallback_images_match(app_ctx, monkeypatch) -> None:
+    state = catalog.Catalog(active_image=EXPECTED_FALLBACK_INDEX)
+    calls = []
+
+    monkeypatch.setattr(
+        catalog,
+        "ensure",
+        lambda _ctx, selected, *, sleep: calls.append(selected.active_image),
+    )
+    monkeypatch.setattr(catalog, "package_in_catalog", lambda *_args: True)
+
+    assert catalog.try_fallback(app_ctx, state, sleep=lambda _s: None)
+    assert calls == [EXPECTED_FALLBACK_INDEX]
 
 
 def test_same_index_proxies_aaps_catalog_service(app_ctx, ready_catalogs) -> None:
