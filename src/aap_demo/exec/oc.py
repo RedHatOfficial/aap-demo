@@ -9,13 +9,45 @@ pass through unchanged.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
-from aap_demo.core.paths import display_path
+from aap_demo.core.paths import display_path, kubeconfig_env_value
+from aap_demo.exec.ssh import crc_home
+
+
+def bundled_oc(env: Mapping[str, str]) -> Optional[str]:
+    """Locate CRC's native client without executing shell-specific oc-env output."""
+    name = "oc.exe" if os.name == "nt" else "oc"
+    client = crc_home(env) / ".crc" / "bin" / "oc" / name
+    if client.is_file() and os.access(client, os.X_OK):
+        return str(client.absolute())
+    return None
+
+
+def _path_oc(env: Mapping[str, str]) -> Optional[str]:
+    """Find ``oc.exe`` only in absolute PATH entries on Windows."""
+    name = "oc.exe" if os.name == "nt" else "oc"
+    for entry in (env.get("PATH") or "").split(os.pathsep):
+        if not entry:
+            continue
+        if not os.path.isabs(entry):
+            continue
+        candidate = os.path.join(entry, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return os.path.abspath(candidate)
+    return None
+
+
+def resolve_oc(env: Mapping[str, str]) -> Optional[str]:
+    """Resolve an executable without allowing Windows CWD shadowing."""
+    if os.name == "nt":
+        return bundled_oc(env) or _path_oc(env)
+    return shutil.which("oc", path=env.get("PATH", os.defpath)) or bundled_oc(env)
 
 
 def _requires_default_kubeconfig(args: Sequence[str]) -> bool:
@@ -53,8 +85,13 @@ def exec_oc(
             f"Kubeconfig not found: {display_path(kubeconfig, home)}",
             hint="Run 'aap-demo create' or 'aap-demo kubeconfig' first.",
         )
-    child_env["KUBECONFIG"] = str(kubeconfig)
-    argv = ["oc", *args]
+    child_env["KUBECONFIG"] = kubeconfig_env_value(kubeconfig)
+    executable = resolve_oc(child_env)
+    if executable is None:
+        raise PrerequisiteError(
+            "oc not found", hint="Install the OpenShift CLI and make sure it is on PATH."
+        )
+    argv = [executable, *args]
     windows = os.name == "nt" if is_windows is None else is_windows
     if windows:
         try:

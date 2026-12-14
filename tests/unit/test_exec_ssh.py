@@ -124,7 +124,10 @@ def test_interactive_shell_execs_on_posix(tmp_path: Path) -> None:
     assert len(calls) == 1
     program, argv = calls[0]
     assert program == "ssh"
-    # Interactive SSH uses the host's null device and permits passphrase prompts.
+    # Byte-for-byte bash's ``exec ssh -p 2222 -i KEY -o StrictHostKeyChecking=no
+    # -o UserKnownHostsFile=/dev/null core@127.0.0.1`` —
+    # notably *not* CRC_SSH_OPTS, whose BatchMode=yes would make a
+    # passphrase-protected key unusable in an interactive session.
     assert argv == [
         "ssh",
         "-p",
