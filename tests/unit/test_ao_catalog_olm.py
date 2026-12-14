@@ -116,6 +116,21 @@ def test_missing_default_catalog_image_has_accurate_fallback_message(app_ctx) ->
     assert "not in default catalog" not in output
 
 
+def test_try_fallback_runs_when_source_and_fallback_images_match(app_ctx, monkeypatch) -> None:
+    state = catalog.Catalog(active_image=EXPECTED_FALLBACK_INDEX)
+    calls = []
+
+    monkeypatch.setattr(
+        catalog,
+        "ensure",
+        lambda _ctx, selected, *, sleep: calls.append(selected.active_image),
+    )
+    monkeypatch.setattr(catalog, "package_in_catalog", lambda *_args: True)
+
+    assert catalog.try_fallback(app_ctx, state, sleep=lambda _s: None)
+    assert calls == [EXPECTED_FALLBACK_INDEX]
+
+
 def test_same_index_proxies_aaps_catalog_service(app_ctx, ready_catalogs) -> None:
     app_ctx.runner = _catalog_runner(source_image=AAP_INDEX)
     catalog.ensure(app_ctx, catalog.Catalog(), sleep=lambda _s: None)

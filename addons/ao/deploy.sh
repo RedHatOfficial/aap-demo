@@ -230,12 +230,6 @@ try_fallback_operator_index() {
   if [ "${AO_INDEX_FALLBACK_USED:-0}" = "1" ]; then
     return 1
   fi
-  local _current_index
-  _current_index=$(resolve_operator_index_image)
-  if [ "$_current_index" = "$AO_FALLBACK_INDEX_IMAGE" ]; then
-    return 1
-  fi
-
   echo "  Switching AO catalog to fallback index..."
   echo "    $(short_image_ref "$AO_FALLBACK_INDEX_IMAGE")"
   AO_ACTIVE_INDEX_IMAGE="$AO_FALLBACK_INDEX_IMAGE"
