@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: the host trust tests for the Fedora/RHEL import path run on `fedora:latest` and UBI 9
+  instead of Fedora 42, which reached end of life in May 2026.
 - CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results
   for the README badge, and uploads them to code scanning.
 - Command plugins (ADR-051): an installed Python package can add a top-level `aap-demo` command
