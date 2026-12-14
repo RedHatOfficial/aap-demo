@@ -130,12 +130,20 @@ def workflow_sources(source_dir: str | None, repository: str, ref: str):
             extract_dir = Path(temp_dir) / "source"
             extract_dir.mkdir()
             with tarfile.open(archive_path, "r:gz") as archive:
-                root = Path(temp_dir).resolve()
-                for member in archive.getmembers():
+                root = extract_dir.resolve()
+                members = archive.getmembers()
+                for member in members:
+                    # Only plain files and directories: a link could point a
+                    # later member outside the extraction directory.
+                    if not (member.isfile() or member.isdir()):
+                        raise RuntimeError("upstream demo archive contains a link or device")
                     target = (root / member.name).resolve()
                     if target != root and root not in target.parents:
                         raise RuntimeError("upstream demo archive contains an unsafe path")
-                archive.extractall(extract_dir)
+                if hasattr(tarfile, "data_filter"):
+                    archive.extractall(extract_dir, members=members, filter="data")
+                else:
+                    archive.extractall(extract_dir, members=members)
         except (OSError, RuntimeError, tarfile.TarError, urllib.error.URLError) as exc:
             raise RuntimeError(f"unable to download upstream demos from {source_url}: {exc}") from exc
 

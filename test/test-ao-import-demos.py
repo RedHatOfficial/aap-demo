@@ -1,8 +1,11 @@
 """Focused normalization tests for the AO demo importer."""
 
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
+import tarfile
+import tempfile
 import unittest
 from unittest import mock
 
@@ -169,6 +172,35 @@ class DownloadArchiveTests(unittest.TestCase):
                 "https://github.example/archive.tar.gz",
                 Path("/tmp/aap-demo-test-archive.tar.gz"),
             )
+
+
+class WorkflowSourcesArchiveTests(unittest.TestCase):
+    def test_rejects_links_before_extracting_the_deployed_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive_path = Path(directory) / "upstream.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                data = b"{}"
+                workflow = tarfile.TarInfo("repo/demos/ao/flow.json")
+                workflow.size = len(data)
+                archive.addfile(workflow, io.BytesIO(data))
+                link = tarfile.TarInfo("repo/escape")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "/tmp"
+                archive.addfile(link)
+
+            with mock.patch.object(
+                IMPORT_DEMOS,
+                "download_archive",
+                side_effect=lambda _url, destination: destination.write_bytes(
+                    archive_path.read_bytes()
+                ),
+            ):
+                sources = IMPORT_DEMOS.workflow_sources(
+                    None, "https://example.test/repo", "main"
+                )
+                with self.assertRaisesRegex(RuntimeError, "link or device"):
+                    with sources:
+                        pass
 
 
 if __name__ == "__main__":
