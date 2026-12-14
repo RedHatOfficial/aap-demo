@@ -852,7 +852,9 @@ install_helm_chart() {
     helm repo add openshift-helm-charts https://charts.openshift.io/
   fi
 
-  helm repo update &>/dev/null
+  # Refresh only this chart's repo: an unrelated broken repo in the user's Helm
+  # config makes a bare `helm repo update` exit non-zero.
+  helm repo update openshift-helm-charts &>/dev/null
 
   if [ "${IS_ARM_CLUSTER}" = true ]; then
     # kubectl patches to dynamic-plugins conflict with helm server-side apply
