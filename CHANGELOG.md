@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results
+  for the README badge, and uploads them to code scanning.
 - Command plugins (ADR-051): an installed Python package can add a top-level `aap-demo` command
   through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
   warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
