@@ -52,3 +52,5 @@ addons/apme-eap/apme-portal-deployment*
 .gemini/
 opencode.json
 opencode.jsonc
+.superpowers/
+docs/superpowers/plans/*.md
