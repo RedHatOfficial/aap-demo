@@ -50,16 +50,29 @@ jobs:
       - name: Run host trust tests
         run: python -m pytest tests/system -v -rs
 
-  fedora:
-    name: Fedora (update-ca-trust, NSS)
+  rhel-family:
+    # The RHEL-family import path: /etc/pki/ca-trust anchors and update-ca-trust.
+    # Floating tags on purpose: Dependabot does not update container images here,
+    # and a fixed Fedora release goes end of life within about 13 months.
+    name: ${{ matrix.name }} (update-ca-trust, NSS)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    container: fedora:42
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Fedora
+            image: fedora:latest
+          - name: UBI 9
+            image: registry.access.redhat.com/ubi9/ubi:latest
+          - name: UBI 10
+            image: registry.access.redhat.com/ubi10/ubi:latest
+    container: ${{ matrix.image }}
     env:
       AAP_DEMO_TEST_HOST_TRUST: "1"
     steps:
       - name: Install system packages
-        run: dnf install -y -q curl git nss-tools openssl python3 python3-pip sudo
+        run: dnf install -y -q --allowerasing curl git nss-tools openssl python3 python3-pip sudo
 
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
