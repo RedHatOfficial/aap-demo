@@ -220,8 +220,16 @@ def _windows_zip() -> bytes:
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as bundle:
-        bundle.writestr("crc-windows-amd64.msi", _MSI)
+        msi = zipfile.ZipInfo("crc-windows-amd64.msi", date_time=(2020, 1, 1, 0, 0, 0))
+        bundle.writestr(msi, _MSI)
     return buffer.getvalue()
+
+
+def test_windows_zip_is_stable_across_local_times(monkeypatch) -> None:
+    times = iter(((2026, 12, 14, 15, 0, 0), (2026, 12, 14, 15, 0, 2)))
+    monkeypatch.setattr(zipfile.time, "localtime", lambda _timestamp: next(times))
+
+    assert _windows_zip() == _windows_zip()
 
 
 def _windows(app_ctx, fake_runner: FakeRunner, tmp_path: Path, *, msi_exit: int = 0) -> Path:
