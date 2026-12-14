@@ -17,11 +17,12 @@ The [project home page](../README.md) is the short start. These pages are the re
 - [Install](guides/install.md) - Put the `aap-demo` command on your computer and update it later.
 - [First deploy](guides/first-deploy.md) - Create the local cluster and install Ansible Automation Platform.
 - [Choose a version](guides/choose-a-version.md) - Deploy AAP 2.7 or try 2.6.
+- [Choose an OpenShift version](guides/openshift-version.md) - Build the cluster on OpenShift 4, a
+  specific 4.x version, or 5.
 - [Subscription](guides/subscription.md) - Get a manifest and apply it, or sign in through AAP.
 - [Daily use](guides/daily-use.md) - Start, stop, pause, and check the cluster.
-- [Add-ons](guides/addons.md) - Practice machines, product demos, and extras that still use the older command.
+- [Add-ons](guides/addons.md) - Python CLI add-ons, plus extras that still use the older command.
 - [Monitoring](monitoring.md) - Optional AAP-focused Prometheus and Grafana dashboards.
-- [OPA Policy as Code](../addons/opa/README.md) - Install Open Policy Agent and configure AAP policy job templates.
 - [OPA Policy as Code](../addons/opa/README.md) - Install Open Policy Agent and configure AAP policy job templates.
 - [The older command](guides/older-command.md) - Keep using the bash command for work that has not moved over.
 - [Command plugins](guides/plugins.md) - Add your own commands to `aap-demo` with a Python package.
