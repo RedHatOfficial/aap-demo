@@ -63,8 +63,8 @@ jobs:
         include:
           - name: Fedora
             image: fedora:latest
-          - name: UBI 9
-            image: registry.access.redhat.com/ubi9/ubi:latest
+          - name: UBI 10
+            image: registry.access.redhat.com/ubi10/ubi:latest
     container: ${{ matrix.image }}
     env:
       AAP_DEMO_TEST_HOST_TRUST: "1"
