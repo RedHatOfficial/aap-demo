@@ -54,7 +54,7 @@ User-facing guide: [`addons/ao/README.md`](../../addons/ao/README.md).
 | CNPG via OLM fails | No `certified-operators` on MicroShift | Install CNPG from upstream release manifest |
 | Catalog signature failures | MicroShift 4.22+ GPG policy on `registry.redhat.io` | Shared [`includes/olm-catalog-signature.sh`](../../includes/olm-catalog-signature.sh): relax `policy.json`, reload CRI-O, `wait_for_catalog_ready()` with auto-recovery; `ensure_catalog_signature_policy()` before AO catalog create |
 | Postgres password drift on re-run | Secret regenerated but CNPG cluster retains bootstrap password | Reuse password from existing secrets; `FORCE=1` recreates cluster |
-| AO missing from default index | Index version / publish lag | Automatic `AO_FALLBACK_INDEX_IMAGE` |
+| Default AO catalog image is unavailable or AO is missing from the default index | CatalogSource configuration, index version, or publish lag | Automatic fallback to the supported `registry.redhat.io/redhat/redhat-operator-index:v4.22` GA catalog; override with `AO_FALLBACK_INDEX_IMAGE` |
 | AAP credential SSRF (`base_url is not permitted by SSRF policy`) | AO re-resolves the AAP route hostname at job time; MicroShift's DNS operator wipes the CoreDNS rewrite so the name does not resolve and SSRF fails. `*.svc.cluster.local` is separately blocked as Kubernetes internal DNS. | `hostAliases` on AO backend/worker pods map route hostnames to the ingress router ClusterIP (`wire_ao_route_host_aliases` / `ao_pod_route_host_aliases`); CoreDNS rewrite is still restored when possible |
 
 ### Global CatalogSource experiment (2026-09-21)
