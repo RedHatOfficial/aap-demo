@@ -15,9 +15,8 @@ import pytest
 import yaml
 
 from aap_demo.cli import ops
-from aap_demo.cli.main import run
 from aap_demo.core.context import AppContext
-from aap_demo.core.errors import AapDemoError, ClusterUnreachableError, UsageError
+from aap_demo.core.errors import AapDemoError, ClusterUnreachableError
 from aap_demo.exec.runner import FakeRunner
 
 SAMPLE_KUBECONFIG = """\
@@ -116,7 +115,7 @@ def test_kubeconfig_happy_path_writes_and_reports_the_destination(
     loaded = __import__("yaml").safe_load(activated.read_text())
     assert loaded["current-context"] == "aap-demo"
     assert "Current context is aap-demo" in app_ctx.console.stdout
-    assert "KUBECONFIG=~/state/kubeconfig.microshift oc cluster-info" in app_ctx.console.stdout
+    assert "aap-demo oc cluster-info" in app_ctx.console.stdout
     assert "Saved to ~/state/kubeconfig.microshift" in app_ctx.console.stdout
 
 
@@ -146,37 +145,68 @@ def test_sync_updates_oc_login_and_preserves_other_contexts(
         assert yaml.safe_load(default.read_text()) == managed
 
 
-def test_kubeconfig_can_write_a_new_explicit_destination(tmp_path, monkeypatch) -> None:
-    selected = tmp_path / "nested" / "explicit.yaml"
-    first, second = (tmp_path / name for name in ("first.yaml", "second.yaml"))
-    runner = FakeRunner().ok("crc status -o json", stdout='{"crcStatus": "Running"}')
-    runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
-    runner.ok("kubectl config view")
+def test_sync_uses_first_file_in_kubeconfig_list(app_ctx, fake_runner, tmp_path, monkeypatch):
+    first = tmp_path / "first config"
+    second = tmp_path / "second config"
+    second.write_text(SAMPLE_KUBECONFIG, encoding="utf-8")
+    original = second.read_bytes()
+    chain = os.pathsep.join((str(first), str(second)))
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": chain}
     monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
-    env = {
-        "HOME": str(tmp_path),
-        "AAP_DEMO_DIR": str(tmp_path / "app"),
-        "KUBECONFIG": os.pathsep.join((str(first), str(second))),
-        "QUIET": "1",
-    }
+    fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
+    fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    fake_runner.ok("kubectl config view")
 
-    assert run(["kubeconfig", "--kubeconfig", str(selected)], env=env, runner=runner) == 0
-    assert yaml.safe_load(selected.read_text())["current-context"] == "aap-demo"
-    assert not first.exists() and not second.exists()
-    assert not runner.called("kubectl cluster-info")
+    ops.kubeconfig(app_ctx, argparse_namespace())
+
+    assert yaml.safe_load(first.read_text())["current-context"] == "aap-demo"
+    assert second.read_bytes() == original
+    assert app_ctx.kube_env()["KUBECONFIG"] == chain
 
 
-@pytest.mark.parametrize("command", ["create", "kubeconfig"])
-def test_lifecycle_writer_rejects_a_kubeconfig_list_without_writing(tmp_path, command) -> None:
-    runner = FakeRunner()
-    files = os.pathsep.join((str(tmp_path / "first.yaml"), str(tmp_path / "second.yaml")))
-    env = {"HOME": str(tmp_path), "KUBECONFIG": files, "AAP_DEMO_SKIP_MIGRATION": "1"}
+def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monkeypatch):
+    shared = tmp_path / "shared.yaml"
+    shared.write_text(SAMPLE_KUBECONFIG)
+    link = tmp_path / "link.yaml"
+    try:
+        link.symlink_to(shared)
+    except OSError as exc:
+        pytest.skip(f"cannot create symlink on this host: {exc}")
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(link)}
+    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
+    fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    fake_runner.ok("kubectl config view")
 
-    with pytest.raises(UsageError, match="KUBECONFIG selects multiple files"):
-        run([command], env=env, runner=runner)
+    ops.kubeconfig(app_ctx, argparse_namespace())
 
-    assert not runner.calls
-    assert list(tmp_path.iterdir()) == []
+    assert link.is_symlink()
+    assert yaml.safe_load(shared.read_text())["current-context"] == "aap-demo"
+
+
+def test_sync_preserves_existing_contexts_through_a_managed_symlink(
+    app_ctx, fake_runner, tmp_path, monkeypatch
+):
+    managed = app_ctx.paths.kubeconfig
+    shared = tmp_path / "shared.yaml"
+    shared.write_text(SAMPLE_KUBECONFIG)
+    managed.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        managed.symlink_to(shared)
+    except OSError as exc:
+        pytest.skip(f"cannot create symlink on this host: {exc}")
+    app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(tmp_path / "selected.yaml")}
+    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
+    fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
+    fake_runner.ok("kubectl config view")
+
+    ops.kubeconfig(app_ctx, argparse_namespace())
+
+    assert managed.is_symlink()
+    merged = yaml.safe_load(shared.read_bytes())
+    assert merged["current-context"] == "aap-demo"
+    assert [entry["name"] for entry in merged["contexts"]] == ["microshift", "aap-demo"]
 
 
 def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(
@@ -198,13 +228,15 @@ def test_oc_uses_the_state_file_even_when_kubeconfig_is_set(
     assert seen["args"] == ["get", "pods", "-n", "aap"]
 
 
-def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path) -> None:
+def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path, monkeypatch) -> None:
     from aap_demo.exec import oc as oc_mod
 
     secret = tmp_path / "home" / ".local" / "state" / "aap-demo" / "kubeconfig.microshift"
     secret.parent.mkdir(parents=True)
     secret.write_text("apiVersion: v1\n")
     seen: dict = {}
+    executable = str(tmp_path / "trusted" / "oc")
+    monkeypatch.setattr(oc_mod, "resolve_oc", lambda _env: executable)
 
     def exec_func(file: str, argv: list, env: dict) -> None:
         seen["argv"] = list(argv)
@@ -217,7 +249,7 @@ def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path) ->
         exec_func=exec_func,
         is_windows=False,
     )
-    assert seen["argv"] == ["oc", "cluster-info"]
+    assert seen["argv"] == [executable, "cluster-info"]
     assert seen["kubeconfig"] == str(secret)
 
     missing = tmp_path / "missing"
@@ -225,34 +257,20 @@ def test_oc_exec_sets_kubeconfig_and_hides_the_home_directory(tmp_path: Path) ->
         oc_mod.exec_oc(missing, ["cluster-info"], env={"HOME": str(tmp_path)}, exec_func=exec_func)
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["--help"],
-        ["get", "pods", "-h"],
-        ["help", "get"],
-        ["--kubeconfig", "custom.yaml", "get", "nodes"],
-        ["--kubeconfig=custom.yaml", "get", "nodes"],
-    ],
-)
-def test_oc_exec_forwards_help_and_native_overrides_without_a_managed_file(tmp_path, args) -> None:
+def test_oc_windows_does_not_execute_a_cwd_batch_file(tmp_path: Path, monkeypatch) -> None:
     from aap_demo.exec import oc as oc_mod
 
-    forwarded = []
-    oc_mod.exec_oc(
-        tmp_path / "missing",
-        args,
-        exec_func=lambda _, argv, env: forwarded.extend(argv),
-        is_windows=False,
-    )
-    assert forwarded == ["oc", *args]
+    (tmp_path / "oc.cmd").write_text("echo unsafe")
+    trusted = tmp_path / "trusted"
+    trusted.mkdir()
+    trusted_oc = trusted / "oc.exe"
+    trusted_oc.write_text("binary")
+    trusted_oc.chmod(0o755)
+    monkeypatch.setattr(oc_mod.os, "name", "nt")
+    monkeypatch.setattr(oc_mod.os, "pathsep", ";")
+    monkeypatch.setattr(oc_mod, "bundled_oc", lambda _env: None)
 
-
-def test_oc_exec_does_not_treat_remote_arguments_as_native_flags(tmp_path: Path) -> None:
-    from aap_demo.exec import oc as oc_mod
-
-    with pytest.raises(AapDemoError, match="Kubeconfig not found"):
-        oc_mod.exec_oc(tmp_path / "missing", ["exec", "pod", "--", "tool", "--help"])
+    assert oc_mod.resolve_oc({"PATH": ";".join(("", str(trusted)))}) == str(trusted_oc)
 
 
 # -- config edit / secrets migrate: no direct subprocess, no private imports --

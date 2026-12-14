@@ -9,8 +9,6 @@ bare boolean.
 from __future__ import annotations
 
 import os
-import shutil
-from pathlib import Path
 from typing import Optional
 
 import pytest
@@ -21,6 +19,11 @@ from aap_demo.core.errors import AapDemoError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 NS = "aap-operator"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_crc_home(app_ctx, tmp_path):
+    app_ctx.env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
 
 
 def _which(*present: str):
@@ -56,6 +59,27 @@ def test_oc_path_grants_both_sccs_to_the_namespace_group(app_ctx) -> None:
         f"oc adm policy add-scc-to-group anyuid system:serviceaccounts:{NS}",
         f"oc adm policy add-scc-to-group privileged system:serviceaccounts:{NS}",
     ]
+
+
+def test_nfs_can_grant_only_privileged_with_kubectl(app_ctx) -> None:
+    binding = scc.binding_name("privileged", "nfs-storage")
+    runner = FakeRunner().fail(["kubectl", "get", "clusterrolebinding", binding])
+    runner.ok(["kubectl", "create", "clusterrolebinding", binding])
+    app_ctx.runner = runner
+
+    scc.require_namespace_sccs(app_ctx, "nfs-storage", which=_which(), required=("privileged",))
+
+    assert len(runner.commands) == 2
+    assert runner.called(
+        [
+            "kubectl",
+            "create",
+            "clusterrolebinding",
+            binding,
+            "--clusterrole=system:openshift:scc:privileged",
+            "--group=system:serviceaccounts:nfs-storage",
+        ]
+    )
 
 
 def test_oc_path_reports_each_failure_and_still_tries_the_second(app_ctx) -> None:
@@ -215,35 +239,23 @@ def test_terminating_namespace_that_clears_on_its_own_is_not_force_cleared(app_c
     assert not runner.called("kubectl replace --raw")
 
 
-def test_crc_oc_grants_sccs_when_the_host_has_none(app_ctx, tmp_path) -> None:
-    host_bin = tmp_path / "host bin"
-    bundled_bin = tmp_path / "bundled bin"
-    host_bin.mkdir()
-    bundled_bin.mkdir()
-    suffix = ".exe" if os.name == "nt" else ""
-    crc = host_bin / f"crc{suffix}"
-    oc = bundled_bin / f"oc{suffix}"
-    for executable in (crc, oc):
-        executable.touch()
-        executable.chmod(0o700)
-    resolved_oc = shutil.which("oc", path=str(bundled_bin))
-    assert resolved_oc and Path(resolved_oc) == oc
-    if os.name == "nt":
-        shell, output = "powershell", f'$Env:PATH = "{bundled_bin};$Env:PATH"'
-    else:
-        shell, output = "bash", f'export PATH="{bundled_bin}:$PATH"'
-
-    runner = _base_runner()
-    runner.ok(["crc", "oc-env", "--shell", shell], stdout=output)
-    runner.ok([resolved_oc, "adm", "policy", "add-scc-to-group"])
+def test_crc_bundled_client_grants_both_sccs_without_a_shell(app_ctx, tmp_path) -> None:
+    home = tmp_path / "profile with spaces"
+    oc = home / ".crc" / "bin" / "oc" / ("oc.exe" if os.name == "nt" else "oc")
+    oc.parent.mkdir(parents=True)
+    oc.touch()
+    oc.chmod(0o755)
+    app_ctx.env = {"HOME": str(home), "USERPROFILE": str(home)}
+    runner = _base_runner().ok([str(oc), "adm", "policy", "add-scc-to-group"])
     app_ctx.runner = runner
-    app_ctx.env = {"PATH": str(host_bin)}
 
     ns_mod.ensure(app_ctx, NS, sleep=lambda _s: None)
 
-    assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(bundled_bin)
-    assert runner.called([resolved_oc, "adm", "policy", "add-scc-to-group", "anyuid"])
-    assert runner.called([resolved_oc, "adm", "policy", "add-scc-to-group", "privileged"])
+    for grant in scc.SCCS:
+        assert runner.called(
+            [str(oc), "adm", "policy", "add-scc-to-group", grant, scc.group_for(NS)]
+        )
+    assert not runner.called("crc oc-env")
 
 
 def test_crc_oc_env_is_not_consulted_when_oc_exists(app_ctx) -> None:

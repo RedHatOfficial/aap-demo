@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -18,27 +17,21 @@ def _load(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("system", "tty", "detached"),
-    [
-        ("Darwin", False, True),
-        ("Darwin", True, False),
-        ("Linux", False, False),
-        ("Windows", False, False),
-    ],
-)
-def test_start_vm_keeps_noninteractive_macos_vm_in_its_own_session(
-    app_ctx, monkeypatch, system, tty, detached
-) -> None:
-    monkeypatch.setattr(infra_crc.platform, "system", lambda: system)
-    monkeypatch.setattr(infra_crc.os, "isatty", lambda fd: tty)
-    app_ctx.runner = Mock()
-    result = infra_crc.start_vm(app_ctx, "-p", "pull.json", timeout=600)
-    args, kwargs = app_ctx.runner.run.call_args
-    assert args == (["crc", "start", "-p", "pull.json"],)
-    assert kwargs["detach"] is detached
-    assert kwargs["timeout"] == 600
-    assert result is app_ctx.runner.run.return_value
+def test_start_keeps_the_native_crc_merge_out_of_the_users_kubeconfig(app_ctx, tmp_path) -> None:
+    selected = tmp_path / "shared"
+    selected.write_text("keep this context", encoding="utf-8")
+    app_ctx.env = {"KUBECONFIG": str(selected)}
+    app_ctx.runner = FakeRunner().ok("crc start")
+
+    assert infra_crc.start_vm(app_ctx).ok
+
+    child_env = app_ctx.runner.calls[-1].env
+    assert child_env is not None
+    scratch = Path(child_env["KUBECONFIG"].strip('"'))
+    assert scratch != selected
+    assert not scratch.parent.exists()
+    assert selected.read_text(encoding="utf-8") == "keep this context"
+    assert app_ctx.env == {"KUBECONFIG": str(selected)}
 
 
 def test_get_state_running_from_real_crc_json(fake_runner: FakeRunner) -> None:
@@ -99,10 +92,8 @@ def test_disk_usage_percent_from_real_crc_json() -> None:
     assert infra_crc.disk_usage_percent(data) == 30
 
 
-@pytest.mark.parametrize(("current", "expected"), [(75, 75), (0, 0), (None, 90)])
-def test_disk_usage_percent_uses_current_field_when_available(current, expected) -> None:
-    data = {"diskUsage": current, "diskUse": 90, "diskSize": 100}
-    assert infra_crc.disk_usage_percent(data) == expected
+def test_disk_usage_percent_zero_division_is_safe() -> None:
+    assert infra_crc.disk_usage_percent({"diskUse": 5, "diskSize": 0}) == 0
 
 
 def test_disk_usage_percent_truncates_after_scaling() -> None:

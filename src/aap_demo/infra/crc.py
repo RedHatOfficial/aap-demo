@@ -7,15 +7,15 @@ needed by the read-only commands.
 from __future__ import annotations
 
 import json
-import os
-import platform
 import re
+import tempfile
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
+from aap_demo.core.paths import kubeconfig_env_value
 from aap_demo.exec.runner import CompletedCommand
 
 STATE_RUNNING = "running"
@@ -41,13 +41,15 @@ _VERSION_RE = re.compile(r"^(\d+)\.(\d+)")
 
 
 def start_vm(ctx: AppContext, *args: str, timeout: Optional[float] = None) -> CompletedCommand:
-    """Keep macOS vfkit independent of a noninteractive launcher's process group."""
-    return ctx.runner.run(
-        ["crc", "start", *args],
-        sink=ctx.console.log_sink(verbose=ctx.verbose),
-        timeout=timeout,
-        detach=platform.system() == "Darwin" and not os.isatty(0),
-    )
+    """Keep CRC's automatic kubeconfig merge out of the caller's file list."""
+    with tempfile.TemporaryDirectory(prefix="aap-demo-crc-start-") as directory:
+        kubeconfig = Path(directory) / "kubeconfig"
+        return ctx.runner.run(
+            ["crc", "start", *args],
+            env={"KUBECONFIG": kubeconfig_env_value(kubeconfig)},
+            sink=ctx.console.log_sink(verbose=ctx.verbose),
+            timeout=timeout,
+        )
 
 
 def managed_crc_release() -> str:
