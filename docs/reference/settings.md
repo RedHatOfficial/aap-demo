@@ -66,6 +66,17 @@ aap-demo create --cpus 6 --memory 16384 --disk 80 --pv-size 60
 
 See [Choose a version](../guides/choose-a-version.md).
 
+## Ingress CA trust
+
+| Setting | Default | Environment variable | Meaning |
+| --- | --- | --- | --- |
+| `trust.install_ca` | `true` | `AAP_DEMO_TRUST_CA` | Import the cluster ingress CA into the local trust store during `create` and `deploy`, and when `trust-ca` is run. Set it to `false` to opt out. |
+
+`status` only reports whether the saved ingress CA is trusted. It does not retry an import. Run
+`aap-demo trust-ca` after changing the setting or when a browser or command-line tool still rejects the
+cluster certificate. The command keeps the platform-specific approval behavior: it may print a command
+for sudo or another user action instead of claiming trust prematurely.
+
 ## OpenShift version
 
 | | |

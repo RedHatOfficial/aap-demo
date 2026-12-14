@@ -99,6 +99,9 @@ def setup(ctx: AppContext, args: argparse.Namespace) -> int:
 def trust_ca(ctx: AppContext, args: argparse.Namespace) -> int:
     """Import the current cluster ingress CA into the local trust store."""
     del args
+    if not bool(ctx.config.get("trust.install_ca", True)):
+        ctx.console.warn("Ingress CA installation is disabled by trust.install_ca.")
+        return 0
     if ingress_ca.install(ctx):
         return 0
     ctx.console.warn("The current ingress CA could not be trusted.")

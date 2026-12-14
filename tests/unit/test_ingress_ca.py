@@ -167,7 +167,7 @@ def test_install_removes_each_old_ca_by_hash_when_sudo_is_passwordless(
     assert "Ingress CA trusted" in app_ctx.console.stdout
 
 
-def test_install_is_quiet_when_the_ca_is_already_trusted(
+def test_install_reports_when_the_ca_is_already_trusted(
     app_ctx: AppContext, tmp_path: Path
 ) -> None:
     ca = _cert(tmp_path, "ingress-ca")
@@ -193,7 +193,7 @@ def test_install_is_quiet_when_the_ca_is_already_trusted(
 
     assert ingress_ca.install(app_ctx, system="Darwin") is True
     assert not runner.called("sudo")
-    assert app_ctx.console.stdout == ""
+    assert "Ingress CA is already trusted" in app_ctx.console.stdout
 
 
 def test_status_names_an_untrusted_saved_ca(app_ctx: AppContext, tmp_path: Path) -> None:
@@ -413,7 +413,7 @@ def test_a_machine_without_a_browser_only_needs_system_trust(
 
     assert ingress_ca.install(app_ctx, system="Linux") is True
 
-    assert app_ctx.console.stdout == ""
+    assert "Ingress CA is already trusted" in app_ctx.console.stdout
     assert app_ctx.console.stderr == ""
     assert ingress_ca.describe(app_ctx, system="Linux")["browser_trust"].startswith("unknown")
 

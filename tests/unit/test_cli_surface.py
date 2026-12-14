@@ -107,6 +107,20 @@ def test_trust_ca_command_invokes_ingress_import(app_ctx, monkeypatch) -> None:
     assert calls == [app_ctx]
 
 
+def test_trust_ca_reports_when_installation_is_disabled(app_ctx, monkeypatch) -> None:
+    from aap_demo.cli import lifecycle
+
+    app_ctx.config.set("trust.install_ca", False)
+    monkeypatch.setattr(
+        lifecycle.ingress_ca,
+        "install",
+        lambda _ctx: pytest.fail("disabled trust must not attempt installation"),
+    )
+
+    assert lifecycle.trust_ca(app_ctx, None) == 0
+    assert "trust.install_ca" in app_ctx.console.stderr
+
+
 def test_trust_ca_cli_entry_uses_selected_cluster_preflight(tmp_path, monkeypatch) -> None:
     from aap_demo.cli import main as cli_main
 

@@ -244,6 +244,7 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
     kind = system or platform.system()
     store = _store(kind)
     if saved == current and store.complete(ctx, destination, kind):
+        ctx.console.out("Ingress CA is already trusted")
         return True
     ctx.console.progress("Importing the ingress CA")
     problems = store.import_(ctx, destination, kind)

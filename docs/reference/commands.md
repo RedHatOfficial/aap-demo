@@ -19,7 +19,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | --- | --- |
 | `create` | Build the local MicroShift cluster. |
 | `deploy` | Install AAP. Default channel is `stable-2.7`. See [Choose a version](../guides/choose-a-version.md) and [Subscription](../guides/subscription.md). |
-| `status` | Show the web address, the admin password, and whether things are up. |
+| `status` | Show the web address, the admin password, and whether things are up, including the current ingress CA trust state. It reports trust; it does not change the trust store. |
 | `start` / `stop` | Turn the cluster on or off. |
 | `idle true` / `idle false` | Pause or wake AAP. No word after `idle` prints the current state. |
 | `watch` | Follow an install or a wake-up until it settles. |
@@ -53,7 +53,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `deploy --auto-attach-subscription` | Attach your individual developer subscription using the OS credential store. See [Subscription](../guides/subscription.md). |
 | `config --clear-credentials` | Remove the Red Hat subscription login from this computer. |
 | `config …` | Read and write settings. See [Settings](settings.md). |
-| `trust-ca` | Refresh trust for the current cluster's ingress CA. |
+| `trust-ca` | Retry importing the current cluster's ingress CA into the local trust store without deploying AAP. Reports when the CA is already trusted or when user action is still needed. |
 | `redhat-status` | Show public Red Hat service incidents. `rh-status` is the short name. |
 
 ## Commands provided by the older CLI
