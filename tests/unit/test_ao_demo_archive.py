@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import tarfile
+import warnings
 from pathlib import Path
 
 import pytest
@@ -11,31 +12,105 @@ import pytest
 from aap_demo.addons.ao.demos import import_demos
 
 
-def _archive(path: Path, *, link: bool) -> None:
+def _archive(path: Path, *, extra: str | None = None) -> None:
     with tarfile.open(path, "w:gz") as archive:
         data = b"{}"
         info = tarfile.TarInfo("repo/demos/ao/flow.json")
         info.size = len(data)
         archive.addfile(info, io.BytesIO(data))
-        if link:
-            evil = tarfile.TarInfo("repo/escape")
+        if extra == "symlink":
+            evil = tarfile.TarInfo("repo/symlink")
             evil.type = tarfile.SYMTYPE
             evil.linkname = "/tmp"
             archive.addfile(evil)
+        elif extra == "hardlink":
+            evil = tarfile.TarInfo("repo/hardlink")
+            evil.type = tarfile.LNKTYPE
+            evil.linkname = "repo/demos/ao/flow.json"
+            archive.addfile(evil)
+        elif extra == "device":
+            evil = tarfile.TarInfo("repo/device")
+            evil.type = tarfile.FIFOTYPE
+            archive.addfile(evil)
+        elif extra == "traversal":
+            evil = tarfile.TarInfo("../escape")
+            evil.size = len(data)
+            archive.addfile(evil, io.BytesIO(data))
 
 
-@pytest.mark.parametrize("link", [False, True])
-def test_links_in_the_archive_are_refused(monkeypatch, tmp_path, link: bool) -> None:
-    source = tmp_path / "upstream.tar.gz"
-    _archive(source, link=link)
+def _workflow_sources(monkeypatch, tmp_path, source: Path):
     monkeypatch.setattr(
         import_demos, "download_archive", lambda _url, dest: dest.write_bytes(source.read_bytes())
     )
-    sources = import_demos.workflow_sources(None, "https://example.test/repo", "main")
-    if link:
-        with pytest.raises(RuntimeError, match="link"):
-            with sources:
-                pass
-    else:
-        with sources as root:
-            assert (root / "demos" / "ao" / "flow.json").is_file()
+    return import_demos.workflow_sources(None, "https://example.test/repo", "main")
+
+
+def test_extractall_uses_data_filter_when_available(monkeypatch, tmp_path) -> None:
+    if not hasattr(tarfile, "data_filter"):
+        pytest.skip("this Python runtime does not provide tarfile extraction filters")
+
+    source = tmp_path / "upstream.tar.gz"
+    _archive(source)
+    original_extractall = tarfile.TarFile.extractall
+    calls = []
+
+    def record_extractall(self, *args, **kwargs):
+        calls.append(kwargs.copy())
+        return original_extractall(self, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", record_extractall)
+    with _workflow_sources(monkeypatch, tmp_path, source) as root:
+        assert (root / "demos" / "ao" / "flow.json").read_text() == "{}"
+    assert calls[0]["filter"] == "data"
+
+
+def test_safe_archive_uses_legacy_extractall_without_filter_support(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "upstream.tar.gz"
+    _archive(source)
+    original_extractall = tarfile.TarFile.extractall
+    calls = []
+
+    def record_extractall(self, *args, **kwargs):
+        calls.append(kwargs.copy())
+        return original_extractall(self, *args, **kwargs)
+
+    monkeypatch.delattr(import_demos.tarfile, "data_filter", raising=False)
+    monkeypatch.setattr(tarfile.TarFile, "extractall", record_extractall)
+    with warnings.catch_warnings():
+        # Some system Python builds warn when this legacy compatibility path
+        # calls extractall without a filter argument.
+        warnings.filterwarnings(
+            "ignore",
+            message="The default behavior of tarfile extraction has been changed",
+            category=RuntimeWarning,
+        )
+        with _workflow_sources(monkeypatch, tmp_path, source) as root:
+            assert (root / "demos" / "ao" / "flow.json").read_text() == "{}"
+    assert "filter" not in calls[0]
+
+
+@pytest.mark.parametrize("extra", ["symlink", "hardlink", "device"])
+def test_links_and_devices_in_the_archive_are_refused(monkeypatch, tmp_path, extra: str) -> None:
+    source = tmp_path / "upstream.tar.gz"
+    _archive(source, extra=extra)
+    sources = _workflow_sources(monkeypatch, tmp_path, source)
+    with pytest.raises(RuntimeError, match="link or device"):
+        with sources:
+            pass
+
+
+def test_archive_paths_outside_extraction_directory_are_refused(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "upstream.tar.gz"
+    _archive(source, extra="traversal")
+    sources = _workflow_sources(monkeypatch, tmp_path, source)
+    with pytest.raises(RuntimeError, match="unsafe path"):
+        with sources:
+            pass
+
+
+def test_regular_archive_is_extracted(monkeypatch, tmp_path) -> None:
+    source = tmp_path / "upstream.tar.gz"
+    _archive(source)
+    sources = _workflow_sources(monkeypatch, tmp_path, source)
+    with sources as root:
+        assert (root / "demos" / "ao" / "flow.json").is_file()

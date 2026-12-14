@@ -148,7 +148,10 @@ def workflow_sources(source_dir: str | None, repository: str, ref: str):
                     target = (root / member.name).resolve()
                     if target != root and root not in target.parents:
                         raise RuntimeError("upstream demo archive contains an unsafe path")
-                archive.extractall(extract_dir, members=members)
+                if hasattr(tarfile, "data_filter"):
+                    archive.extractall(extract_dir, members=members, filter="data")
+                else:
+                    archive.extractall(extract_dir, members=members)
         except (OSError, RuntimeError, tarfile.TarError, urllib.error.URLError) as exc:
             raise RuntimeError(
                 f"unable to download upstream demos from {source_url}: {exc}"
