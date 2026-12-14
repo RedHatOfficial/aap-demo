@@ -22,6 +22,7 @@ swallows with ``|| true``.
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any, Callable, Optional
 
@@ -97,7 +98,7 @@ def _prepend_oc_to_path(ctx: AppContext, which: Callable[[str], Optional[str]]) 
     if not extra:
         return
     env = dict(ctx.env)
-    env["PATH"] = extra + ":" + env.get("PATH", "")
+    env["PATH"] = extra + os.pathsep + env.get("PATH", os.defpath)
     ctx.env = env
     inner = ctx.runner.inner if isinstance(ctx.runner, EnvRunner) else ctx.runner
     ctx.runner = EnvRunner(inner, ctx.kube_env())
@@ -111,13 +112,15 @@ def ensure(
     ctx: AppContext,
     namespace: Optional[str] = None,
     *,
-    which: Callable[[str], Optional[str]] = None,  # type: ignore[assignment]
+    which: Optional[Callable[[str], Optional[str]]] = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Optional[str]:
     """Ports ``setup_namespace``. Returns the pull-secret path bash left in ``PULL_SECRET``."""
     import shutil
 
-    resolve = which if which is not None else shutil.which
+    resolve = (
+        which if which is not None else lambda name: shutil.which(name, path=ctx.env.get("PATH"))
+    )
     ns = namespace or ctx.namespace
 
     ctx.console.progress(f"Setting up namespace {ns}")

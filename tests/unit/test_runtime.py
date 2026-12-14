@@ -57,7 +57,7 @@ def test_repair_stops_when_an_scc_grant_fails(app_ctx) -> None:
         runtime.repair(
             app_ctx,
             sleep=lambda _s: None,
-            which=lambda name: "/bin/oc" if name == "oc" else None,
+            which=lambda name: "oc" if name == "oc" else None,
         )
     assert "In-cluster repair complete" not in app_ctx.console.stdout
     assert not app_ctx.runner.called("kubectl get pods")
@@ -76,7 +76,7 @@ def test_repair_deletes_crashloop_pods(app_ctx) -> None:
     runtime.repair(
         app_ctx,
         sleep=lambda _s: None,
-        which=lambda name: "/bin/oc" if name == "oc" else None,
+        which=lambda name: "oc" if name == "oc" else None,
     )
     assert runner.called("kubectl delete pod gateway-0")
     assert "In-cluster repair complete" in app_ctx.console.stdout
@@ -151,9 +151,21 @@ def _starting(app_ctx, monkeypatch, status: str) -> FakeRunner:
 
 
 def test_start_reports_success_once_crc_stays_up(app_ctx, monkeypatch) -> None:
-    _starting(app_ctx, monkeypatch, "Running")
+    runner = _starting(app_ctx, monkeypatch, "Running")
     runtime.start(app_ctx, sleep=lambda _s: None)
+    assert "crc start" in runner.commands
     assert "CRC cluster started" in app_ctx.console.stdout
+
+
+def test_start_uses_the_configured_pull_secret_for_crc(app_ctx, monkeypatch, tmp_path) -> None:
+    runner = _starting(app_ctx, monkeypatch, "Running")
+    secret = tmp_path / "pull secret.json"
+    secret.write_text("{}")
+    app_ctx.config.set("deploy.pull_secret_path", str(secret))
+
+    runtime.start(app_ctx, sleep=lambda _s: None)
+
+    assert runner.called(["crc", "start", "--pull-secret-file", str(secret)])
 
 
 def test_start_fails_when_crc_start_fails(app_ctx, monkeypatch) -> None:
