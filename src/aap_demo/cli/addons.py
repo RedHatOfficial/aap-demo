@@ -53,13 +53,13 @@ def addon(ctx: AppContext, args: argparse.Namespace) -> int:
     rows = [addon_info(name) for name in catalog_names()]
 
     def catalog_text() -> str:
-        lines = [
-            "Add-on                   Installer          Enable or set up",
-        ]
+        lines = ["Add-on                   Installer               Enable or set up"]
+        notes = {}
         for row in rows:
-            lines.append(f"{row['name']:<24} {row['installer']:<18} {row['enable']}")
+            lines.append(f"{row['name']:<24} {row['installer']:<23} {row['enable']}")
             if row["installer"] in ("Bundled Bash", "Standalone Bash script"):
-                lines.append(f"  Note: {row['note']}")
+                notes[row["installer"]] = row["note"]
+        lines.extend(f"{installer}: {note}" for installer, note in notes.items())
         lines.append("Run aap-demo addon info NAME for removal and status.")
         return "\n".join(lines)
 

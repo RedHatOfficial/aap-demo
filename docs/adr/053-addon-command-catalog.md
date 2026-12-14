@@ -53,8 +53,8 @@ connect to a cluster.
 
 ### Neutral
 
-- Existing handlers still own installation and removal. The catalog works with
-  the current legacy launcher while the Windows setup changes proceed in #380.
+- Existing handlers still own installation and removal. The catalog identifies
+  bundled Bash installers as macOS and Linux only while the Python ports are in progress.
 
 ## Alternatives Considered
 
@@ -70,3 +70,4 @@ connect to a cluster.
 - [ADR-045](045-ao-on-python-command.md)
 - [Add-on command guidance issue #432](https://github.com/RedHatOfficial/aap-demo/issues/432)
 - [Python-owned Windows setup PR #380](https://github.com/RedHatOfficial/aap-demo/pull/380)
+- [Native Python ports for Bash add-ons #441](https://github.com/RedHatOfficial/aap-demo/issues/441)

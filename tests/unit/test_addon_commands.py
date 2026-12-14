@@ -46,6 +46,8 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
         assert rows[name]["disable"] == f"aap-demo disable {name}"
 
     assert rows["portal"]["installer"] == "Legacy CLI"
+    assert "macOS/Linux only" in rows["product-demos"]["note"]
+    assert "macOS/Linux only" in rows["eda-playground"]["note"]
     assert rows["portal"]["disable"] == "aap-demo-v1 disable portal"
     assert rows["registry"]["disable"] == "bash ./addons/registry/deploy.sh --delete"
     assert rows["apme-eap"]["status"] == "aap-demo status apme-eap"
@@ -60,6 +62,7 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
     ("args", "expected"),
     [
         (["addon"], "aap-demo enable ao"),
+        (["addon", "list"], "Bundled Bash: macOS/Linux only"),
         (["addon", "info", "portal"], "aap-demo-v1 disable portal"),
     ],
 )

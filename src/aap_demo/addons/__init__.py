@@ -146,7 +146,7 @@ def addon_info(name: str) -> Dict[str, str]:
         info["note"] = "On Windows, run enable inside WSL2 with access to the cluster."
     elif installer == "Bundled Bash":
         info["note"] = (
-            "macOS/Linux only until ported (#441); requires Bash and the installer's tools."
+            "macOS/Linux only until ported (#441). Requires Bash and the installer's tools."
         )
     elif installer == "Legacy CLI":
         info["note"] = f"Set up the legacy launcher: {OLDER_COMMAND_GUIDE}"

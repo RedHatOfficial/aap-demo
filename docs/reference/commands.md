@@ -35,15 +35,16 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `redeploy-all` | Delete the cluster, create it again, and install AAP. |
 | `destroy` | Delete the cluster. `--reset` also clears saved settings. |
 | `update` | Upgrade the pipx install of the command. |
+| `completion [SHELL]` | Print the completion script for Bash, Zsh, Fish, or PowerShell. Use `--install` to load it in new shells or `--uninstall` to remove it. |
 | `version` | Print the installed version, such as `2.0.0rc4`, and how this copy was installed. A git install adds the commit, as in `2.0.0rc4+g27b505d`, and the `git+...@ref` it came from. |
 | `ocp-version-list` | List the MicroShift versions `create --ocp-version` can build on this host, newest first: the stable version for each OpenShift release, which one is the default, and whether CRC ships it or `create` downloads it. `--all` adds versions aap-demo doesn't support. Needs no cluster. |
 | `addon list` | List add-ons and their installer commands. Use `--output json` or `--output yaml` for structured output. |
 | `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
-| `enable NAME` / `disable NAME` | Run a native Python handler or a Bash installer bundled with the Python command. |
+| `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. Bundled Bash installers run on macOS and Linux only. |
 | `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
-| `enable product-demos` | Install the Ansible product demos into AAP. Needs `bash`, `curl`, and `jq`. |
+| `enable product-demos` | Install the Ansible product demos into AAP from macOS or Linux. Needs `bash`, `curl`, and `jq`. |
 | `disable product-demos` | Drop that addon from settings. The templates stay in AAP. |
 | `fleet list` | Show the practice machines. |
 | `fleet add --os ubi9` | Add one machine. `--name` picks the name. `ubi10` is the other choice. |
@@ -66,5 +67,5 @@ the add-on registry.
 
 ## Reserved commands
 
-`addon create`, `playbooks`, `gui`, and `completion` are reserved in the Python CLI.
+`addon create`, `playbooks`, and `gui` are reserved in the Python CLI.
 They exit with an error. Use `aap-demo --help` for available operations.
