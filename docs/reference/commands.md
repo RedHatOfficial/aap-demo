@@ -10,8 +10,8 @@ resource: https://github.com/RedHatOfficial/aap-demo
 
 # Commands
 
-These are the commands in the new `aap-demo` (the 2.0.0 release candidate). Jobs that are not listed as working here
-still run with [the older command](../guides/older-command.md).
+Run `aap-demo --help` for commands and `aap-demo COMMAND --help` for options.
+Use `aap-demo addon info NAME` to look up an add-on's installer without connecting to a cluster.
 
 ## You will use these
 
@@ -35,11 +35,16 @@ still run with [the older command](../guides/older-command.md).
 | `redeploy-all` | Delete the cluster, create it again, and install AAP. |
 | `destroy` | Delete the cluster. `--reset` also clears saved settings. |
 | `update` | Upgrade the pipx install of the command. |
+| `completion [SHELL]` | Print the completion script for Bash, Zsh, Fish, or PowerShell. Use `--install` to load it in new shells or `--uninstall` to remove it. |
 | `version` | Print the installed version, such as `2.0.0rc4`, and how this copy was installed. A git install adds the commit, as in `2.0.0rc4+g27b505d`, and the `git+...@ref` it came from. |
 | `ocp-version-list` | List the MicroShift versions `create --ocp-version` can build on this host, newest first: the stable version for each OpenShift release, which one is the default, and whether CRC ships it or `create` downloads it. `--all` adds versions aap-demo doesn't support. Needs no cluster. |
+| `addon list` | List add-ons and their installer commands. Use `--output json` or `--output yaml` for structured output. |
+| `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
+| `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. Bundled Bash installers run on macOS and Linux only. |
+| `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
-| `enable product-demos` | Install the Ansible product demos into AAP. Needs `bash`, `curl`, and `jq`. |
+| `enable product-demos` | Install the Ansible product demos into AAP from macOS or Linux. Needs `bash`, `curl`, and `jq`. |
 | `disable product-demos` | Drop that addon from settings. The templates stay in AAP. |
 | `fleet list` | Show the practice machines. |
 | `fleet add --os ubi9` | Add one machine. `--name` picks the name. `ubi10` is the other choice. |
@@ -48,16 +53,19 @@ still run with [the older command](../guides/older-command.md).
 | `deploy --auto-attach-subscription` | Attach your individual developer subscription using the OS credential store. See [Subscription](../guides/subscription.md). |
 | `config --clear-credentials` | Remove the Red Hat subscription login from this computer. |
 | `config …` | Read and write settings. See [Settings](settings.md). |
+| `trust-ca` | Refresh trust for the current cluster's ingress CA. |
 | `redhat-status` | Show public Red Hat service incidents. `rh-status` is the short name. |
 
-## Accepted, then refused
+## Commands provided by the older CLI
 
-These names exist so old habits are not a mystery, and they stop with "not implemented" rather than doing the old work:
+Use `aap-demo-v1` for `wire`, `storage`, and `keycloak configure`.
+Use `aap-demo addon info portal` to see the legacy Portal commands.
+See [The older command](../guides/older-command.md) for installation and examples.
 
-`addon`, `playbooks`, `gui`, `completion`
+See [ADR-053](../adr/053-addon-command-catalog.md) for how the catalog follows
+the add-on registry.
 
-`enable` and `disable` accept `fleet` and the product demo addons (`product-demos`,
-`product-demo-satellite`, and a single domain such as `product-demo-linux`). Any other name stops
-with the list of implemented addons. `enable` with no name prints that list.
+## Reserved commands
 
-Use the older command for portal, Automation Orchestrator, and the image cache.
+`addon create`, `playbooks`, and `gui` are reserved in the Python CLI.
+They exit with an error. Use `aap-demo --help` for available operations.
