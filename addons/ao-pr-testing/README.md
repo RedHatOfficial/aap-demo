@@ -1,8 +1,9 @@
 # AO PR testing addon
 
-ao-pr-testing is an optional addon for local pull-request validation. It
-requires Automation Orchestrator, but it is deliberately not part of the core
-ao addon.
+Use this developer add-on to validate pull requests in a local lab.
+The Python CLI installs it separately from Automation Orchestrator (AO).
+Run `aap-demo addon info ao-pr-testing` for the installer and removal commands.
+It stays out of the default `aap-demo enable` list.
 
 The addon:
 
@@ -39,24 +40,25 @@ old disk-percentage workflow or any unrelated AO demo workflow.
 
 ## Enable
 
+Start with a running AAP deployment. Install Helm and make sure
+`kubectl` points at the local cluster. If you already enabled AO, run only
+the second command.
+
     aap-demo enable ao
     aap-demo enable ao-pr-testing
 
-The addon works with an already-running AO deployment and an available AI
-provider/model. The provider defaults to Ollama running on this machine
-([ADR-046](../../docs/adr/046-ao-host-ollama.md)), but the PR workflow does not
-require a particular model: it uses the explicitly configured model, then the
-provider's AO default, then the first model exposed by that provider. For Ollama,
-the AO default is the model you chose during `aap-demo enable ao`. Public GitHub
-PRs are retrieved by plaibook from the AAP Job Template,
-so a GitHub MCP integration or shared GitHub token is not required. Private
-repositories need explicit AAP credential and plaibook wiring; this addon does
-not copy local GitHub secrets into the cluster.
+The installer registers and publishes the workflow in AO. It leaves the
+first review for you to launch. To try it without posting to GitHub, leave
+`AO_PR_TESTING_GITHUB_TOKEN` unset, point `AO_PR_TESTING_GITHUB_CREDENTIALS_FILE`
+at an unused path if you already saved a token, and press Enter at the prompt.
+Repeat `aap-demo enable ao-pr-testing` to retry a failed setup. The installer
+updates the existing templates and workflow and reuses a valid webhook credential.
 
-AO deployment rollouts during post-install wiring share a 300-second deadline.
-Set `AO_ROLLOUT_TIMEOUT` to a positive number of seconds to adjust it. Missing
-optional AO deployments are skipped; a rollout failure for an existing
-deployment is reported as an error.
+Select a provider when enabling AO to run model-based reviews. For Ollama,
+the add-on uses the model you chose during `aap-demo enable ao`.
+Plaibook retrieves public PRs from the AAP job without a GitHub token.
+Use a dedicated token for optional publication. The installer never reads
+the GitHub CLI login or the APME credential file.
 
 The selected AO provider is honored by the PR workflow. Set
 `AO_LLM_PROVIDER=external`, `AO_LLM_BASE_URL`, and the normal AO API-key file
@@ -128,8 +130,8 @@ supplied explicitly:
 
     AO_PR_TESTING_GITHUB_TOKEN='github_pat_...' aap-demo enable ao-pr-testing
 
-The addon stores the prompted value only in the local mode-600 file and in an
-addon-owned AAP custom credential, then passes it to the playbook as the
+The addon saves the prompted value in the private file and an AAP custom
+credential. Controller passes the token to the playbook as the
 `github_token` extra variable. It is not injected into the runner environment,
 and it is not passed through AO workflow variables. In
 non-interactive runs, set `AO_PR_TESTING_GITHUB_TOKEN` or pre-create the
@@ -138,8 +140,8 @@ write-permission check; a stored token that receives a permission failure is
 rejected and the interactive prompt is shown again. Without a token, comments
 and stale-finding issues are skipped while the AAP artifacts remain available.
 Reruns update the marked comment and issue instead of creating duplicates.
-When `AO_PR_TESTING_PLAIBOOK_PROJECT_URL` points to a private repository or a
-fork, the same PAT is also stored in an AAP Source Control credential as the
+When `AO_PR_TESTING_PLAIBOOK_PROJECT_URL` points at a different GitHub HTTPS
+repository, the same PAT is also stored in an AAP Source Control credential as the
 checkout password and attached to the plaibook project.
 
 `ao-pr-testing` discovers the selected model rather than requiring a name.
@@ -166,11 +168,8 @@ artifact.
 
 The addon warms the configured Ollama model on the host before publishing, and
 asks Ollama to keep it loaded for 30 minutes. Set `AO_PR_TESTING_WARM_MODEL=false`
-to skip that, or `AO_PR_TESTING_WARM_TIMEOUT` (seconds, default 600) for a large
-model. AO 2026.8 uses
-its platform Task Agent timeout; a model that cannot produce MCP tool calls
-within that limit is reported as a failed validation, not a successful PR
-result.
+to skip that. If the model takes longer to load, the first review may need
+to wait for it.
 
 From the local shell—or from an LLM session with access to the workspace—run:
 
@@ -214,8 +213,12 @@ sandbox, or run-scoped summary, the workflow reports the validation as blocked.
 
     aap-demo disable ao-pr-testing
 
-This removes the addon-owned AO workflow, OpenShift MCP integration, any
-legacy GitHub MCP resources from older addon versions, MCP Helm release,
-namespace, and local addon state. It leaves the AAP execution environment,
-plaibook Project, inventory, and Job Template in place so they can be shared
-by other workflows.
+Disable removes the add-on’s AO workflow, MCP integration, short-lived
+credential and local webhook state. It revokes the saved webhook credential
+and removes the Helm release and the namespace it created. An existing
+namespace from a legacy install stays in place.
+
+Controller keeps the execution environment, project, inventory, job templates
+and their credentials for reuse. To stop publishing from those templates,
+enable again without a token before disabling. The saved GitHub token file
+stays on your machine.
