@@ -1,0 +1,383 @@
+"""Provision the two Controller templates and keep their secrets in credentials."""
+
+from __future__ import annotations
+
+import base64
+import getpass
+import json
+import re
+import ssl
+import time
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlencode
+
+import yaml
+
+from aap_demo.addons.ao import host_ollama, llm, wiring
+from aap_demo.addons.ao.api import Http
+from aap_demo.addons.ao_pr_testing.session import MANAGER, Session
+from aap_demo.cluster import kubeconfig
+from aap_demo.core import prompts
+from aap_demo.core.errors import AddonError
+
+RELEASE = "0.1.35"
+PROJECT_URL = "https://github.com/RedHatOfficial/aap-demo.git"
+
+
+class Controller:
+    def __init__(self, session: Session):
+        self.http = session.http
+        self.base = f"https://{session.routes.aap}/api/controller/v2"
+        password = wiring._secret(session.ctx, "aap-admin-password", session.ctx.namespace)
+        if not password:
+            raise AddonError("Cannot read the AAP administrator credential.")
+        self.headers = {
+            "Authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()
+        }
+
+    def request(self, path: str, method: str = "GET", body: Any = None) -> Any:
+        response = self.http.call(method, self.base + path, body=body, headers=self.headers)
+        if not response.ok:
+            raise AddonError(
+                f"Controller {method} {path.split('?')[0]} failed (HTTP {response.status})."
+            )
+        return response.body
+
+    def find(self, kind: str, name: str, **filters: Any) -> Optional[dict]:
+        query = urlencode(dict(filters, name=name))
+        result = self.request(f"/{kind}/?{query}")
+        matches = [i for i in result["results"] if i["name"] == name]
+        if len(matches) > 1 or result.get("next"):
+            raise AddonError(f"Multiple {kind} match {name!r}.")
+        return matches[0] if matches else None
+
+    def ensure(self, kind: str, payload: dict) -> dict:
+        payload.setdefault("description", MANAGER)
+        legacy = {
+            "credential_types": ("Addon-owned GitHub token injector for PR review comments.",),
+            "credentials": (
+                MANAGER + "; used for AAP project checkout.",
+                MANAGER + "; used only to update the review comment on the target PR.",
+            ),
+            "projects": ("ansible-plaibook PR review project managed by ao-pr-testing",),
+            "job_templates": ("Run ansible-plaibook PR review in the shared plaibook EE",),
+        }
+        filters = {"organization": payload["organization"]} if "organization" in payload else {}
+        obj = self.find(kind, payload["name"], **filters)
+        if obj:
+            if obj.get("description") not in (MANAGER, *legacy.get(kind, ())):
+                raise AddonError(f"Refusing to replace unrelated {kind} named {payload['name']}.")
+            # Controller locks the input schema while a credential uses it.
+            if kind == "credential_types":
+                payload.pop("inputs")
+            return self.request(f"/{kind}/{obj['id']}/", "PATCH", payload)
+        return self.request(f"/{kind}/", "POST", payload)
+
+
+def github_token(session: Session) -> str:
+    token = session.ctx.env.get("AO_PR_TESTING_GITHUB_TOKEN", "").strip()
+    file = Path(
+        session.option(
+            "GITHUB_CREDENTIALS_FILE",
+            str(session.ctx.paths.legacy_dir / "ao-pr-testing-github-creds.yml"),
+        )
+    )
+    if not token and file.is_file():
+        try:
+            data = yaml.safe_load(file.read_text(encoding="utf-8"))
+            token = data["github_token"]
+            if not isinstance(token, str):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+            raise AddonError("Could not read the dedicated PR testing credential file.") from None
+    repository = session.option("GITHUB_REPOSITORY", "RedHatOfficial/aap-demo")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise AddonError("Invalid AO_PR_TESTING_GITHUB_REPOSITORY.")
+    interactive = (
+        not session.ctx.assume_yes and not session.ctx.quiet and prompts.can_ask(session.ctx.env)
+    )
+    entered = False
+    while token or interactive:
+        if not token:
+            token = getpass.getpass(
+                f"GitHub PAT for {repository} for Issues and PR writes (Enter to skip): "
+            ).strip()
+            entered = True
+            if not token:
+                break
+        # An empty issue is rejected by GitHub before it can create a resource.
+        result = Http(ssl.create_default_context()).call(
+            "POST",
+            f"https://api.github.com/repos/{repository}/issues",
+            body={},
+            headers={
+                "Authorization": "Bearer " + token,
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        if result.status == 422:
+            if entered:
+                kubeconfig.write_private(file, yaml.safe_dump({"github_token": token}))
+            return token
+        if result.status not in (401, 403, 404):
+            raise AddonError(f"GitHub permission check failed (HTTP {result.status}). Retry later.")
+        session.ctx.console.warn(
+            f"GitHub rejected the publishing credential (HTTP {result.status})."
+        )
+        token = ""
+    return ""
+
+
+def injected_credential(
+    api: Controller, org: int, name: str, kind: str, field: str, variable: str, value: str
+) -> int:
+    schema = api.ensure(
+        "credential_types",
+        {
+            "name": kind,
+            "kind": "cloud",
+            "inputs": {
+                "fields": [{"id": field, "label": variable, "type": "string", "secret": True}],
+                "required": [field],
+            },
+            "injectors": {"extra_vars": {variable: "{{ " + field + " }}"}},
+        },
+    )
+    return int(
+        api.ensure(
+            "credentials",
+            {
+                "name": name,
+                "organization": org,
+                "credential_type": schema["id"],
+                "inputs": {field: value},
+            },
+        )["id"]
+    )
+
+
+def review_settings(
+    session: Session, api: Controller, org_id: int, version: str, credentials: list[int]
+) -> dict:
+    model = llm.settings(session.ctx)
+    selected = session.option("PLAIBOOK_MODEL", model.model)
+    if model.provider != "none":
+        integration = session.ao.find("/integrations", name=model.integration)
+        models = (
+            session.ao.list_all(f"/integrations/{integration['id']}/models") if integration else []
+        )
+        selected = next(
+            (
+                m["model_id"]
+                for m in models
+                if m.get("model_id") == selected or (not selected and m.get("is_default"))
+            ),
+            "" if selected or not models else models[0].get("model_id", ""),
+        )
+    base = (
+        session.option("PLAIBOOK_OPENAI_BASE_URL", model.base_url)
+        if selected and model.provider != "none"
+        else ""
+    )
+    review: dict[str, Any] = {
+        "review_type": "pr",
+        "post_results": False,
+        "review_comment_enabled": False,
+        "agent_family": "openai",
+        "openai_base_url": base,
+        "review_openai_model": selected if base else "",
+        "use_sandbox": False,
+        "review_explore_enabled": False,
+        "review_ollama_compat": model.provider == "ollama" and bool(base),
+        "review_run_ledger_host": "aap-plaibook",
+        "plaibook_source_url": session.option(
+            "PLAIBOOK_SOURCE_URL", "https://github.com/aknochow/ansible-plaibook.git"
+        ),
+        "plaibook_source_branch": session.option("PLAIBOOK_SOURCE_BRANCH", "v" + version),
+        "aap_route_host": session.routes.aap,
+        "ao_route_host": session.routes.ao,
+    }
+    # Keep provider keys in an encrypted Controller credential, never in
+    # job-template extra_vars (visible to template readers).
+
+    key = ""
+    if base:
+        key = session.option("PLAIBOOK_OPENAI_API_KEY", session.option("PLAIBOOK_API_KEY", ""))
+        if not key and model.provider == "external":
+            key = session.ctx.env.get("OPENAI_API_KEY") or llm.api_key(session.ctx) or ""
+    if key:
+        name = "aap-demo PR review model access"
+        credentials.append(
+            injected_credential(api, org_id, name, name, "key", "openai_api_key", key)
+        )
+    elif base and model.provider == "ollama":
+        review["openai_api_key"] = wiring.OLLAMA_INPUTS["api_key"]
+    if not base or (model.provider == "external" and not key):
+        review.update(openai_base_url="", review_openai_model="", review_ollama_compat=False)
+        session.ctx.console.warn(
+            "Configure a working AO model before running model-based PR reviews."
+        )
+    elif model.provider == "ollama" and session.option("WARM_MODEL", "true") == "true":
+        url = host_ollama.host_api(base) + "/api/generate"
+        warmed = host_ollama.fetch(url, {"model": selected, "stream": False, "keep_alive": "30m"})
+        if warmed is None:
+            session.ctx.console.warn("Ollama will load the model on the first review.")
+    return review
+
+
+def wait_for_playbooks(api: Controller, project_id: int, playbooks: set[str]) -> None:
+    # A failed checkout must be retried even when the project already exists.
+    sync = f"/projects/{project_id}/"
+    if api.request(sync).get("status") not in ("pending", "waiting", "running"):
+        api.request(sync + "update/", "POST")
+    deadline = time.monotonic() + 300
+    while True:
+        status = api.request(sync).get("status")
+        if status == "successful":
+            available = api.request(sync + "playbooks/")
+            available = (
+                available.get("results", available.get("playbooks", []))
+                if isinstance(available, dict)
+                else available
+            )
+            paths = {p if isinstance(p, str) else p["name"] for p in available or []}
+            if playbooks <= paths:
+                break
+        if status in {"failed", "error", "canceled"} or time.monotonic() > deadline:
+            raise AddonError(
+                f"PR validation playbooks unavailable in Controller project ({status})."
+            )
+        time.sleep(5)
+
+
+def provision_jobs(session: Session) -> tuple[int, int]:
+    api = Controller(session)
+    version = session.option("PLAIBOOK_RELEASE", RELEASE)
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", version):
+        raise AddonError("AO_PR_TESTING_PLAIBOOK_RELEASE must be a release number.")
+    timeout = session.option("JOB_TIMEOUT", "1800")
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", timeout):
+        raise AddonError("AO_PR_TESTING_JOB_TIMEOUT must be a positive number of seconds.")
+    token = github_token(session)
+    org = api.find("organizations", "Default")
+    if not org:
+        raise AddonError("Default AAP organization is missing.")
+    org_id = org["id"]
+    ee = api.ensure(
+        "execution_environments",
+        {
+            "name": session.option("EE_NAME", "plaibook-ee"),
+            "image": session.option("EE_IMAGE", f"ghcr.io/aknochow/plaibook-ee:{version}"),
+            "pull": "always",
+        },
+    )
+    project: dict[str, Any] = {
+        "credential": None,
+        "name": session.option("PLAIBOOK_PROJECT_NAME", "aap-demo Plaibook Review"),
+        "organization": org_id,
+        "scm_type": "git",
+        "scm_url": session.option("PLAIBOOK_PROJECT_URL", PROJECT_URL),
+        "scm_branch": session.option("PLAIBOOK_PROJECT_BRANCH", "main"),
+        "scm_update_on_launch": True,
+        "scm_delete_on_update": False,
+    }
+    publish = []
+    if token:
+        name = session.option("GITHUB_CREDENTIAL_TYPE_NAME", "aap-demo GitHub PR Comment Token")
+        publish.append(
+            injected_credential(
+                api,
+                org_id,
+                session.option("GITHUB_CREDENTIAL_NAME", name),
+                name,
+                "token",
+                "github_token",
+                token,
+            )
+        )
+    if (
+        token
+        and project["scm_url"] != PROJECT_URL
+        and project["scm_url"].startswith("https://github.com/")
+    ):
+        scm_type = api.find(
+            "credential_types", session.option("GITHUB_SCM_CREDENTIAL_TYPE_NAME", "Source Control")
+        )
+        if not scm_type:
+            raise AddonError("AAP Source Control credential type is missing.")
+        scm = api.ensure(
+            "credentials",
+            {
+                "name": session.option(
+                    "GITHUB_SCM_CREDENTIAL_NAME", "aap-demo GitHub Source Control Token"
+                ),
+                "organization": org_id,
+                "credential_type": scm_type["id"],
+                "inputs": {"username": "x-access-token", "password": token},
+            },
+        )
+        project["credential"] = scm["id"]
+    project_id = api.ensure("projects", project)["id"]
+    inventory_name = session.option("PLAIBOOK_INVENTORY_NAME", "aap-demo Plaibook Review Inventory")
+    inventory = api.find("inventories", inventory_name, organization=org_id) or api.request(
+        "/inventories/",
+        "POST",
+        {"name": inventory_name, "organization": org_id, "description": MANAGER},
+    )
+    credentials = publish.copy()
+    review = review_settings(session, api, org_id, version, credentials)
+    templates = [
+        (
+            session.option("PLAIBOOK_JOB_TEMPLATE_NAME", "aap-demo | Plaibook PR Review"),
+            session.option(
+                "PLAIBOOK_PLAYBOOK", "addons/ao-pr-testing/playbooks/plaibook-review-bridge.yml"
+            ),
+            review,
+            credentials,
+        ),
+        (
+            session.option(
+                "PLAIBOOK_PUBLISH_JOB_TEMPLATE_NAME", "aap-demo | Publish Plaibook PR Review"
+            ),
+            session.option(
+                "PLAIBOOK_PUBLISH_PLAYBOOK",
+                "addons/ao-pr-testing/playbooks/publish-plaibook-result.yml",
+            ),
+            {},
+            publish,
+        ),
+    ]
+    wait_for_playbooks(api, project_id, {t[1] for t in templates})
+    ids = []
+    for name, path, extra, creds in templates:
+        tmpl = api.ensure(
+            "job_templates",
+            {
+                "name": name,
+                "job_type": "run",
+                "organization": org_id,
+                "project": project_id,
+                "inventory": inventory["id"],
+                "execution_environment": ee["id"],
+                "ask_variables_on_launch": True,
+                "playbook": path,
+                "timeout": int(timeout),
+                "extra_vars": json.dumps(extra),
+            },
+        )
+        target = f"/job_templates/{tmpl['id']}/credentials/"
+        attached = api.request(target)
+        if attached.get("next"):
+            raise AddonError(f"Unexpected number of credentials attached to {name}.")
+        existing = attached["results"]
+        for c in existing:
+            if c["id"] not in creds:
+                if not c.get("description", "").startswith(MANAGER):
+                    raise AddonError(f"Unexpected credential attached to {name}.")
+                api.request(target, "POST", {"id": c["id"], "disassociate": True})
+        for cid in creds:
+            if all(c["id"] != cid for c in existing):
+                api.request(target, "POST", {"id": cid})
+        ids.append(tmpl["id"])
+    return ids[0], ids[1]
