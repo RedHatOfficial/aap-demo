@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -32,6 +33,30 @@ def test_start_keeps_the_native_crc_merge_out_of_the_users_kubeconfig(app_ctx, t
     assert not scratch.parent.exists()
     assert selected.read_text(encoding="utf-8") == "keep this context"
     assert app_ctx.env == {"KUBECONFIG": str(selected)}
+
+
+@pytest.mark.parametrize(
+    ("system", "tty", "detached"),
+    [
+        ("Darwin", False, True),
+        ("Darwin", True, False),
+        ("Linux", False, False),
+        ("Windows", False, False),
+    ],
+)
+def test_start_vm_keeps_noninteractive_macos_vm_in_its_own_session(
+    app_ctx, monkeypatch, system, tty, detached
+) -> None:
+    monkeypatch.setattr("platform.system", lambda: system)
+    monkeypatch.setattr("os.isatty", lambda fd: tty)
+    app_ctx.runner = Mock()
+    result = infra_crc.start_vm(app_ctx, "-p", "pull.json", timeout=600)
+    args, kwargs = app_ctx.runner.run.call_args
+    assert args == (["crc", "start", "-p", "pull.json"],)
+    assert kwargs.get("detach", False) is detached
+    assert "KUBECONFIG" in kwargs["env"]
+    assert kwargs["timeout"] == 600
+    assert result is app_ctx.runner.run.return_value
 
 
 def test_get_state_running_from_real_crc_json(fake_runner: FakeRunner) -> None:
