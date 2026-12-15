@@ -11,7 +11,7 @@ from typing import Any, Optional
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from aap_demo.addons import keycloak
-from aap_demo.addons.ao.api import AoClient, Http, Response
+from aap_demo.addons.ao.api import MAX_PAGES, AoClient, Http, Response
 from aap_demo.addons.common import kube
 from aap_demo.cluster import ingress_ca
 from aap_demo.core.context import AppContext
@@ -177,7 +177,7 @@ def _aap(
         page = url + "?" + urlencode(dict(query, name=payload["name"]))
         matches: list = []
         visited = set()
-        while page:
+        for _ in range(MAX_PAGES):
             if urlsplit(page).netloc != host or not page.startswith(base) or page in visited:
                 raise AddonError("Invalid Gateway pagination URL.")
             visited.add(page)
@@ -187,7 +187,11 @@ def _aap(
                 for x in response.get("results", response.get("authenticators", []))
                 if x.get("name") == payload["name"]
             )
-            page = urljoin(page, response["next"]) if response.get("next") else ""
+            if not response.get("next"):
+                break
+            page = urljoin(page, response["next"])
+        else:
+            raise AddonError(f"Gateway returned more than {MAX_PAGES} pages for {endpoint}.")
         if len(matches) > 1:
             raise AddonError(f"Multiple {endpoint} match {payload['name']}.")
         if matches:
@@ -302,14 +306,16 @@ def _ao(
     def find(path: str, name: str) -> Optional[dict]:
         url = path
         seen = set()
-        while url not in seen:
+        for _ in range(MAX_PAGES):
+            if url in seen:
+                raise AddonError("AO returned a repeated pagination cursor.")
             seen.add(url)
             page = checked(ao.get(url), "Reading " + path)
             found = next((i for i in page["resources"] if i["name"] == name), None)
             if found or not page.get("next"):
                 return found
             url = path + "?" + urlencode({"cursor": page["next"]})
-        raise AddonError("AO returned a repeated pagination cursor.")
+        raise AddonError(f"AO returned more than {MAX_PAGES} pages for {path}.")
 
     endpoint = "/identity_providers"
     provider = find(endpoint, name)
