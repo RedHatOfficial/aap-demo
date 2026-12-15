@@ -1,7 +1,7 @@
 $Script:AapAoDatabaseSecrets = [ordered]@{
-  'orchestrator-postgres-secret' = 'orchestrator'
-  'temporal-postgres-secret' = 'temporal'
-  'temporal-visibility-postgres-secret' = 'temporal_visibility'
+  'orchestrator-postgres-secret' = 'orchestrator' # pragma: allowlist secret
+  'temporal-postgres-secret' = 'temporal' # pragma: allowlist secret
+  'temporal-visibility-postgres-secret' = 'temporal_visibility' # pragma: allowlist secret
   # The operator looks up this Secret by default when the CR omits
   # spec.postgres.executionPlaneDatabase for compatibility with older CRDs.
   'automation-orchestrator-execution-plane-database' = 'execution_plane'
