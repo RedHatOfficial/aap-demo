@@ -67,7 +67,10 @@ if [ "$(<"$TMP_DIR/dst/tls.crt")" = "cert-2" ] && [ "$(<"$TMP_DIR/dst/tls.key")"
 else
   fail "the renewed certificate was not copied"
 fi
-if [ "$(stat -c '%a' "$TMP_DIR/dst/tls.key")" = "600" ]; then
+if ! key_mode=$(stat -c '%a' "$TMP_DIR/dst/tls.key" 2>/dev/null); then
+  key_mode=$(stat -f '%Lp' "$TMP_DIR/dst/tls.key")
+fi
+if [ "$key_mode" = "600" ]; then
   pass "the copied key is mode 0600"
 else
   fail "the copied key is not mode 0600"
