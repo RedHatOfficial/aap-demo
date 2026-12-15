@@ -345,6 +345,18 @@ def build_parser(
         "--refresh-catalog", action="store_true", help="Refresh the operator catalog first"
     )
     p.add_argument("--no-import", action="store_true", help="Skip registering fleet nodes in AAP")
+    oidc = p.add_argument_group("Keycloak OIDC")
+    oidc.add_argument(
+        "--oidc",
+        choices=("aap", "ao", "all"),
+        help="Preview OIDC settings for an installed Keycloak lab",
+    )
+    oidc.add_argument("--apply", action="store_true", help="Apply the selected OIDC settings")
+    oidc.add_argument(
+        "--map-groups",
+        action="store_true",
+        help="Map lab groups, including AAP superuser access for aap-admins",
+    )
     p.set_defaults(func=addons_cli.enable)
 
     p = add("disable", "Disable an add-on. Use aap-demo addon info NAME for its removal command.")
@@ -630,6 +642,21 @@ def _parse(
     parser = build_parser(resolved)
     args = parser.parse_args(list(argv))
     supplied = build_parser(resolved, suppress=True).parse_args(list(argv))
+    if args.command == "enable" and (args.oidc or args.apply or args.map_groups):
+        if args.apply and "--apply" not in argv:
+            raise UsageError("Spell out --apply to change OIDC settings.")
+        if args.map_groups and "--map-groups" not in argv:
+            raise UsageError("Spell out --map-groups to include privileged group mappings.")
+        if (
+            args.addon != "keycloak"
+            or not args.oidc
+            or args.addon_args
+            or args.refresh_catalog
+            or args.no_import
+        ):
+            raise UsageError(
+                "Use aap-demo enable keycloak --oidc {aap,ao,all} [--apply] [--map-groups]."
+            )
     # These names mirror the deploy schema destinations in _schema_args.py.
     if getattr(args, "auto_attach_subscription", False) and (
         hasattr(supplied, "deploy__manifest_path") or hasattr(supplied, "deploy__auto_license")

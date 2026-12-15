@@ -56,6 +56,15 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `trust-ca` | Refresh trust for the current cluster's ingress CA. |
 | `redhat-status` | Show public Red Hat service incidents. `rh-status` is the short name. |
 
+## Keycloak sign-in
+
+Run `aap-demo enable keycloak` to deploy the lab. Preview sign-in settings
+for the installed lab with `aap-demo enable keycloak --oidc all`. Choose
+`aap` or `ao` in place of `all` to select one consumer. Add `--apply` to
+save the changes. Review the [lab group mappings](../../addons/keycloak/README.md)
+before adding `--map-groups`. This grants AAP superuser access to
+`aap-admins` when Gateway is selected.
+
 ## Commands provided by the older CLI
 
 Use `aap-demo-v1` for `wire`, `storage`, and `keycloak configure`.
