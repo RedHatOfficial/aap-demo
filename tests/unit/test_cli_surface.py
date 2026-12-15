@@ -7,9 +7,12 @@ those commands and keep the ENVIRONMENT / EXAMPLES / REQUIREMENTS trailer.
 from __future__ import annotations
 
 import io
+import json
+from types import SimpleNamespace
 from typing import List
 
 import pytest
+import yaml
 
 from aap_demo.cli import ops
 from aap_demo.cli.main import build_parser, run
@@ -99,12 +102,60 @@ def test_new_commands_exist(command: str, subcommands: List[str]) -> None:
 
 def test_trust_ca_command_invokes_ingress_import(app_ctx, monkeypatch) -> None:
     from aap_demo.cli import lifecycle
+    from aap_demo.cluster.ingress_ca import InstallResult
 
     calls = []
-    monkeypatch.setattr(lifecycle.ingress_ca, "install", lambda ctx: calls.append(ctx) or True)
+    monkeypatch.setattr(
+        lifecycle.ingress_ca,
+        "install_result",
+        lambda ctx: calls.append(ctx) or InstallResult("imported", True),
+    )
 
     assert lifecycle.trust_ca(app_ctx, None) == 0
     assert calls == [app_ctx]
+
+
+def test_trust_ca_reports_when_installation_is_disabled(app_ctx, monkeypatch) -> None:
+    from aap_demo.cli import lifecycle
+
+    app_ctx.config.set("trust.install_ca", False)
+
+    assert lifecycle.trust_ca(app_ctx, None) == 0
+    assert "trust.install_ca" in app_ctx.console.stderr
+    assert app_ctx.runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "output_format",
+    ["json", "yaml"],
+)
+@pytest.mark.parametrize(
+    ("status", "trusted", "expected_exit"),
+    [
+        ("already_trusted", True, 0),
+        ("imported", True, 0),
+        ("disabled", False, 0),
+        ("needs_user_action", False, 1),
+        ("unavailable", False, 1),
+    ],
+)
+def test_trust_ca_emits_structured_outcome(
+    app_ctx, monkeypatch, status: str, trusted: bool, expected_exit: int, output_format: str
+) -> None:
+    from aap_demo.cli import lifecycle
+
+    outcome = SimpleNamespace(status=status, trusted=trusted, messages=("detail",))
+    monkeypatch.setattr(lifecycle.ingress_ca, "install_result", lambda _ctx: outcome, raising=False)
+    app_ctx.output = output_format
+    app_ctx.console.structured = True
+
+    assert lifecycle.trust_ca(app_ctx, None) == expected_exit
+    parse = json.loads if output_format == "json" else yaml.safe_load
+    assert parse(app_ctx.console.stdout) == {
+        "status": status,
+        "trusted": trusted,
+        "messages": ["detail"],
+    }
 
 
 def test_trust_ca_cli_entry_uses_selected_cluster_preflight(tmp_path, monkeypatch) -> None:

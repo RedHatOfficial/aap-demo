@@ -14,7 +14,8 @@ browsers show certificate warnings and CLI tools fail TLS validation.
 
 Requirements:
 
-- Trust must be **automatic** during normal workflow (`create`, `deploy`, `status`)
+- Trust must be **automatic** during normal workflow (`create`, `deploy`)
+- Existing clusters need an explicit repair operation (`trust-ca`) that does not redeploy AAP
 - Import should **not require Administrator** when possible — corporate laptops often
   block UAC elevation
 - **Chrome and Edge on Windows** read the **Local Machine** root store, not only
@@ -140,10 +141,14 @@ Trust is considered complete when:
 
 - `create` (end of cluster setup)
 - `deploy`
-- `status`
+- `trust-ca` (explicit repair on an existing cluster)
 
-When already trusted, commands stay silent. Import failures are warnings only —
-`status` never aborts.
+`status` calls the trust description path only; it reports the current state and
+does not modify the trust store. `trust-ca` reports when the CA is already
+trusted, when it was imported, and when the CA was saved but still needs user
+action. Import failures are warnings only for the automatic lifecycle steps;
+the explicit repair command returns a non-zero status when trust remains
+incomplete. All paths honor `trust.install_ca` / `AAP_DEMO_TRUST_CA=false`.
 
 ### Implementation map
 

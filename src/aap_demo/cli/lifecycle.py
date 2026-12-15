@@ -99,10 +99,23 @@ def setup(ctx: AppContext, args: argparse.Namespace) -> int:
 def trust_ca(ctx: AppContext, args: argparse.Namespace) -> int:
     """Import the current cluster ingress CA into the local trust store."""
     del args
-    if ingress_ca.install(ctx):
-        return 0
-    ctx.console.warn("The current ingress CA could not be trusted.")
-    return 1
+    result = ingress_ca.install_result(ctx)
+    if result.status in {"disabled", "unavailable"}:
+        ctx.console.warn(result.messages[0])
+    elif result.status == "needs_user_action":
+        ctx.console.warn("The current ingress CA could not be trusted.")
+
+    if is_structured(ctx.output):
+        render(
+            ctx.console,
+            {
+                "status": result.status,
+                "trusted": result.trusted,
+                "messages": list(result.messages),
+            },
+            output=ctx.output,
+        )
+    return 0 if result.trusted or result.status == "disabled" else 1
 
 
 def start(ctx: AppContext, args: argparse.Namespace) -> int:
