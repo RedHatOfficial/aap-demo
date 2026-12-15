@@ -97,12 +97,13 @@ def test_install_imports_when_the_keychain_does_not_trust_the_ca(
     # dedicated status call below.
     app_ctx.runner = runner
 
-    trusted = ingress_ca.install(app_ctx, system="Darwin")
+    result = ingress_ca.install_result(app_ctx, system="Darwin")
 
     assert app_ctx.paths.ingress_ca.is_file()
     assert runner.called("sudo -n security add-trusted-cert")
     # verify-cert is still failing in this runner, so install must not claim trust.
-    assert trusted is False
+    assert result.status == "needs_user_action"
+    assert result.trusted is False
     assert (
         "not trusted yet" in app_ctx.console.stderr or "not trusted yet" in app_ctx.console.stdout
     )
@@ -135,8 +136,11 @@ def test_install_never_prompts_when_sudo_needs_a_password(
     runner.fail("sudo -n true", stderr="sudo: a password is required")
     app_ctx.runner = runner
 
-    assert ingress_ca.install(app_ctx, system="Darwin") is False
+    result = ingress_ca.install_result(app_ctx, system="Darwin")
 
+    assert result.status == "needs_user_action"
+    assert result.trusted is False
+    assert any("sudo security add-trusted-cert" in message for message in result.messages)
     sudo_calls = [command for command in runner.commands if command.startswith("sudo")]
     assert sudo_calls == ["sudo -n true"]
     assert app_ctx.paths.ingress_ca.is_file()
@@ -158,8 +162,10 @@ def test_install_removes_each_old_ca_by_hash_when_sudo_is_passwordless(
     runner.ok("sudo -n security add-trusted-cert")
     app_ctx.runner = runner
 
-    assert ingress_ca.install(app_ctx, system="Darwin") is True
+    result = ingress_ca.install_result(app_ctx, system="Darwin")
 
+    assert result.status == "imported"
+    assert result.trusted is True
     sudo_calls = [command for command in runner.commands if command.startswith("sudo")]
     assert all(command.startswith("sudo -n ") for command in sudo_calls)
     for sha1 in old:
@@ -191,9 +197,35 @@ def test_install_reports_when_the_ca_is_already_trusted(
     runner.ok("security verify-cert")
     app_ctx.runner = runner
 
-    assert ingress_ca.install(app_ctx, system="Darwin") is True
+    result = ingress_ca.install_result(app_ctx, system="Darwin")
+    assert result.status == "already_trusted"
+    assert result.trusted is True
     assert not runner.called("sudo")
     assert "Ingress CA is already trusted" in app_ctx.console.stdout
+
+
+def test_install_result_reports_when_ca_installation_is_disabled(app_ctx: AppContext) -> None:
+    app_ctx.config.set("trust.install_ca", False)
+
+    result = ingress_ca.install_result(app_ctx)
+
+    assert result.status == "disabled"
+    assert result.trusted is False
+    assert "trust.install_ca" in result.messages[0]
+    assert app_ctx.runner.calls == []
+
+
+def test_install_result_reports_when_cluster_ca_is_unavailable(
+    app_ctx: AppContext, monkeypatch
+) -> None:
+    monkeypatch.setattr(ingress_ca.ssh_mod, "detect_ssh_key", lambda _path: None)
+    app_ctx.runner.fail("kubectl get secret")
+
+    result = ingress_ca.install_result(app_ctx)
+
+    assert result.status == "unavailable"
+    assert result.trusted is False
+    assert result.messages == ("The current ingress CA could not be trusted.",)
 
 
 def test_status_names_an_untrusted_saved_ca(app_ctx: AppContext, tmp_path: Path) -> None:

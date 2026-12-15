@@ -24,7 +24,7 @@ import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Literal, Optional, Tuple
 
 from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
@@ -38,10 +38,22 @@ RHEL_ANCHOR = Path("/etc/pki/ca-trust/source/anchors/crc-ingress-ca.crt")
 DEBIAN_ANCHOR = Path("/usr/local/share/ca-certificates/crc-ingress-ca.crt")
 NSS_NICKNAME = "crc-ingress-ca"
 _SHA1_LINE = re.compile(r"^SHA-1 hash: ([0-9A-Fa-f]{40})$", re.MULTILINE)
+InstallStatus = Literal[
+    "disabled", "unavailable", "already_trusted", "imported", "needs_user_action"
+]
 _PEM = re.compile(
     r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
     re.DOTALL,
 )
+
+
+@dataclass(frozen=True)
+class InstallResult:
+    """Machine-readable result of attempting to trust the current ingress CA."""
+
+    status: InstallStatus
+    trusted: bool
+    messages: Tuple[str, ...] = ()
 
 
 def pem_certificates(text: str) -> List[str]:
@@ -224,11 +236,24 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
     create can run this before ingress exists, and deploy will try again.
     The caller owns the checklist step; see :func:`trust_step`.
     """
+    return install_result(ctx, system=system).trusted
+
+
+def install_result(ctx: AppContext, *, system: Optional[str] = None) -> InstallResult:
+    """Trust the current ingress CA and return the outcome for CLI reporting."""
     if not _enabled(ctx):
-        return False
+        return InstallResult(
+            status="disabled",
+            trusted=False,
+            messages=("Ingress CA installation is disabled by trust.install_ca.",),
+        )
     pem = fetch_cluster_ca(ctx)
     if pem is None:
-        return False
+        return InstallResult(
+            status="unavailable",
+            trusted=False,
+            messages=("The current ingress CA could not be trusted.",),
+        )
     destination = ctx.paths.ingress_ca
     destination.parent.mkdir(parents=True, exist_ok=True)
     current = fingerprint(pem)
@@ -245,16 +270,17 @@ def install(ctx: AppContext, *, system: Optional[str] = None) -> bool:
     store = _store(kind)
     if saved == current and store.complete(ctx, destination, kind):
         ctx.console.out("Ingress CA is already trusted")
-        return True
+        return InstallResult(status="already_trusted", trusted=True)
     ctx.console.progress("Importing the ingress CA")
     problems = store.import_(ctx, destination, kind)
     if not problems:
         ctx.console.progress("Ingress CA trusted")
-        ctx.console.note("Quit the browser and reopen the AAP URL if it still warns.")
-        return True
+        message = "Quit the browser and reopen the AAP URL if it still warns."
+        ctx.console.note(message)
+        return InstallResult(status="imported", trusted=True, messages=(message,))
     for problem in problems:
         ctx.console.warn(f"Ingress CA saved but not trusted yet. {problem}")
-    return False
+    return InstallResult(status="needs_user_action", trusted=False, messages=tuple(problems))
 
 
 def _import_darwin(ctx: AppContext, path: Path, _system: str) -> List[str]:

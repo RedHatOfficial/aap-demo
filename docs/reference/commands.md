@@ -53,7 +53,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `deploy --auto-attach-subscription` | Attach your individual developer subscription using the OS credential store. See [Subscription](../guides/subscription.md). |
 | `config --clear-credentials` | Remove the Red Hat subscription login from this computer. |
 | `config …` | Read and write settings. See [Settings](settings.md). |
-| `trust-ca` | Retry importing the current cluster's ingress CA into the local trust store without deploying AAP. Reports when the CA is already trusted or when user action is still needed. |
+| `trust-ca` | Retry importing the current cluster's ingress CA into the local trust store without deploying AAP. JSON/YAML output has `status` (`disabled`, `unavailable`, `already_trusted`, `imported`, or `needs_user_action`), `trusted`, and `messages` fields. |
 | `redhat-status` | Show public Red Hat service incidents. `rh-status` is the short name. |
 
 ## Commands provided by the older CLI
