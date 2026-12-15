@@ -248,3 +248,11 @@ jobs:
       - name: Test AO storage with PowerShell 7
         shell: pwsh
         run: ./test/test-powershell-ao-storage.ps1
+
+      - name: Test AO databases with Windows PowerShell 5.1
+        shell: powershell
+        run: .\test\test-powershell-ao-databases.ps1
+
+      - name: Test AO databases with PowerShell 7
+        shell: pwsh
+        run: ./test/test-powershell-ao-databases.ps1

@@ -1,3 +1,12 @@
+$Script:AapAoDatabaseSecrets = [ordered]@{
+  'orchestrator-postgres-secret' = 'orchestrator'
+  'temporal-postgres-secret' = 'temporal'
+  'temporal-visibility-postgres-secret' = 'temporal_visibility'
+  # The operator looks up this Secret by default when the CR omits
+  # spec.postgres.executionPlaneDatabase for compatibility with older CRDs.
+  'automation-orchestrator-execution-plane-database' = 'execution_plane'
+}
+
 function Get-AapAoSetting {
   param(
     [Parameter(Mandatory)][string]$Name,
@@ -388,7 +397,7 @@ function Ensure-AapAoPostgres {
   }
 
   Invoke-AapKubectlNative -Arguments @('rollout', 'status', 'statefulset/orchestrator-postgres', '-n', $Namespace, '--timeout=600s') | Out-Null
-  foreach ($database in @('temporal', 'temporal_visibility')) {
+  foreach ($database in $Script:AapAoDatabaseSecrets.Values) {
     $exists = Invoke-AapKubectlNative -AllowFailure -Arguments @(
       'exec', '-n', $Namespace, 'orchestrator-postgres-0', '--', 'psql', '-U', 'postgres', '-tAc',
       "SELECT 1 FROM pg_database WHERE datname='$database'"
@@ -398,6 +407,13 @@ function Ensure-AapAoPostgres {
         'exec', '-n', $Namespace, 'orchestrator-postgres-0', '--', 'psql', '-U', 'postgres', '-c',
         "CREATE DATABASE `"$database`" OWNER orchestrator"
       ) | Out-Null
+      $verified = Invoke-AapKubectlNative -AllowFailure -Arguments @(
+        'exec', '-n', $Namespace, 'orchestrator-postgres-0', '--', 'psql', '-U', 'postgres', '-tAc',
+        "SELECT 1 FROM pg_database WHERE datname='$database'"
+      )
+      if (-not ($verified.Success -and $verified.Stdout -and $verified.Stdout.Trim() -eq '1')) {
+        throw "PostgreSQL database $database was not created"
+      }
     }
   }
 }
@@ -448,22 +464,36 @@ function Ensure-AapAoDatabaseSecrets {
   param([Parameter(Mandatory)][string]$Namespace)
 
   $state = Get-AapAoState
-  $postgresPassword = if ($state.PSObject.Properties['PostgresPassword']) { $state.PostgresPassword } else { $null }
-  $adminPassword = if ($state.PSObject.Properties['AdminPassword']) { $state.AdminPassword } else { $null }
+  $postgresPassword = Get-AapAoSecretValue -Namespace $Namespace -Name 'orchestrator-postgres-secret' -Key 'password'
+  if (-not $postgresPassword -and $state.PSObject.Properties['PostgresPassword']) {
+    $postgresPassword = $state.PostgresPassword
+  }
   if (-not $postgresPassword) {
+    if (-not (Test-AapAoResourceAbsent -Namespace $Namespace -Resource 'pvc/data-orchestrator-postgres-0')) {
+      throw "AO's PostgreSQL data was kept but its password Secret is missing. Restore orchestrator-postgres-secret, or run aap-demo enable ao --force to reset AO's data."
+    }
     $postgresPassword = [guid]::NewGuid().ToString('N')
-    $state | Add-Member -NotePropertyName PostgresPassword -NotePropertyValue $postgresPassword
+  }
+  $state | Add-Member -NotePropertyName PostgresPassword -NotePropertyValue $postgresPassword -Force
+
+  $adminPassword = Get-AapAoSecretValue -Namespace $Namespace -Name 'automation-orchestrator-initial-admin-password' -Key 'password'
+  if (-not $adminPassword -and $state.PSObject.Properties['AdminPassword']) {
+    $adminPassword = $state.AdminPassword
   }
   if (-not $adminPassword) {
     $adminPassword = [guid]::NewGuid().ToString('N')
-    $state | Add-Member -NotePropertyName AdminPassword -NotePropertyValue $adminPassword
   }
+  $state | Add-Member -NotePropertyName AdminPassword -NotePropertyValue $adminPassword -Force
   Save-AapAoState -State $state
 
   $secrets = @(
-    @{ Name = 'orchestrator-postgres-secret'; Data = @{ database = 'orchestrator'; host = 'orchestrator-postgres-rw'; password = $postgresPassword; port = '5432'; username = 'orchestrator' }; Type = 'kubernetes.io/basic-auth' },
-    @{ Name = 'temporal-postgres-secret'; Data = @{ database = 'temporal'; host = 'orchestrator-postgres-rw'; password = $postgresPassword; port = '5432'; username = 'orchestrator' }; Type = 'kubernetes.io/basic-auth' },
-    @{ Name = 'temporal-visibility-postgres-secret'; Data = @{ database = 'temporal_visibility'; host = 'orchestrator-postgres-rw'; password = $postgresPassword; port = '5432'; username = 'orchestrator' }; Type = 'kubernetes.io/basic-auth' },
+    foreach ($entry in $Script:AapAoDatabaseSecrets.GetEnumerator()) {
+      @{
+        Name = $entry.Key
+        Data = @{ database = $entry.Value; host = 'orchestrator-postgres-rw'; password = $postgresPassword; port = '5432'; username = 'orchestrator' }
+        Type = 'kubernetes.io/basic-auth'
+      }
+    }
     @{ Name = 'automation-orchestrator-initial-admin-password'; Data = @{ password = $adminPassword }; Type = 'Opaque' }
   )
   foreach ($item in $secrets) {
