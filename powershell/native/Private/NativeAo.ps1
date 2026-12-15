@@ -457,6 +457,10 @@ function Get-AapAoState {
 function Save-AapAoState {
   param([Parameter(Mandatory)]$State)
   $path = Get-AapAoStatePath
+  $dir = Split-Path -Parent $path
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  }
   Set-AapUtf8Content -Path $path -Value ($State | ConvertTo-Json -Depth 10)
 }
 
