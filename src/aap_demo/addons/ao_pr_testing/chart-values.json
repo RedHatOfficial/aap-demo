@@ -1,0 +1,53 @@
+{
+  "config": {
+    "toolsets": [
+      "core"
+    ],
+    "deniedResources": [
+      {
+        "group": "",
+        "version": "v1",
+        "kind": "Secret"
+      },
+      {
+        "group": "",
+        "version": "v1",
+        "kind": "ConfigMap"
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "version": "v1",
+        "kind": "Role"
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "version": "v1",
+        "kind": "RoleBinding"
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "version": "v1",
+        "kind": "ClusterRole"
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "version": "v1",
+        "kind": "ClusterRoleBinding"
+      }
+    ],
+    "read_only": true,
+    "disable_destructive": true
+  },
+  "rbac": {
+    "extraClusterRoleBindings": [
+      {
+        "name": "use-view-role",
+        "roleRef": {
+          "name": "view",
+          "external": true
+        }
+      }
+    ]
+  },
+  "openshift": true
+}
