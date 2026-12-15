@@ -76,6 +76,24 @@ def test_install_linux_tarball_verifies_the_checksum_and_prefers_the_binary(
     assert managed_crc_release() in str(install_dir)
 
 
+def test_macos_setup_uses_the_same_crc_as_the_next_shell(
+    app_ctx, monkeypatch, tmp_path: Path
+) -> None:
+    def extract(ctx, archive, dest):
+        (dest / "crc").write_bytes(b"crc-bin")
+
+    app_ctx.env["HOME"] = str(tmp_path)
+    monkeypatch.setattr(crc_install, "_extract_macos_pkg", extract)
+    archive = tmp_path / crc_install.archive_filename("Darwin", "arm64")
+    installed = crc_install._install_from_archive(app_ctx, archive, managed_crc_release(), None)
+
+    published = tmp_path / ".local" / "bin"
+    assert installed == published
+    assert (published / "crc").read_bytes() == b"crc-bin"
+    assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(published)
+    assert app_ctx.runner.env["PATH"] == app_ctx.env["PATH"]
+
+
 def test_extract_windows_msi_archive_extracts_crc_and_support_binaries(
     app_ctx, fake_runner: FakeRunner, tmp_path: Path
 ) -> None:
