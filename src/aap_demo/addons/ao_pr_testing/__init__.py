@@ -17,6 +17,9 @@ from aap_demo.cluster import kubeconfig
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 
+WEBHOOK_ACCOUNT = "aap-demo PR testing webhook"
+LEGACY_ACCOUNT = "aap-demo webhook caller"
+
 
 class Install(Session):
     def installed_workflow(self) -> dict | None:
@@ -42,18 +45,44 @@ class Install(Session):
                     return obj
         return self.find("/workflows", name=self.workflow)
 
+    def revoke_webhook(self) -> None:
+        credential = self.state / "webhook-credential-id"
+        if not credential.is_file():
+            return
+        saved = self.state / "webhook-account-id"
+        name = WEBHOOK_ACCOUNT if saved.is_file() else LEGACY_ACCOUNT
+        account = self.find("/service_accounts", name=name)
+        if account:
+            if saved.is_file() and account["id"] != saved.read_text().strip():
+                raise AddonError("Webhook service account changed. Check the saved state.")
+            cid = credential.read_text().strip()
+            if not cid or not cid.replace("-", "").isalnum():
+                raise AddonError("Invalid saved webhook credential ID.")
+            response = self.ao.call(
+                "DELETE", f"/service_accounts/{account['id']}/credentials/{cid}"
+            )
+            if not response.ok and response.status != 404:
+                raise AddonError("Could not revoke webhook credential.")
+        credential.unlink()
+
     def webhook(self) -> str:
-        account = self.find("/service_accounts", name="aap-demo webhook caller") or self.ao_request(
-            "POST",
-            "/service_accounts",
-            {
-                "name": "aap-demo webhook caller",
-                "description": "Authorizes webhook-triggered workflows managed by aap-demo",
-                "project_id": self.project,
-            },
-        )
-        if account.get("project_id", self.project) != self.project:
-            raise AddonError("Webhook service account belongs to another AO project.")
+        account = self.find("/service_accounts", name=WEBHOOK_ACCOUNT)
+        if account and (
+            account.get("project_id") != self.project or account.get("description") != MANAGER
+        ):
+            raise AddonError("Refusing to use an unrelated webhook service account.")
+        if not account:
+            account = self.ao_request(
+                "POST",
+                "/service_accounts",
+                {"name": WEBHOOK_ACCOUNT, "description": MANAGER, "project_id": self.project},
+            )
+        saved = self.state / "webhook-account-id"
+        if not saved.is_file():
+            # Migrate only this installation's credential, never the shared account.
+            self.revoke_webhook()
+        elif saved.read_text().strip() != account["id"]:
+            raise AddonError("Webhook service account changed. Check the saved state.")
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         client = self.state / "webhook-client-id"
         secret = self.state / "webhook-client-secret"
@@ -78,6 +107,8 @@ class Install(Session):
                 raise AddonError("Could not verify the existing webhook credential. Retry later.")
             if response.ok and response.field("access_token"):
                 return str(account["id"])
+        self.revoke_webhook()
+        kubeconfig.write_private(saved, str(account["id"]))
         info = self.ao_request(
             "POST",
             f"/service_accounts/{account['id']}/credentials",
@@ -94,6 +125,9 @@ class Install(Session):
         return str(account["id"])
 
     def enable(self) -> None:
+        webhook = self.option("WEBHOOK_PATH", "aap-demo-pr-validation")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", webhook):
+            raise AddonError("Expected a single webhook path segment.")
         if not self.routes.ao or not self.routes.aap:
             raise AddonError(
                 "AO PR testing needs AAP and Automation Orchestrator.",
@@ -125,7 +159,6 @@ class Install(Session):
         host, integration = install_mcp(self)
         definition = json.loads((HERE / "workflow.json").read_text())
         definition["name"] = self.workflow
-        webhook = self.option("WEBHOOK_PATH", "aap-demo-pr-validation")
         definition["triggers"][0]["parameters"] = {
             "webhook_path": webhook,
             "authorized_service_account_ids": [self.webhook()],
@@ -170,6 +203,11 @@ class Install(Session):
             f"/workflows/{wid}/versions/{version}/publish",
             {"expected_version": version, "change_description": MANAGER},
         )
+        ca = self.state / "webhook-ca.crt"
+        if self.routes.ca:
+            kubeconfig.write_private(ca, self.routes.ca)
+        else:
+            ca.unlink(missing_ok=True)
         kubeconfig.write_private(
             self.state / "state.json",
             json.dumps(
@@ -178,6 +216,7 @@ class Install(Session):
                     "openshift_integration_id": integration,
                     "openshift_mcp_route": host,
                     "webhook_path": webhook,
+                    "webhook_host": self.routes.ao,
                 }
             ),
         )
@@ -213,22 +252,23 @@ class Install(Session):
                     if path == "credentials":
                         target = f"/projects/{self.project}" + target
                     self.ao_request("DELETE", target)
-            credential = self.state / "webhook-credential-id"
-            account = self.find("/service_accounts", name="aap-demo webhook caller")
-            if account and credential.is_file():
-                cid = credential.read_text().strip()
-                if not cid or not cid.replace("-", "").isalnum():
-                    raise AddonError("Invalid saved webhook credential ID.")
-                response = self.ao.call(
-                    "DELETE",
-                    f"/service_accounts/{account['id']}/credentials/{cid}",
-                )
-                if not response.ok and response.status != 404:
-                    raise AddonError("Could not revoke webhook credential.")
+            self.revoke_webhook()
+            account = self.find("/service_accounts", name=WEBHOOK_ACCOUNT)
+            saved = self.state / "webhook-account-id"
+            if (
+                account
+                and saved.is_file()
+                and saved.read_text().strip() == account["id"]
+                and account.get("description") == MANAGER
+                and account.get("project_id") == self.project
+            ):
+                self.ao_request("DELETE", f"/service_accounts/{account['id']}")
         remove_mcp(self)
         for file in (
             "state.json",
             "github-credential-id",
+            "webhook-account-id",
+            "webhook-ca.crt",
             "webhook-client-id",
             "webhook-client-secret",
             "webhook-credential-id",

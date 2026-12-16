@@ -75,7 +75,7 @@ def services(monkeypatch):
         host = urlsplit(url).hostname
         path = urlsplit(url).path
         calls.append((method, path, body))
-        if host == "aap.apps.test":
+        if host in ("aap.apps.test", "aap.apps.127.0.0.1.nip.io"):
             assert path.startswith("/api/controller/v2/")
             parts = path.split("/")[4:-1]
             kind = parts[0]
@@ -91,7 +91,13 @@ def services(monkeypatch):
             if len(parts) == 2:
                 if method == "PATCH":
                     obj.update(body)
-                return Response(200, dict(obj, status="successful"))
+                return Response(
+                    200, dict(obj, status="successful", scm_revision=obj.get("scm_branch"))
+                )
+            if parts[2] == "survey_spec":
+                assert method == "POST"
+                obj["survey"] = body["spec"]
+                return Response(200, {})
             if parts[2] == "credentials":
                 attached = links.setdefault(obj["id"], [])
                 if method == "POST":
@@ -119,7 +125,7 @@ def services(monkeypatch):
             if path.endswith("/token"):
                 assert b"grant_type=client_credentials" in body
             return Response(200, {"access_token": "fixture"})
-        if path.startswith("/service_accounts/"):
+        if path.startswith("/service_accounts/") and "/credentials" in path:
             return Response(
                 200, {"id": "webhook", "identifier": "client", "client_secret": uuid4().hex}
             )
@@ -164,18 +170,29 @@ def test_install_retry_and_remove(lab, services):
     lab.env["AO_PR_TESTING_WORKFLOW_NAME"] = "Custom PR review"
     runner = lab.runner
     runner.ok("kubectl get namespace", json.dumps(OWNED))
-    runner.ok("kubectl get ClusterRole", json.dumps(OWNED))
-    runner.ok("kubectl get ClusterRoleBinding", json.dumps(OWNED))
     for kind in ("clusterrole", "clusterrolebinding"):
         runner.ok("kubectl get " + kind, json.dumps(OWNED))
     for _ in range(2):
         assert get(NAME).enable(lab, argparse.Namespace()) == 0
     assert enabled_names(lab) == [NAME]
     assert len(records["projects"]) == len(ao["workflows"]) == 1
-    assert len(records["job_templates"]) == 2 and not any(links.values())
-    assert records["execution_environments"][0]["image"] == "ghcr.io/aknochow/plaibook-ee:0.1.35"
+    assert len(records["job_templates"]) == 2
+    assert all(len(ids) == 1 for ids in links.values())
+    assert len(records["credentials"]) == 1
+    project = records["projects"][0]
+    assert project["scm_branch"] == controller.PROJECT_COMMIT
+    assert project["scm_branch"] in project["scm_refspec"]
+    assert not project["scm_update_on_launch"] and not project["allow_override"]
+    assert project["credential"] is None
+    for tmpl, field in zip(records["job_templates"], ("ao_pr_input", "review_publication_payload")):
+        assert not tmpl["ask_variables_on_launch"] and tmpl["survey_enabled"]
+        assert [x["variable"] for x in tmpl["survey"]] == [field]
+        assert tmpl["survey"][0]["required"]
+    assert ao["service_accounts"][0]["name"] == "aap-demo PR testing webhook"
+    assert records["execution_environments"][0]["image"] == controller.EE_IMAGE
     assert (
-        json.loads(records["job_templates"][0]["extra_vars"])["plaibook_source_branch"] == "v0.1.35"
+        json.loads(records["job_templates"][0]["extra_vars"])["plaibook_source_branch"]
+        == controller.SOURCE_COMMIT
     )
     assert len(ao["integrations"]) == 2
     assert ao["integrations"][1]["management_credential_id"] == ao["credentials"][1]["id"]
@@ -188,8 +205,7 @@ def test_install_retry_and_remove(lab, services):
     assert all(
         n["integration_id"] == "aap" and n["credential_id"] == "login" for n in [review, publish]
     )
-    assert not review["extra_vars"]["review_comment_enabled"]
-    assert review["extra_vars"]["ao_pr_input"] == "${trigger}"
+    assert review["extra_vars"] == {"ao_pr_input": "pr:${trigger}"}
     assert all(
         json.loads(job["extra_vars"])["ao_pr_repository"] == "example/test"
         for job in records["job_templates"]
@@ -204,6 +220,7 @@ def test_install_retry_and_remove(lab, services):
     del lab.env["AO_PR_TESTING_WORKFLOW_NAME"]
     assert get(NAME).disable(lab, argparse.Namespace()) == 0
     assert enabled_names(lab) == [] and not (state / "webhook-client-secret").exists()
+    assert not ao["service_accounts"]
     assert not ao["workflows"] and len(ao["credentials"]) == len(ao["integrations"]) == 1
     assert runner.called("helm uninstall " + RELEASE)
     assert runner.called("kubectl delete namespace openshift-mcp-server")
@@ -244,9 +261,33 @@ def test_disable_preserves_unowned_saved_workflow(lab, services):
     assert workflows
 
 
+@pytest.mark.parametrize("arch", ["arm64", "amd64"])
+def test_crc_runtime_is_limited_to_pinned_arm64_jobs(lab, services, arch):
+    records, links, _, _ = services
+    session = Install(lab)
+    session.routes = wiring.Routes("aap.apps.127.0.0.1.nip.io", "ao.apps.test", "")
+    lab.runner.ok("kubectl get nodes", arch)
+    review, publish = controller.provision_jobs(session)
+    assert links[review] == links[publish]
+    assert len(links[review]) == (2 if arch == "arm64" else 1)
+    if arch == "arm64":
+        schema = next(t for t in records["credential_types"] if "env" in t["injectors"])
+        assert schema["injectors"] == {"env": {"OPENSSL_armcap": "{{ armcap }}"}}
+        cred = next(c for c in records["credentials"] if c["credential_type"] == schema["id"])
+        assert cred["inputs"] == {"armcap": "0"} and cred["id"] in links[review]
+    lab.env["AO_PR_TESTING_EE_IMAGE"] = "example.org/ee@sha256:" + "b" * 64
+    assert controller.provision_jobs(session) == (review, publish)
+    assert len(links[review]) == len(links[publish]) == 1
+
+
 def test_token_removal_and_provider_isolation(lab, services, monkeypatch):
     records, links, ao, calls = services
-    lab.env.update(AO_PR_TESTING_PLAIBOOK_RELEASE="0.1.36", AO_PR_TESTING_GITHUB_TOKEN="test-value")
+    lab.env.update(
+        AO_PR_TESTING_PLAIBOOK_RELEASE="0.1.36",
+        AO_PR_TESTING_PLAIBOOK_SOURCE_BRANCH="a" * 40,
+        AO_PR_TESTING_EE_IMAGE="example.org/ee@sha256:" + "b" * 64,
+        AO_PR_TESTING_GITHUB_TOKEN="test-value",
+    )
     call = Http.call
 
     def probe(self, method, url, **kwargs):
@@ -258,16 +299,21 @@ def test_token_removal_and_provider_isolation(lab, services, monkeypatch):
     monkeypatch.setattr(Http, "call", probe)
     session = Install(lab)
     ids = controller.provision_jobs(session)
-    assert all(links[i] for i in ids)
+    review, publish = ids
+    assert len(links[review]) == 1
+    assert len(links[publish]) == 2
+    token = next(c for c in records["credentials"] if "token" in c["inputs"])
+    assert token["id"] in links[publish] and token["id"] not in links[review]
+    assert records["projects"][0]["credential"] is None
     assert "test-value" not in json.dumps(records["job_templates"])
     assert "test-value" not in lab.console.stdout
-    assert records["execution_environments"][0]["image"].endswith(":0.1.36")
+    assert records["execution_environments"][0]["image"].endswith("@sha256:" + "b" * 64)
     assert (
-        json.loads(records["job_templates"][0]["extra_vars"])["plaibook_source_branch"] == "v0.1.36"
+        json.loads(records["job_templates"][0]["extra_vars"])["plaibook_source_branch"] == "a" * 40
     )
     lab.env.clear()
     assert controller.provision_jobs(session) == ids
-    assert not any(links.values())
+    assert links[review] == links[publish] and len(links[review]) == 1
 
 
 def test_declines_unrelated_workflow_before_changes(lab, services):
@@ -292,7 +338,7 @@ def test_preserve_unowned_cluster_resources(lab, monkeypatch):
 
 def test_read_only_chart_and_rbac(lab, services):
     lab.runner.fail("kubectl get namespace", stderr="NotFound")
-    for kind in ("ClusterRole", "ClusterRoleBinding"):
+    for kind in ("clusterrole", "clusterrolebinding"):
         lab.runner.fail("kubectl get " + kind, stderr="NotFound")
     session = Install(lab)
     session.project = "default"
@@ -310,16 +356,37 @@ def test_read_only_chart_and_rbac(lab, services):
         "ClusterRole",
         "ClusterRoleBinding",
     }
-    assert values["rbac"]["extraClusterRoleBindings"][0]["roleRef"]["name"] == "view"
-    rules = [json.loads(c.input) for c in lab.runner.calls if c.argv[1] == "apply"]
-    assert rules[0]["rules"] == [
-        {
-            "apiGroups": ["route.openshift.io"],
-            "resources": ["routes"],
-            "verbs": ["get", "list", "watch"],
-        }
-    ]
-    assert rules[1]["subjects"][0]["name"] == "mcp-read"
+    assert values["image"]["version"].startswith("sha256:")
+    assert "extraClusterRoleBindings" not in values["rbac"]
+    (role,) = values["rbac"]["extraRoles"]
+    (binding,) = values["rbac"]["extraRoleBindings"]
+    assert binding["namespace"] == role["namespace"] == "automation-orchestrator"
+    assert binding["roleRef"] == {"name": role["name"], "kind": "Role"}
+    assert {v for rule in role["rules"] for v in rule["verbs"]} == {"get", "list"}
+    assert {r for rule in role["rules"] for r in rule["resources"]} == {
+        "pods",
+        "services",
+        "deployments",
+        "routes",
+    }
+    assert any("--duration=1h" in c.argv for c in lab.runner.calls)
+    assert not lab.runner.called("kubectl apply")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("EE_IMAGE", "example/ee:latest"),
+        ("PLAIBOOK_SOURCE_BRANCH", "v0.1.35"),
+        ("PLAIBOOK_PROJECT_BRANCH", "main"),
+        ("WEBHOOK_PATH", "../another"),
+    ],
+)
+def test_untrusted_settings_fail_before_provisioning(lab, services, key, value):
+    lab.env["AO_PR_TESTING_" + key] = value
+    with pytest.raises(AddonError):
+        Install(lab).enable()
+    assert not services[0]["projects"] and not services[1]
 
 
 def test_keep_mcp_route_when_reconfiguring_ao(lab):
@@ -331,8 +398,8 @@ def test_keep_mcp_route_when_reconfiguring_ao(lab):
 def test_resume_after_failed_publication(lab, services, monkeypatch):
     records, _, ao, calls = services
     lab.runner.ok("kubectl get namespace", json.dumps(OWNED))
-    lab.runner.ok("kubectl get ClusterRole", json.dumps(OWNED))
-    lab.runner.ok("kubectl get ClusterRoleBinding", json.dumps(OWNED))
+    lab.runner.ok("kubectl get clusterrole", json.dumps(OWNED))
+    lab.runner.ok("kubectl get clusterrolebinding", json.dumps(OWNED))
     request = Http.call
 
     def fail(self, method, url, **kwargs):
@@ -388,7 +455,7 @@ def test_model_credential_stays_on_review_template(lab, services, monkeypatch):
     monkeypatch.setattr(session.ao, "find", lambda *a, **kw: {"id": "integration"})
     monkeypatch.setattr(session.ao, "list_all", lambda path: [{"model_id": "example-model"}])
     review, publish = controller.provision_jobs(session)
-    assert links[review] and not links[publish]
+    assert len(links[review]) == 2 and len(links[publish]) == 1
     assert key not in json.dumps(records["job_templates"])
     assert key not in lab.console.stdout
     assert (
@@ -412,3 +479,28 @@ def test_missing_or_incorrect_aap_integration_fails_before_helm(lab, services):
     with pytest.raises(AddonError, match="connection"):
         Install(lab).enable()
     assert not lab.runner.calls
+
+
+def test_migrate_only_saved_shared_webhook_credential(lab, services):
+    _, _, ao, calls = services
+    shared = {"name": "aap-demo webhook caller", "id": "shared", "project_id": "default"}
+    ao["service_accounts"].append(shared)
+    session = Install(lab)
+    session.project = "default"
+    session.state.mkdir(parents=True, exist_ok=True)
+    for filename in ("webhook-credential-id", "webhook-client-id", "webhook-client-secret"):
+        (session.state / filename).write_text("previous")
+    assert session.webhook() != "shared"
+    assert ("DELETE", "/api/v1/service_accounts/shared/credentials/previous", None) in calls
+    assert shared in ao["service_accounts"]
+    assert not any(path.endswith("/auth/token") for _, path, _ in calls)
+
+
+def test_refuse_unowned_pr_account(lab, services):
+    services[2]["service_accounts"].append(
+        {"name": "aap-demo PR testing webhook", "id": "other", "project_id": "default"}
+    )
+    session = Install(lab)
+    session.project = "default"
+    with pytest.raises(AddonError, match="unrelated"):
+        session.webhook()

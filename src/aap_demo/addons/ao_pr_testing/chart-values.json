@@ -42,15 +42,64 @@
     "disable_destructive": true
   },
   "rbac": {
-    "extraClusterRoleBindings": [
+    "extraRoles": [
       {
-        "name": "use-view-role",
+        "name": "inspect",
+        "namespace": "automation-orchestrator",
+        "rules": [
+          {
+            "apiGroups": [
+              ""
+            ],
+            "resources": [
+              "pods",
+              "services"
+            ],
+            "verbs": [
+              "get",
+              "list"
+            ]
+          },
+          {
+            "apiGroups": [
+              "apps"
+            ],
+            "resources": [
+              "deployments"
+            ],
+            "verbs": [
+              "get",
+              "list"
+            ]
+          },
+          {
+            "apiGroups": [
+              "route.openshift.io"
+            ],
+            "resources": [
+              "routes"
+            ],
+            "verbs": [
+              "get",
+              "list"
+            ]
+          }
+        ]
+      }
+    ],
+    "extraRoleBindings": [
+      {
+        "name": "inspect",
+        "namespace": "automation-orchestrator",
         "roleRef": {
-          "name": "view",
-          "external": true
+          "name": "inspect",
+          "kind": "Role"
         }
       }
     ]
   },
-  "openshift": true
+  "openshift": true,
+  "image": {
+    "version": "sha256:c40701208a6e1a2012f54027c1839b88e798df32761aaba950bc3e3abc0c49fd"
+  }
 }

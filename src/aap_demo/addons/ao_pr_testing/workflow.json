@@ -56,11 +56,7 @@
       "parameters": {
         "job_template_id": 0,
         "extra_vars": {
-          "review_type": "pr",
-          "post_results": false,
-          "review_comment_enabled": false,
-          "review_prepare_publication": true,
-          "ao_pr_input": "${trigger}"
+          "ao_pr_input": "pr:${trigger}"
         }
       }
     },

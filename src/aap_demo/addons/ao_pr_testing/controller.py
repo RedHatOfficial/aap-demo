@@ -6,6 +6,7 @@ import base64
 import getpass
 import json
 import re
+import secrets
 import ssl
 import time
 from pathlib import Path
@@ -23,6 +24,22 @@ from aap_demo.core.errors import AddonError
 
 RELEASE = "0.1.35"
 PROJECT_URL = "https://github.com/RedHatOfficial/aap-demo.git"
+
+
+# Pin the reviewed playbook tree separately from the installer that consumes it.
+PROJECT_COMMIT = "f81b6885aa5dd857eac979eff5e4a32935fbb6c3"  # pragma: allowlist secret
+SOURCE_COMMIT = "8ed95473dc37ac580369d68fca0851fc95d8b653"  # pragma: allowlist secret
+EE_IMAGE = (
+    "ghcr.io/aknochow/plaibook-ee@sha256:"
+    "60642c16e054ee5ea1953cdab64b5da3b35bc2ff2ca4798b52dd345c0352d019"  # pragma: allowlist secret
+)
+
+
+def revision(session: Session, option: str, default: str) -> str:
+    value = session.option(option, default)
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise AddonError(f"AO_PR_TESTING_{option} must be a full Git commit SHA.")
+    return value
 
 
 class Controller:
@@ -132,7 +149,15 @@ def github_token(session: Session) -> str:
 
 
 def injected_credential(
-    api: Controller, org: int, name: str, kind: str, field: str, variable: str, value: str
+    api: Controller,
+    org: int,
+    name: str,
+    kind: str,
+    field: str,
+    variable: str,
+    value: str,
+    *,
+    target: str = "extra_vars",
 ) -> int:
     schema = api.ensure(
         "credential_types",
@@ -143,7 +168,7 @@ def injected_credential(
                 "fields": [{"id": field, "label": variable, "type": "string", "secret": True}],
                 "required": [field],
             },
-            "injectors": {"extra_vars": {variable: "{{ " + field + " }}"}},
+            "injectors": {target: {variable: "{{ " + field + " }}"}},
         },
     )
     return int(
@@ -160,7 +185,7 @@ def injected_credential(
 
 
 def review_settings(
-    session: Session, api: Controller, org_id: int, version: str, credentials: list[int]
+    session: Session, api: Controller, org_id: int, source_commit: str, credentials: list[int]
 ) -> dict:
     model = llm.settings(session.ctx)
     selected = session.option("PLAIBOOK_MODEL", model.model)
@@ -196,7 +221,7 @@ def review_settings(
         "plaibook_source_url": session.option(
             "PLAIBOOK_SOURCE_URL", "https://github.com/aknochow/ansible-plaibook.git"
         ),
-        "plaibook_source_branch": session.option("PLAIBOOK_SOURCE_BRANCH", "v" + version),
+        "plaibook_source_branch": source_commit,
         "aap_route_host": session.routes.aap,
         "ao_route_host": session.routes.ao,
     }
@@ -228,15 +253,18 @@ def review_settings(
     return review
 
 
-def wait_for_playbooks(api: Controller, project_id: int, playbooks: set[str]) -> None:
+def wait_for_playbooks(api: Controller, project_id: int, playbooks: set[str], commit: str) -> None:
     # A failed checkout must be retried even when the project already exists.
     sync = f"/projects/{project_id}/"
     if api.request(sync).get("status") not in ("pending", "waiting", "running"):
         api.request(sync + "update/", "POST")
     deadline = time.monotonic() + 300
     while True:
-        status = api.request(sync).get("status")
+        project = api.request(sync)
+        status = project.get("status")
         if status == "successful":
+            if project.get("scm_revision") != commit:
+                raise AddonError("Controller did not sync the pinned PR testing revision.")
             available = api.request(sync + "playbooks/")
             available = (
                 available.get("results", available.get("playbooks", []))
@@ -253,11 +281,55 @@ def wait_for_playbooks(api: Controller, project_id: int, playbooks: set[str]) ->
         time.sleep(5)
 
 
+def signing_credential(api: Controller, org: int) -> int:
+    # Reuse the encrypted key so a publication retry survives another enable.
+    name = "aap-demo PR artifact authentication"
+    current = api.find("credentials", name, organization=org)
+    if current:
+        if current.get("description") != MANAGER:
+            raise AddonError("Refusing to use an unrelated PR signing credential.")
+        return int(current["id"])
+    return injected_credential(
+        api, org, name, name, "key", "review_signing_key", secrets.token_hex(32)
+    )
+
+
+def restrict_launch(api: Controller, template: int, variable: str) -> None:
+    # AAP only accepts survey variables when prompting for arbitrary extra vars is off.
+    spec = {
+        "question_name": variable,
+        "question_description": "",
+        "variable": variable,
+        "type": "textarea",
+        "required": True,
+        "min": 1,
+        "max": 131072 if variable == "ao_pr_input" else 1048576,
+        "default": "",
+        "choices": "",
+    }
+    api.request(
+        f"/job_templates/{template}/survey_spec/",
+        "POST",
+        {
+            "name": "PR validation",
+            "description": MANAGER,
+            "spec": [spec],
+        },
+    )
+
+
 def provision_jobs(session: Session) -> tuple[int, int]:
     api = Controller(session)
     version = session.option("PLAIBOOK_RELEASE", RELEASE)
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", version):
         raise AddonError("AO_PR_TESTING_PLAIBOOK_RELEASE must be a release number.")
+    project_commit = revision(session, "PLAIBOOK_PROJECT_BRANCH", PROJECT_COMMIT)
+    source_commit = revision(
+        session, "PLAIBOOK_SOURCE_BRANCH", SOURCE_COMMIT if version == RELEASE else ""
+    )
+    image = session.option("EE_IMAGE", EE_IMAGE if version == RELEASE else "")
+    if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image):
+        raise AddonError("AO_PR_TESTING_EE_IMAGE must use a SHA-256 digest.")
     timeout = session.option("JOB_TIMEOUT", "1800")
     if not re.fullmatch(r"[1-9][0-9]{0,8}", timeout):
         raise AddonError("AO_PR_TESTING_JOB_TIMEOUT must be a positive number of seconds.")
@@ -270,7 +342,7 @@ def provision_jobs(session: Session) -> tuple[int, int]:
         "execution_environments",
         {
             "name": session.option("EE_NAME", "plaibook-ee"),
-            "image": session.option("EE_IMAGE", f"ghcr.io/aknochow/plaibook-ee:{version}"),
+            "image": image,
             "pull": "always",
         },
     )
@@ -280,11 +352,28 @@ def provision_jobs(session: Session) -> tuple[int, int]:
         "organization": org_id,
         "scm_type": "git",
         "scm_url": session.option("PLAIBOOK_PROJECT_URL", PROJECT_URL),
-        "scm_branch": session.option("PLAIBOOK_PROJECT_BRANCH", "main"),
-        "scm_update_on_launch": True,
-        "scm_delete_on_update": False,
+        "scm_branch": project_commit,
+        # Fetch by object ID even before the reviewed playbooks land on the default branch.
+        "scm_refspec": f"+{project_commit}:refs/remotes/origin/ao-pr-testing",
+        "scm_update_on_launch": False,
+        "allow_override": False,
+        "scm_delete_on_update": True,
     }
-    publish = []
+    common = [signing_credential(api, org_id)]
+    # On arm64 CRC the pinned EE can exit in OpenSSL before Ansible starts (#436).
+    # Limit the workaround to these two jobs and this exact image.
+    if image == EE_IMAGE and session.routes.aap.endswith(".apps.127.0.0.1.nip.io"):
+        architectures = session.run(
+            ["kubectl", "get", "nodes", "-o", "jsonpath={.items[*].status.nodeInfo.architecture}"]
+        )
+        if set(architectures.split()) == {"arm64"}:
+            runtime = "aap-demo Plaibook CRC arm64"
+            common.append(
+                injected_credential(
+                    api, org_id, runtime, runtime, "armcap", "OPENSSL_armcap", "0", target="env"
+                )
+            )
+    publish = common.copy()
     if token:
         name = session.option("GITHUB_CREDENTIAL_TYPE_NAME", "aap-demo GitHub PR Comment Token")
         publish.append(
@@ -298,28 +387,6 @@ def provision_jobs(session: Session) -> tuple[int, int]:
                 token,
             )
         )
-    if (
-        token
-        and project["scm_url"] != PROJECT_URL
-        and project["scm_url"].startswith("https://github.com/")
-    ):
-        scm_type = api.find(
-            "credential_types", session.option("GITHUB_SCM_CREDENTIAL_TYPE_NAME", "Source Control")
-        )
-        if not scm_type:
-            raise AddonError("AAP Source Control credential type is missing.")
-        scm = api.ensure(
-            "credentials",
-            {
-                "name": session.option(
-                    "GITHUB_SCM_CREDENTIAL_NAME", "aap-demo GitHub Source Control Token"
-                ),
-                "organization": org_id,
-                "credential_type": scm_type["id"],
-                "inputs": {"username": "x-access-token", "password": token},
-            },
-        )
-        project["credential"] = scm["id"]
     project_id = api.ensure("projects", project)["id"]
     inventory_name = session.option("PLAIBOOK_INVENTORY_NAME", "aap-demo Plaibook Review Inventory")
     inventory = api.find("inventories", inventory_name, organization=org_id) or api.request(
@@ -327,8 +394,8 @@ def provision_jobs(session: Session) -> tuple[int, int]:
         "POST",
         {"name": inventory_name, "organization": org_id, "description": MANAGER},
     )
-    credentials = publish.copy()
-    review = review_settings(session, api, org_id, version, credentials)
+    credentials = common.copy()
+    review = review_settings(session, api, org_id, source_commit, credentials)
     templates = [
         (
             session.option("PLAIBOOK_JOB_TEMPLATE_NAME", "aap-demo | Plaibook PR Review"),
@@ -337,6 +404,7 @@ def provision_jobs(session: Session) -> tuple[int, int]:
             ),
             review,
             credentials,
+            "ao_pr_input",
         ),
         (
             session.option(
@@ -348,11 +416,12 @@ def provision_jobs(session: Session) -> tuple[int, int]:
             ),
             {},
             publish,
+            "review_publication_payload",
         ),
     ]
-    wait_for_playbooks(api, project_id, {t[1] for t in templates})
+    wait_for_playbooks(api, project_id, {t[1] for t in templates}, project_commit)
     ids = []
-    for name, path, extra, creds in templates:
+    for name, path, extra, creds, variable in templates:
         tmpl = api.ensure(
             "job_templates",
             {
@@ -362,7 +431,11 @@ def provision_jobs(session: Session) -> tuple[int, int]:
                 "project": project_id,
                 "inventory": inventory["id"],
                 "execution_environment": ee["id"],
-                "ask_variables_on_launch": True,
+                "ask_variables_on_launch": False,
+                "ask_scm_branch_on_launch": False,
+                "ask_credential_on_launch": False,
+                "ask_execution_environment_on_launch": False,
+                "survey_enabled": False,
                 "playbook": path,
                 "timeout": int(timeout),
                 "extra_vars": json.dumps(dict(extra, ao_pr_repository=session.repository)),
@@ -381,5 +454,7 @@ def provision_jobs(session: Session) -> tuple[int, int]:
         for cid in creds:
             if all(c["id"] != cid for c in existing):
                 api.request(target, "POST", {"id": cid})
+        restrict_launch(api, tmpl["id"], variable)
+        api.request(f"/job_templates/{tmpl['id']}/", "PATCH", {"survey_enabled": True})
         ids.append(tmpl["id"])
     return ids[0], ids[1]

@@ -98,6 +98,8 @@ def install_mcp(session: Session) -> tuple[str, str]:
             "--install",
             session.release,
             chart,
+            "--version",
+            "0.3.0",
             "-n",
             ns,
             "-f",
@@ -116,7 +118,7 @@ def install_mcp(session: Session) -> tuple[str, str]:
     sa = dep["spec"]["template"]["spec"].get("serviceAccountName")
     if not sa or sa == "default":
         raise AddonError("Missing dedicated OpenShift MCP service account.")
-    grant_route_access(session, sa)
+    remove_legacy_grants(session)
     for _ in range(30):
         route = session.run(
             [
@@ -140,7 +142,7 @@ def install_mcp(session: Session) -> tuple[str, str]:
     if instance.is_local_host(route):
         instance.pin_route_hosts(session.ctx, session.ctx.namespace, extra_hosts=[route])
     wiring.network_access(session.ctx, session.routes, session.ctx.namespace)
-    token = session.run(["kubectl", "create", "token", sa, "-n", ns, "--duration=24h"])
+    token = session.run(["kubectl", "create", "token", sa, "-n", ns, "--duration=1h"])
     if not token:
         raise AddonError("Could not create the MCP access token.")
     return route, register(session, route, token)
@@ -229,10 +231,7 @@ def remove_mcp(session: Session) -> None:
             )
         if owned(ns):
             session.run(["kubectl", "delete", "namespace", session.namespace, "--ignore-not-found"])
-    for kind in ("clusterrolebinding", "clusterrole"):
-        obj = kube.read_object(session.ctx, kind, ROLE)
-        if obj and owned(obj):
-            session.run(["kubectl", "delete", kind, ROLE, "--ignore-not-found"])
+    remove_legacy_grants(session)
     if session.routes.ao and session.routes.extra_hosts:
         if any(instance.is_local_host(host) for host in session.routes.extra_hosts):
             instance.pin_route_hosts(session.ctx, session.ctx.namespace, extra_hosts=[])
@@ -240,48 +239,8 @@ def remove_mcp(session: Session) -> None:
         wiring.network_access(session.ctx, session.routes, session.ctx.namespace)
 
 
-def grant_route_access(session: Session, sa: str) -> None:
-    """Add only the route reads missing from OpenShift view."""
-    ns = session.namespace
-    policies: list[tuple[str, dict]] = [
-        (
-            "ClusterRole",
-            {
-                "rules": [
-                    {
-                        "apiGroups": ["route.openshift.io"],
-                        "resources": ["routes"],
-                        "verbs": ["get", "list", "watch"],
-                    }
-                ]
-            },
-        ),
-        (
-            "ClusterRoleBinding",
-            {
-                "roleRef": {
-                    "apiGroup": "rbac.authorization.k8s.io",
-                    "kind": "ClusterRole",
-                    "name": ROLE,
-                },
-                "subjects": [{"kind": "ServiceAccount", "name": sa, "namespace": ns}],
-            },
-        ),
-    ]
-    for kind, extra in policies:
-        existing = kube.read_object(session.ctx, kind, ROLE)
-        if existing and not owned(existing):
-            if any(existing.get(field) != value for field, value in extra.items()):
-                raise AddonError(f"Refusing to replace unrelated {kind} {ROLE}.")
-            continue  # Reuse an identical legacy rule without claiming it.
-        session.run(
-            ["kubectl", "apply", "-f", "-"],
-            data=json.dumps(
-                {
-                    "apiVersion": "rbac.authorization.k8s.io/v1",
-                    "kind": kind,
-                    "metadata": {"name": ROLE, "labels": {OWNER: NAME}},
-                    **extra,
-                }
-            ),
-        )
+def remove_legacy_grants(session: Session) -> None:
+    for kind in ("clusterrolebinding", "clusterrole"):
+        obj = kube.read_object(session.ctx, kind, ROLE)
+        if obj and owned(obj):
+            session.run(["kubectl", "delete", kind, ROLE, "--ignore-not-found"])
