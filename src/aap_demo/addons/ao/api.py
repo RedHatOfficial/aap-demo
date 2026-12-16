@@ -87,9 +87,13 @@ class Http:
         body: Optional[Any] = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> Response:
-        data = json.dumps(body).encode() if body is not None else None
+        # The Keycloak token endpoint accepts a form-encoded request.
+        data = body
+        if body is not None and not isinstance(body, bytes):
+            data = json.dumps(body).encode()
         request = urllib.request.Request(url, data=data, method=method)
-        request.add_header("Content-Type", "application/json")
+        if not isinstance(body, bytes):
+            request.add_header("Content-Type", "application/json")
         for key, value in (headers or {}).items():
             request.add_header(key, value)
         try:

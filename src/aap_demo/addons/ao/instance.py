@@ -213,7 +213,26 @@ def _route_hosts(ctx: AppContext, aap_namespace: str) -> List[str]:
     return unique
 
 
-def pin_route_hosts(ctx: AppContext, aap_namespace: str) -> bool:
+def pr_testing_hosts(ctx: AppContext) -> List[str]:
+    if "ao-pr-testing" not in (ctx.config.get("addons.enabled") or []):
+        return []
+    namespace = ctx.env.get("AO_PR_TESTING_MCP_NAMESPACE") or "openshift-mcp-server"
+    release = ctx.env.get("AO_PR_TESTING_MCP_RELEASE") or "ao-pr-testing-openshift-mcp"
+    host = kubectl.jsonpath(
+        ctx.runner,
+        "route",
+        "-n",
+        namespace,
+        "-l",
+        "app.kubernetes.io/instance=" + release,
+        path="{.items[0].spec.host}",
+    )
+    return [host] if host else []
+
+
+def pin_route_hosts(
+    ctx: AppContext, aap_namespace: str, *, extra_hosts: Optional[List[str]] = None
+) -> bool:
     """Pin AAP, AO and MCP route names to the ingress router in AO's callers.
 
     MicroShift's DNS operator can wipe the CoreDNS rewrite, and then AO's SSRF
@@ -230,7 +249,14 @@ def pin_route_hosts(ctx: AppContext, aap_namespace: str) -> bool:
     if not router_ip:
         ctx.console.warn("Ingress router ClusterIP not found; skipping AO hostAliases")
         return False
-    hosts = _route_hosts(ctx, aap_namespace)
+    hosts = list(
+        dict.fromkeys(
+            [
+                *_route_hosts(ctx, aap_namespace),
+                *(pr_testing_hosts(ctx) if extra_hosts is None else extra_hosts),
+            ]
+        )
+    )
     if not hosts:
         ctx.console.warn("No route hostnames for AO hostAliases")
         return False

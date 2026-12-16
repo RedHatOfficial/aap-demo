@@ -24,21 +24,19 @@ The addon owns:
 
 1. A read-only OpenShift MCP Helm release in the `openshift-mcp-server`
    namespace.
-2. An AO integration for that MCP endpoint with no external management
-   credential; the MCP server uses its bound ServiceAccount. The workflow
-   keeps a separate short-lived AO bearer credential minted from that
-   ServiceAccount for explicit operator-led MCP inspection.
-3. An AAP Project and two Job Templates: one local plaibook-result bridge and
-   one publication-only template, synchronized on launch and executed with the
-   upstream `ghcr.io/aknochow/plaibook-ee:<release>` image. The bridge fetches the public
-   `https://github.com/aknochow/ansible-plaibook.git` source at runtime at the
-   matching `v<release>` tag,
-   invokes its `review.yml`, reads the run-scoped JSON summary, and publishes
-   the review and publication payload through Ansible `set_stats`. The review receives
-   `review_type=pr`, `post_results=false`, and a runtime `review_targets_raw`
-   value of `https://github.com/owner/repository/pull/pull_request_number`.
+2. An AO integration for that MCP endpoint. The native installer binds a
+   one-hour bearer credential minted from the read-only ServiceAccount.
+   The route requires a token and passes it through to the Kubernetes API
+   for authentication and authorization. Operators supply their own token
+   for direct inspection.
+3. A Controller project pinned to a reviewed commit and two job templates.
+   The installer verifies the synchronized revision. The bridge checks out a
+   pinned Plaibook commit, runs `review.yml` with `post_results=false` and
+   signs a structured publication payload. The publisher verifies the signature
+   with a shared Controller credential. Each template accepts one required
+   text survey field and disables arbitrary launch variables.
 4. An AO workflow named `aap-demo PR Validation` with:
-   - a webhook trigger at `aap-demo-pr-validation`;
+   - a webhook at `aap-demo-pr-validation` with a dedicated service account;
    - a manual PR-input trigger;
    - one AAP Job Template node that launches the bridge and exposes
      deterministic `artifacts` for the review and live smoke test; and
@@ -51,12 +49,20 @@ The addon owns:
    review. The image name and EE name are overrideable through
    `AO_PR_TESTING_EE_IMAGE` and `AO_PR_TESTING_EE_NAME`.
 6. An optional addon-owned AAP custom GitHub token credential. When present,
-   the bridge injects it as `GITHUB_TOKEN` and creates or updates one marked
-   review comment on the target PR. Findings whose files are not in the
+   only the publisher receives `github_token`. The publication job
+   creates or updates one marked review comment on the target PR. Findings whose files are not in the
    current PR changed-file list are excluded from that comment and are instead
-   created or updated in one marked triage issue. The token is never sent as an
+   collected in one marked triage issue. The publisher checks the complete
+   file list and updates only its own marked comments and non-PR issues. The token is never sent as an
    AO workflow variable. When absent, external posting is skipped and the
    structured AAP result remains authoritative.
+
+The native workflow passes the trigger object to the bridge. Both manual
+input and GitHub pull request events must identify the configured repository,
+a positive PR number and a full head SHA. The bridge checks the live head
+before review and compares Plaibook’s reported commit with that SHA. The
+publisher uses the configured repository and checks the saved SHA against
+GitHub again before posting, including on retries.
 
 The plaibook AAP Job Template deliberately runs sandboxless in this dev
 profile. Each run uses the ephemeral AAP execution environment, and OpenShell
@@ -66,9 +72,8 @@ sandbox boundary.
 
 The optional plaibook exploration pass is disabled in this dev profile. The
 deterministic checklist and model-backed review lenses remain enabled. The
-bridge publishes both the run-scoped review JSON and a publication payload,
-as well as route-level smoke checks for the live AAP and Automation
-Orchestrator endpoints, through `set_stats`. AO passes that payload from the
+bridge emits the signed publication payload and route smoke checks through
+`set_stats`. Raw runner diagnostics stay out of the payload. AO passes it from the
 review node's `artifacts` output to the separate publication node. The
 publication node has bounded retries and fails on GitHub write errors, so it
 can be retried without paying for another model review. The terminal AO node
@@ -89,9 +94,9 @@ explicit future configuration concern.
 
 The OpenShift MCP server is configured with the core toolset, read-only
 behavior, destructive-operation protection, denied Secret/ConfigMap/RBAC
-resources, and the read-only view ClusterRole. Missing PR data, checkout,
-sandbox, runner, or permission must be reported as `blocked` rather than
-claiming a pass.
+resources, and a Role limited to reading pods, services, deployments and
+routes in the AO namespace. An incomplete changed-file list stops publication.
+A failed review or missing result cannot produce a passing verdict.
 
 The existing AO addon remains unchanged apart from addon discovery and
 documentation.
@@ -103,9 +108,11 @@ The implementation provisions the following AAP resources idempotently:
 - execution environment `plaibook-ee`, using the public upstream
   `ghcr.io/aknochow/plaibook-ee:<release>` image;
 - project `aap-demo Plaibook Review`, synchronized from the aap-demo bridge
-  repository; and
+  repository.
 - Job Template `aap-demo | Plaibook PR Review` running
   `addons/ao-pr-testing/playbooks/plaibook-review-bridge.yml`.
+- A separate publication template running
+  `addons/ao-pr-testing/playbooks/publish-plaibook-result.yml`.
 
 The native `aap_job_template` node must receive the
 `ansible_automation_platform` integration (`aap-demo AAP`) and its credential.
@@ -129,13 +136,12 @@ The dev profile intentionally runs without an OpenShell sandbox. Missing
 checkout, runner, permission, or run-scoped result remains blocked; the AAP EE
 is the execution boundary for this local-only workflow.
 
-The image and the source come from one plaibook release
-(`AO_PR_TESTING_PLAIBOOK_RELEASE`, `0.1.35` by default): the
-`plaibook-ee:<release>` image and the `v<release>` source tag, which plaibook's
-release workflow builds from the same commit. They are bumped together. An
-earlier default pinned the source to commit `b6cf163` while the image followed
-`:latest`; when plaibook removed the Cursor provider, the old `review.yml`
-named a collection the image no longer had and every run failed at parse time.
+The installer pins the digest of `ghcr.io/aknochow/plaibook-ee:0.1.35`
+and the matching Plaibook source commit. Change these pins together.
+On arm64 CRC this image can fail during OpenSSL initialization before
+Ansible starts. Controller injects `OPENSSL_armcap=0` only into these two
+jobs with the affected digest. For loopback CRC routes, the job probes
+the internal ingress router with the original route host header.
 Before the nested run, the bridge checks that the image has every collection
 the source's `collections-requirements.yml` lists. The bridge
 Job Template defaults to a 1800-second timeout so a hung upstream review fails
@@ -160,14 +166,10 @@ HTTP 422 before creating anything when the token has write authorization. A
 401/403 rejects the stored token and causes an interactive enable to prompt
 again. The existing APME GitHub credential file is deliberately not reused,
 because repository read access alone does not grant permission to create or
-update PR comments and issues. When the plaibook project points to a fork or
-private repository, the same PAT is additionally stored in AAP's built-in
-Source Control credential type as the checkout password and attached to the
-project so the controller can clone the source branch.
+update PR comments and issues. The public project and Plaibook checkout
+receive no publishing credential.
 
-If no token is available in a non-interactive run, the addon removes its stale
-AAP GitHub credential and leaves PR posting disabled. This prevents a previous
-read-only token from being silently reused after a 403 response. The review
+Without a token, the installer detaches the publishing credential. The review
 continues and its structured AAP artifacts remain available.
 
 ## Architecture
@@ -176,7 +178,7 @@ continues and its structured AAP artifacts remain available.
 flowchart LR
     PR[GitHub pull request]
     WEBHOOK[GitHub webhook<br/>or local helper]
-    MANUAL[AO manual trigger<br/>repository + PR number]
+    MANUAL[AO manual trigger<br/>repository + PR number + head SHA]
 
     AO[Automation Orchestrator<br/>aap-demo PR Validation]
     PLAIBOOK[AAP Job Template<br/>plaibook bridge]

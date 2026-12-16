@@ -42,6 +42,8 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
 | `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. Bundled Bash installers run on macOS and Linux only. |
 | `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
+| `enable ao-pr-testing` | Install the [developer PR validation workflow](../../addons/ao-pr-testing/README.md) on an existing AO deployment. Requires Helm. |
+| `disable ao-pr-testing` | Remove the workflow and its OpenShift MCP resources. Shared Controller templates remain available. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
 | `enable product-demos` | Install Linux, Windows, Network, Cloud, and OpenShift demos in AAP with native Python and `kubectl`. Use `PRODUCT_DEMOS_DOMAINS` to select domains or opt in to Satellite. |
@@ -56,6 +58,17 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `config …` | Read and write settings. See [Settings](settings.md). |
 | `trust-ca` | Retry importing the current cluster's ingress CA into the local trust store without deploying AAP. JSON/YAML output has `status` (`disabled`, `unavailable`, `already_trusted`, `imported`, or `needs_user_action`), `trusted`, and `messages` fields. |
 | `redhat-status` | Show public Red Hat service incidents. `rh-status` is the short name. |
+
+## Keycloak sign-in
+
+Run `aap-demo enable keycloak` to deploy the lab. Preview sign-in settings
+for the installed lab with `aap-demo enable keycloak --oidc all`. Choose
+`aap` or `ao` in place of `all` to select one consumer. Add `--apply` to
+save the changes. Review the [lab group mappings](../../addons/keycloak/README.md)
+before adding `--map-groups`. This grants AAP superuser access to
+`aap-admins` when Gateway is selected. On local CRC, apply also configures
+[issuer DNS and CA trust](../../addons/keycloak/README.md#sign-in-on-local-crc)
+and verifies discovery from each selected consumer.
 
 ## Commands provided by the older CLI
 

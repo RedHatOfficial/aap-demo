@@ -4,10 +4,9 @@ Local OIDC provider for testing AAP 2.6 and Automation Orchestrator authenticati
 
 ```bash
 aap-demo enable keycloak
-aap-demo disable keycloak
-aap-demo keycloak configure --target all
-aap-demo keycloak configure --target all --apply
-aap-demo keycloak configure --target all --map-groups --apply
+aap-demo enable keycloak --oidc all
+aap-demo enable keycloak --oidc all --apply
+aap-demo enable keycloak --oidc all --map-groups --apply
 ```
 
 Addon creates namespace `aap-demo-keycloak`, Route `keycloak.<cluster-domain>`, realm
@@ -71,28 +70,61 @@ The addon marks its namespace with
 `app.kubernetes.io/managed-by=aap-demo-keycloak` and refuses to deploy to or delete
 an unowned namespace.
 
-`keycloak configure` discovers local routes and configures both consumers through
-their APIs. It is dry-run by default; `--apply` is required for mutation. Use
-`--target aap` or `--target ao` to configure one consumer. AAP Gateway callback
-URL is derived from the authenticator slug and applied to the Keycloak AAP client
-redirect URI. Set `KEYCLOAK_AAP_REDIRECT_URI` when enabling Keycloak or running
-configure only when you need to override that generated URL.
-AO group claim extraction is configured as `groups[*]`; lab mode allows all
-authenticated users.
+Run `aap-demo enable keycloak` once to deploy the lab. Then use
+`--oidc aap` for Gateway, `--oidc ao` for Automation Orchestrator, or
+`--oidc all` for both. The preview checks the existing realm, routes and
+local credential files. It skips deployment and leaves both consumers unchanged.
+Add `--apply` to write the settings. If one step fails, correct the problem
+and repeat the command. Gateway runs first when you select both.
+
+The add-on derives the Gateway callback URL from the authenticator slug and
+saves it as the Keycloak AAP client redirect URI. To override that URL, set
+`KEYCLOAK_AAP_REDIRECT_URI` during deployment or the OIDC step.
+AO reads groups from `groups[*]`. A new provider allows all authenticated
+users unless you select `--map-groups`, which restricts access to mapped groups.
 AO-to-AAP job execution must continue using a separate AAP API key/PAT.
 
-Configuration verifies TLS by default. Set `KEYCLOAK_CA_FILE` if the ingress CA
-is not at the default aap-demo path. When applying AAP configuration with a CA
-file available, the script merges it into the AAP `bundle-ca-secret`, links that
-secret through `spec.bundle_cacert_secret`, and waits for the Gateway rollout.
-This makes Gateway trust the local Keycloak route while keeping certificate
-verification enabled. The AAP CA bundle is shared across AAP services, so an
-existing bundle is preserved and extended.
+### Sign in on local CRC
 
-On CRC/MicroShift, `KEYCLOAK_INSECURE_TLS=true` remains available as an explicit
-local-lab fallback to disable verification for the configure script and AAP's
-Keycloak token exchange through `ADDITIONAL_UNVERIFIED_ARGS.VERIFY_SSL`. It is
-not needed after Gateway trusts the ingress CA.
+With AAP and AO running, deploy the lab and preview the changes before applying.
+The example enables group mappings, including the Gateway superuser grant.
+
+```bash
+aap-demo enable keycloak
+aap-demo enable keycloak --oidc all --map-groups
+aap-demo enable keycloak --oidc all --map-groups --apply
+```
+
+For the default Keycloak route on local CRC, the CLI reads the cluster
+ingress CA automatically. Use `KEYCLOAK_CA_FILE` to supply a different PEM
+bundle. Preview shows the CA source and leaves the cluster unchanged.
+
+On apply, the command adds a CoreDNS rule for the exact Keycloak hostname
+if the cluster route rewrite is missing. This directs pods to the ingress
+router instead of their own loopback address. It then configures the
+selected consumers.
+
+- **Gateway** uses the AAP operator’s shared CA bundle. The command appends
+  missing certificates, links the Secret through `spec.bundle_cacert_secret`
+  and waits for Gateway to mount it and finish rolling out. This can restart
+  other AAP services that use the same bundle.
+- **AO** uses an init container with the backend image. It combines the
+  image’s system and Python roots with the issuer CA in a pod-local volume.
+  The backend mounts the bundle read-only. Conflicting custom trust
+  settings stop the operation.
+
+The command checks the issuer’s HTTPS discovery document from each selected
+pod. It needs permission to update the relevant resources and run
+`kubectl exec`. If the DNS operator replaces the rule, the CA rotates, or an
+operator resets the AO deployment, repeat the apply command. For other
+clusters and custom routes, configure DNS and AO trust separately.
+
+On a repeat `--map-groups --apply`, the command sends the saved
+`ao-client-secret` again because AO omits it when reading the provider.
+Keep the local credential files with the lab they belong to.
+
+The Python command always verifies TLS. The legacy
+`KEYCLOAK_INSECURE_TLS` switch applies only to the Bash workflow.
 The AO redirect URI used by `enable keycloak` is retained under
 `~/.local/state/aap-demo/addons/keycloak/` so a later configure run continues to match the registered
 Keycloak client.
@@ -104,10 +136,10 @@ Organization Admin/Member in `AAP Demo`. This role profile is for local testing.
 
 ## Cleanup
 
-`aap-demo disable keycloak` deletes only the Kubernetes namespace. Local credentials
-remain so a later reinstall can reproduce the same realm data. Remove that directory
-only when its test credentials are no longer needed.
+`aap-demo disable keycloak` removes the lab namespace and the local DNS rule
+and AO trust mount that this add-on installed. It keeps the shared AAP CA
+bundle and local credentials. Keep the credential directory if you plan to
+reinstall the same realm.
 
-Realm import runs on first startup. Re-enabling the addon also reconciles the
-generated client claims and user profile fields in an existing realm; route and
-consumer configuration is applied by `keycloak configure --apply`.
+Disabling the lab leaves consumer settings and group mappings in place.
+Remove them in Gateway and AO if you no longer need them.

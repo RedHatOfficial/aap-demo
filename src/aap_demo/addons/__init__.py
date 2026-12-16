@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Dict, List, Literal, Optional, overload
 
 from aap_demo.addons.ao import AoAddon
+from aap_demo.addons.ao_pr_testing import PrTestingAddon
 from aap_demo.addons.apme_eap import ApmeEapAddon
 from aap_demo.addons.base import Addon
 from aap_demo.addons.fleet import FleetAddon
@@ -18,7 +19,21 @@ from aap_demo.addons.product_demos import ProductDemosAddon
 from aap_demo.addons.product_demos_base import ProductDemosBaseAddon
 from aap_demo.addons.product_demos_domains import DOMAINS, ProductDemoDomainAddon
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
+from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
+
+# shortcut: no GitHub attestation; upgrade when upstream publishes verifiable provenance.
+_DEFAULT_EDA_PLAYGROUND_IMAGE = (
+    "ghcr.io/bbgrimmett2/eda-playground@sha256:"
+    "7308850254a69088e583b07a1c60234e24aef2360bfe8bac7762c97e3ff873f1"  # pragma: allowlist secret
+)
+
+
+def _eda_playground_environment(ctx: AppContext) -> Dict[str, str]:
+    return {
+        "EDA_PLAYGROUND_IMAGE": ctx.env.get("EDA_PLAYGROUND_IMAGE") or _DEFAULT_EDA_PLAYGROUND_IMAGE
+    }
+
 
 _APME_EAP = ApmeEapAddon()
 _FLEET = FleetAddon()
@@ -37,9 +52,11 @@ _EDA_PLAYGROUND = ShellAddon(
     required_tools=("bash", "curl", "jq", "kubectl", "base64"),
     delete_tools=("bash", "curl", "jq", "kubectl", "base64"),
     state_dir_env="EDA_PLAYGROUND_STATE_DIR",
+    prepare=_eda_playground_environment,
 )
 
 _AO = AoAddon()
+_PR_TESTING = PrTestingAddon()
 _OLLAMA = OllamaCleanup()
 _CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND,)}
 
@@ -61,13 +78,14 @@ _REGISTRY: Dict[str, Addon] = {
         if name not in {_AO.name, _MCP_NATIVE.name}
     },
     _AO.name: _AO,
+    _PR_TESTING.name: _PR_TESTING,
 }
 
 _ALIASES = {"prometheus": _MONITORING.name, "ao-eap": _AO.name}
 AddonAction = Literal["enable", "disable", "status"]
 
 # These add-ons still require the v1 CLI.
-_LEGACY_CLI = ("ao-pr-testing", "portal", "portal-operator", "setup-pah")
+_LEGACY_CLI = ("portal", "portal-operator", "setup-pah")
 # These directories have deploy.sh, but the v1 CLI does not accept their names.
 _OTHER_ROUTES = {
     "registry": (
@@ -151,7 +169,9 @@ def addon_info(name: str) -> Dict[str, str]:
     aliases = [alias for alias, target in _ALIASES.items() if target == name]
     if aliases:
         info["aliases"] = ", ".join(aliases)
-    if name == "apme-eap":
+    if name == _PR_TESTING.name:
+        info["note"] = "Developer only. Requires Helm and a running AO installation."
+    elif name == "apme-eap":
         info["note"] = "On Windows, run enable inside WSL2 with access to the cluster."
     elif installer == "Bundled Bash":
         info["note"] = (

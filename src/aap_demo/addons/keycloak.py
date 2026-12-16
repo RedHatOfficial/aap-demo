@@ -1,8 +1,7 @@
 """Native V2 Keycloak OIDC lab addon.
 
 The addon deliberately owns only its namespace and local credential directory.
-It never changes AAP or Automation Orchestrator configuration; that remains an
-explicit follow-up operation in the legacy ``configure.sh`` workflow.
+Consumer configuration requires an explicit OIDC target and apply flag.
 """
 
 from __future__ import annotations
@@ -47,7 +46,10 @@ class KeycloakAddon:
     needs_cluster = True
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
-        del args
+        if getattr(args, "oidc", None):
+            from aap_demo.addons.keycloak_oidc import configure
+
+            return configure(ctx, args)
         _cluster(ctx)
         state = ctx.paths.addon_dir(self.name)
         state.mkdir(parents=True, exist_ok=True)
@@ -145,6 +147,14 @@ class KeycloakAddon:
             or labels.get("app.kubernetes.io/part-of") != PART_OF
         ):
             raise AddonError("refusing to delete unowned namespace aap-demo-keycloak")
+        from aap_demo.addons import keycloak_crc
+
+        annotations = document.get("metadata", {}).get("annotations", {})
+        host = annotations.get(keycloak_crc.OWNER, "")
+        if keycloak_crc.local(ctx, host):
+            if annotations.get(keycloak_crc.OWNER_AO) == host:
+                keycloak_crc.ao_trust(ctx, host, "", remove=True)
+            keycloak_crc.dns(ctx, host, remove=True)
         result = ctx.runner.run(["kubectl", "delete", "namespace", NAMESPACE, "--ignore-not-found"])
         if not result.ok:
             raise AddonError(
