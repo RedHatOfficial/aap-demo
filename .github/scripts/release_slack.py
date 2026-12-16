@@ -106,6 +106,16 @@ def main() -> None:
 
     notes = trim_body(body)
     contributors = contributor_links(body)
+    pypi_url = f"https://pypi.org/project/aap-demo/{tag.lstrip('v')}/"
+
+    # Plain-text fallback for screen readers, notification previews, and
+    # clients that cannot render blocks: the same content as the blocks.
+    fallback = (
+        f"aap-demo {tag} is released!\n\n{notes}\n\n"
+        if notes
+        else f"aap-demo {tag} is released!\n\n"
+    )
+    fallback += f"To upgrade:\naap-demo update\npipx upgrade aap-demo\n\n{url} | {pypi_url}"
 
     payload = {
         "channel": channel,
@@ -118,7 +128,7 @@ def main() -> None:
         "unfurl_links": False,
         "unfurl_media": False,
         "link_names": False,
-        "text": f"aap-demo {tag} is released — {url}",
+        "text": fallback,
         "blocks": [
             # Carbonite-style mrkdwn headline: real inline-code chip
             # around the tag. (Slack header blocks are plain text and
