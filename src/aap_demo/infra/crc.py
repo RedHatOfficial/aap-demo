@@ -7,6 +7,8 @@ needed by the read-only commands.
 from __future__ import annotations
 
 import json
+import os
+import platform
 import re
 import tempfile
 from importlib.resources import files
@@ -49,6 +51,8 @@ def start_vm(ctx: AppContext, *args: str, timeout: Optional[float] = None) -> Co
             env={"KUBECONFIG": kubeconfig_env_value(kubeconfig)},
             sink=ctx.console.log_sink(verbose=ctx.verbose),
             timeout=timeout,
+            # Keep vfkit alive when a noninteractive macOS launcher exits.
+            detach=platform.system() == "Darwin" and not os.isatty(0),
         )
 
 

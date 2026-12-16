@@ -315,7 +315,11 @@ def _install_from_archive(ctx: Any, archive: Path, release: str, current: Option
         extract_crc_zip(ctx, archive, install_dir)
     else:
         _extract_macos_pkg(ctx, archive, install_dir)
-    _publish(install_dir, current, Path(ctx.env.get("HOME") or Path.home()))
+    home = Path(ctx.env.get("HOME") or Path.home())
+    _publish(install_dir, current, home)
+    if archive.suffix == ".pkg":
+        # macOS setup records the binary path and rejects a different one on restart.
+        install_dir = home / ".local" / "bin"
     _prefer_bin_dir(ctx, install_dir)
     _stop_stale_daemon(ctx)
     ctx.console.out(f"  CRC {release} installed to {install_dir}")
