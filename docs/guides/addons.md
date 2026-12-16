@@ -287,7 +287,15 @@ The Automation Portal is now a native Python/operator add-on:
 
 ```bash
 aap-demo enable portal
+aap-demo status portal
+aap-demo disable portal
 ```
+
+Check that your catalog provides an RHDH operator for your cluster architecture.
+The RHDH 2.1 operator in the tested Red Hat catalog requires amd64. On ARM,
+choosing a different Portal image alone cannot make that operator run.
+See [the Portal deployment decision](../adr/057-portal-v2-operator-deployment.md)
+for shared resource ownership and cleanup.
 
 The remaining extras still use [the older command](older-command.md) until their
 individual guide says otherwise. Nothing you already run with the older command

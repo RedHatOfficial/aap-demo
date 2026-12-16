@@ -936,9 +936,11 @@ def _forget_old_cluster(ctx: AppContext) -> None:
     """
     from aap_demo.addons.common.state import forget_enabled
     from aap_demo.addons.fleet.state import forget_cluster_state
+    from aap_demo.addons.portal import forget_cluster_state as forget_portal_state
 
     forget_enabled(ctx)
     forget_cluster_state(ctx)
+    forget_portal_state(ctx)
 
 
 def destroy(

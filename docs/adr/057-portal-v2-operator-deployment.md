@@ -1,4 +1,10 @@
-# ADR-056: Native V2 Automation Portal Operator Deployment
+---
+type: Decision
+title: Native V2 Automation Portal Operator Deployment
+description: How the Python add-on installs Automation Portal through OLM and scopes resource cleanup.
+---
+
+# ADR-057: Native V2 Automation Portal Operator Deployment
 
 **Status**: Proposed
 
@@ -49,15 +55,31 @@ The add-on will:
 The current upstream operator hard-codes its RHDH Subscription to
 `openshift-operators`. Until that dependency is configurable, v2 creates or
 uses that shared namespace without changing its namespace-wide security policy.
-It grants `anyuid` and `privileged` only to the named RHDH/catalog service
-accounts, using add-on-owned ClusterRoleBindings; it never grants those SCCs to
-the namespace's entire ServiceAccount group. The shared namespace, its
-OperatorGroup, and OLM-generated cluster-scoped artifacts are not removed by
-`disable`.
+The add-on creates the RHDH Subscription before submitting the Portal resource.
+It records the UID returned by the create request and refuses an existing
+Subscription, even if one appears during operator installation.
+
+On MicroShift the local catalog and OLM bundle unpack job run as UID 1001.
+Namespaced RoleBindings allow the catalog service account and, during unpack
+only, the default service account to use `nonroot-v2`. The add-on removes the
+unpack binding on success or failure. Disable leaves the shared namespace,
+its OperatorGroup and OLM-generated resources in place.
+
+Before reusing or revoking credentials, the add-on verifies the cluster and
+AAP instance UIDs and checks the IDs in the scoped store against the ownership
+record. It saves the application before requesting a token so a retry can
+resume safely. Destroying the CRC VM clears local Portal state. Version 2
+ownership files lack these UIDs. Disable an existing installation with its
+original CLI before upgrading.
 
 The v1 shell and Helm implementation remains historical reference material and
 is feature-frozen under ADR-054. Existing Helm ADRs are not rewritten; this ADR
 defines the v2 replacement path.
+
+The add-on checks the catalog's architecture label before changing the cluster.
+The Red Hat RHDH 2.1 operator currently requires amd64 on the tested CRC
+catalog. Selecting a community ARM application image alone cannot change the
+operator's scheduling requirements.
 
 The operator/RHDH combination must be compatible with the selected RHDH image.
 In particular, an operator must not generate route bindings that are absent from

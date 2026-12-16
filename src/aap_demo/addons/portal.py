@@ -38,9 +38,10 @@ STATE_FILE = "ownership.json"
 SECRET_KEY = "oauth"  # pragma: allowlist secret
 OWNER_LABEL = "app.kubernetes.io/managed-by"
 OWNER = "aap-demo-portal"
-STATE_VERSION = 2
+STATE_VERSION = 3
+PORTAL_CRD = "automationportals.automationportal.aap.redhat.com"
 RHDH_OPERATOR_GROUP = "global-operators"
-RHDH_SERVICE_ACCOUNTS = ("redhat-operators", "rhdh-operator", "rhdh-installer")
+RHDH_UNPACK_BINDING = "aap-demo-portal-unpack"
 SCCS = ("anyuid", "privileged")
 DEFAULT_TIMEOUT = 600
 PORTAL_MIN_CPU_M = 1600
@@ -60,17 +61,20 @@ class PortalAddon:
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
         del args
+        if _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
+            _github_auth_type(ctx)
         _cpu_preflight(ctx)
         namespace = _namespace(ctx)
         state = _load_state(ctx)
-        if not state:
-            state = _capture_state(ctx, namespace)
-            _save_state(ctx, state)
-        else:
+        if state:
             _validate_state(ctx, state)
+        else:
+            state = _capture_state(ctx, namespace)
+        channel = _rhdh_channel(ctx, state["aap_namespace"])
+        _save_state(ctx, state)
 
         aap_namespace = gateway.aap_namespace(ctx)
-        aap_url = gateway.gateway_url(ctx, namespace=aap_namespace)
+        aap_url = gateway.gateway_url(ctx, namespace=aap_namespace, platform_name=state["aap_name"])
         admin_password = aap_mod.admin_password(ctx, aap_namespace)
         if not admin_password:
             raise AddonError(
@@ -82,6 +86,9 @@ class PortalAddon:
         source_namespace = _prepare_catalog_source(ctx, namespace, aap_namespace, state)
         _ensure_rhdh_namespace(ctx, source_namespace, state)
         _install_operator(ctx, namespace, source_namespace, state, sleep=self.sleep)
+        _configure_rhdh_subscription(ctx, source_namespace, state, channel=channel)
+        if source_namespace != "openshift-marketplace":
+            _wait_for_rhdh_bundle(ctx, state, sleep=self.sleep)
 
         route_host = _route_host(ctx, aap_url)
         organization = _ensure_organization(ctx, aap_url, admin_password)
@@ -107,7 +114,6 @@ class PortalAddon:
             message="could not apply the Automation Portal resource",
         )
 
-        _configure_rhdh_subscription(ctx, source_namespace, state, sleep=self.sleep)
         deployment = _wait_for_deployment(ctx, namespace, sleep=self.sleep)
         _patch_router_host_alias(ctx, deployment, aap_url, namespace)
         _wait_for_rollout(ctx, deployment, namespace)
@@ -146,8 +152,8 @@ class PortalAddon:
     def status(self, ctx: AppContext, args: argparse.Namespace) -> int:
         del args
         namespace = _namespace(ctx)
-        portal = kube.read_object(ctx, "automationportal", _portal_name(ctx), namespace=namespace)
-        route = _route(ctx, namespace)
+        portal = _read_portal(ctx, _portal_name(ctx), namespace)
+        route = _route(ctx, namespace, portal) if portal else ""
         phase = str((portal or {}).get("status", {}).get("phase") or "absent")
         ready = bool(portal) and phase.lower() in {"running", "ready"} and bool(route)
         _say(
@@ -170,10 +176,11 @@ class PortalAddon:
             return
         try:
             saved = _load_credentials(ctx)
-            app_id = str(saved.get("oauth_app_id") or ownership.get("oauth_app_id") or "")
-            token_id = str(saved.get("api_token_id") or ownership.get("api_token_id") or "")
+            _check_credential_ids(ownership, saved)
+            app_id = str(ownership.get("oauth_app_id") or "")
+            token_id = str(ownership.get("api_token_id") or "")
             aap_namespace = str(state["aap_namespace"])
-            url = gateway.gateway_url(ctx, namespace=aap_namespace)
+            url = gateway.gateway_url(ctx, namespace=aap_namespace, platform_name=state["aap_name"])
             password = aap_mod.admin_password(ctx, aap_namespace)
             if not password:
                 raise AddonError("could not read the AAP admin password while disabling the portal")
@@ -351,7 +358,11 @@ def _capture_resource(
     *,
     delete: bool = True,
 ) -> None:
-    current = kube.read_object(ctx, kind, name, namespace=namespace)
+    current = (
+        _read_portal(ctx, name, namespace)
+        if kind == "automationportal"
+        else kube.read_object(ctx, kind, name, namespace=namespace)
+    )
     state["resources"][_resource_key(kind, name, namespace)] = {
         "kind": kind,
         "name": name,
@@ -363,6 +374,31 @@ def _capture_resource(
     }
 
 
+def _read_portal(ctx: AppContext, name: str, namespace: str) -> Dict[str, Any] | None:
+    # An unknown resource type is not the same kubectl error as an absent CR.
+    if kube.read_object(ctx, "crd", PORTAL_CRD) is None:
+        return None
+    return kube.read_object(ctx, "automationportal", name, namespace=namespace)
+
+
+def _identity(ctx: AppContext, namespace: str) -> Dict[str, str]:
+    cluster = _uid(kube.read_object(ctx, "namespace", "kube-system"))
+    platform = aap_mod.instance_name(ctx, namespace)
+    if not cluster or not platform:
+        raise AddonError("could not identify the Portal cluster and AAP instance")
+    uid = _uid(kube.read_object(ctx, "aap", platform, namespace=namespace))
+    if not uid:
+        raise AddonError("could not identify the Portal AAP instance")
+    return {"cluster_uid": cluster, "aap_uid": uid, "aap_name": platform}
+
+
+def forget_cluster_state(ctx: AppContext) -> None:
+    """Forget local Portal identities only after the old CRC VM is gone."""
+    if (ctx.paths.addon_dir(NAME) / STATE_FILE).is_file():
+        ctx.secrets.scoped(NAME).delete(SECRET_KEY)
+        _delete_state(ctx)
+
+
 def _capture_state(ctx: AppContext, namespace: str) -> Dict[str, Any]:
     package = _operator_package(ctx)
     portal_name = _portal_name(ctx)
@@ -372,6 +408,7 @@ def _capture_state(ctx: AppContext, namespace: str) -> Dict[str, Any]:
         "portal_name": portal_name,
         "operator_package": package,
         "aap_namespace": gateway.aap_namespace(ctx),
+        **_identity(ctx, gateway.aap_namespace(ctx)),
         "resources": {},
         "credentials": {
             "oauth_app_id": "",
@@ -397,12 +434,12 @@ def _capture_state(ctx: AppContext, namespace: str) -> Dict[str, Any]:
     ):
         _capture_resource(ctx, state, kind, name, resource_namespace, delete=delete)
     saved = _load_credentials(ctx)
-    state["credentials"].update(
-        {
-            "oauth_app_id": str(saved.get("oauth_app_id") or ""),
-            "api_token_id": str(saved.get("api_token_id") or ""),
-        }
-    )
+    if saved:
+        raise AddonError("stored Portal credentials have no matching ownership record")
+    if not state["resources"][_resource_key("subscription", RHDH_SUBSCRIPTION, RHDH_NAMESPACE)][
+        "created"
+    ]:
+        raise AddonError("refusing to claim an existing shared RHDH Subscription")
     return state
 
 
@@ -414,15 +451,32 @@ def _validate_state(
             "the portal ownership state is from an older version",
             hint="Run the previous portal disable command, then retry.",
         )
-    required = ("namespace", "portal_name", "operator_package", "aap_namespace", "resources")
+    required = (
+        "namespace",
+        "portal_name",
+        "operator_package",
+        "aap_namespace",
+        "resources",
+        "credentials",
+    )
     if any(not state.get(key) for key in required):
         raise AddonError(
             "the portal ownership state is incomplete",
             hint="Remove the portal manually, then retry.",
         )
+    expected = _identity(ctx, str(state["aap_namespace"]))
+    if any(state.get(k) != value for k, value in expected.items()):
+        raise AddonError("refusing to manage Portal on a replacement cluster or AAP instance")
+    _check_credential_ids(state["credentials"], _load_credentials(ctx))
+    namespace = str(state["namespace"])
+    entry = state["resources"].get(_resource_key("namespace", namespace), {})
+    current = kube.read_object(ctx, "namespace", namespace)
+    if current and entry.get("uid") != _uid(current):
+        raise AddonError(f"refusing to manage a replacement namespace {namespace}")
     if for_disable:
         return
     current = {
+        "aap_namespace": gateway.aap_namespace(ctx),
         "namespace": _namespace(ctx),
         "portal_name": _portal_name(ctx),
         "operator_package": _operator_package(ctx),
@@ -476,7 +530,6 @@ def _guard_resource(
     name: str,
     namespace: str = "",
     *,
-    adopt: bool = False,
     delete: bool = True,
 ) -> Dict[str, Any] | None:
     entry = _resource_entry(ctx, state, kind, name, namespace, delete=delete)
@@ -490,6 +543,8 @@ def _guard_resource(
     actual_uid = _uid(current)
     if expected_uid and actual_uid != expected_uid:
         raise AddonError(f"refusing to use a replacement {kind} {name}")
+    if kind == "rolebinding" and (not entry["created"] or not expected_uid):
+        raise AddonError(f"refusing to claim an existing shared RoleBinding {name}")
     if not entry["created"] and not entry.get("managed") and not _is_owned(current):
         raise AddonError(
             f"refusing to modify unowned {kind} {name}",
@@ -498,17 +553,8 @@ def _guard_resource(
                 "belongs to the portal."
             ),
         )
-    if entry["created"] and not expected_uid and not _is_owned(current) and not adopt:
+    if entry["created"] and not expected_uid and not _is_owned(current):
         raise AddonError(f"refusing to modify unowned {kind} {name}")
-    if adopt and not _is_owned(current):
-        labels = f"{OWNER_LABEL}={OWNER}"
-        argv = ["kubectl", "label", kind, name, labels, "--overwrite"]
-        if namespace:
-            argv[4:4] = ["-n", namespace]
-        labeled = ctx.runner.run(argv)
-        if not labeled.ok:
-            raise AddonError(f"could not claim {kind} {name}", hint=kube.output_of(labeled) or None)
-        current = kube.read_object(ctx, kind, name, namespace=namespace)
     entry["uid"] = _uid(current)
     entry["managed"] = _is_owned(current)
     _save_state(ctx, state)
@@ -540,7 +586,28 @@ def _apply_owned_document(
     namespace = str(metadata.get("namespace") or "")
     if not kind or not name:
         raise AddonError("portal generated an invalid Kubernetes resource")
-    _guard_resource(ctx, state, kind, name, namespace, delete=delete)
+    current = _guard_resource(ctx, state, kind, name, namespace, delete=delete)
+    if kind in {"secret", "rolebinding"}:
+        # Applying stringData merges into data and retains credentials from
+        # the previous auth mode. Replace the exact version we inspected.
+        body = dict(document)
+        if current:
+            body["metadata"] = {
+                **metadata,
+                "resourceVersion": current["metadata"]["resourceVersion"],
+            }
+        action = "replace" if current else "create"
+        result = ctx.runner.run(
+            ["kubectl", action, "-f", "-", "-o", "jsonpath={.metadata.uid}"], input=json.dumps(body)
+        )
+        if not result.ok or not result.stdout.strip():
+            # kubectl can include the entire Secret in a validation error.
+            raise AddonError(message)
+        state["resources"][_resource_key(kind, name, namespace)].update(
+            uid=result.stdout.strip(), managed=True
+        )
+        _save_state(ctx, state)
+        return
     kube.apply_or_raise(ctx, yaml.safe_dump(dict(document), sort_keys=False), message=message)
     _record_resource(ctx, state, kind, name, namespace)
 
@@ -552,10 +619,19 @@ def _delete_owned_resource(ctx: AppContext, state: Dict[str, Any], key: str) -> 
     kind = str(entry.get("kind") or "")
     name = str(entry.get("name") or "")
     namespace = str(entry.get("namespace") or "")
-    current = kube.read_object(ctx, kind, name, namespace=namespace)
+    if not entry.get("uid"):
+        # Creation failed or lost a race. We have no object to remove.
+        return
+    current = (
+        _read_portal(ctx, name, namespace)
+        if kind == "automationportal"
+        else kube.read_object(ctx, kind, name, namespace=namespace)
+    )
     if current is None:
         return
     expected_uid = str(entry.get("uid") or "")
+    if namespace == RHDH_NAMESPACE and kind == "subscription" and not _is_owned(current):
+        raise AddonError("refusing to remove an unowned shared RHDH Subscription")
     if not expected_uid or _uid(current) != expected_uid:
         raise AddonError(f"refusing to delete a replacement {kind} {name}")
     argv = ["kubectl", "delete", kind, name]
@@ -574,7 +650,19 @@ def _delete_owned_resource(ctx: AppContext, state: Dict[str, Any], key: str) -> 
 
 def _cleanup_order(state: Mapping[str, Any]) -> Sequence[str]:
     resources = state.get("resources") or {}
-    return tuple(reversed(tuple(resources)))
+    # JSON state is sorted by key. Delete the CR before its operator and namespace.
+    order = (
+        "automationportal",
+        "subscription",
+        "secret",
+        "catalogsource",
+        "operatorgroup",
+        "rolebinding",
+        "clusterrolebinding",
+        "namespace",
+    )
+    priorities = {kind: index for index, kind in enumerate(order)}
+    return tuple(sorted(resources, key=lambda key: priorities.get(resources[key]["kind"], -1)))
 
 
 def _delete_aap_resource(
@@ -661,35 +749,63 @@ def _ensure_rhdh_namespace(ctx: AppContext, source_namespace: str, state: Dict[s
             delete=False,
         )
     if source_namespace != "openshift-marketplace":
+        _allow_catalog_uid(ctx, state, "aap-demo-portal-catalog", _operator_source(ctx))
         _copy_catalog_source(ctx, source_namespace, RHDH_NAMESPACE, state)
 
-    # The upstream operator currently hard-codes openshift-operators. Grant
-    # only its known service accounts; never grant every account in this shared
-    # namespace.
-    for account in RHDH_SERVICE_ACCOUNTS:
-        for scc in SCCS:
-            binding = {
-                "apiVersion": "rbac.authorization.k8s.io/v1",
-                "kind": "ClusterRoleBinding",
-                "metadata": {
-                    "name": _scc_binding_name(scc, RHDH_NAMESPACE, account),
-                    "labels": {OWNER_LABEL: OWNER},
-                },
-                "roleRef": {
-                    "apiGroup": "rbac.authorization.k8s.io",
-                    "kind": "ClusterRole",
-                    "name": f"system:openshift:scc:{scc}",
-                },
-                "subjects": [
-                    {"kind": "ServiceAccount", "name": account, "namespace": RHDH_NAMESPACE}
-                ],
-            }
-            _apply_owned_document(
-                ctx,
-                state,
-                binding,
-                message=f"could not grant {scc} SCC to RHDH ServiceAccount {account}",
-            )
+
+def _allow_catalog_uid(ctx: AppContext, state: Dict[str, Any], name: str, account: str) -> None:
+    # MicroShift's OLM catalog and unpack job run as non-root UID 1001,
+    # outside the namespace's allocated UID range.
+    binding = {
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "RoleBinding",
+        "metadata": {"name": name, "namespace": RHDH_NAMESPACE, "labels": {OWNER_LABEL: OWNER}},
+        "roleRef": {
+            "apiGroup": "rbac.authorization.k8s.io",
+            "kind": "ClusterRole",
+            "name": "system:openshift:scc:nonroot-v2",
+        },
+        "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": RHDH_NAMESPACE}],
+    }
+    _apply_owned_document(
+        ctx, state, binding, message=f"could not configure the RHDH {account} service account"
+    )
+
+
+def _wait_for_rhdh_bundle(ctx: AppContext, state: Dict[str, Any], *, sleep: Sleep) -> None:
+    def resolved(_attempt: int) -> bool:
+        sub = kube.read_object(ctx, "subscription", RHDH_SUBSCRIPTION, namespace=RHDH_NAMESPACE)
+        entry = state["resources"][_resource_key("subscription", RHDH_SUBSCRIPTION, RHDH_NAMESPACE)]
+        if not sub or _uid(sub) != entry["uid"]:
+            raise AddonError("the RHDH Subscription changed during installation")
+        return bool(sub.get("status", {}).get("currentCSV"))
+
+    key = _resource_key("rolebinding", RHDH_UNPACK_BINDING, RHDH_NAMESPACE)
+    try:
+        if resolved(0):
+            return
+        _allow_catalog_uid(ctx, state, RHDH_UNPACK_BINDING, "default")
+        if not waiting.wait_for(resolved, timeout=DEFAULT_TIMEOUT, interval=3, sleep=sleep).ok:
+            raise AddonError("OLM did not unpack the RHDH operator bundle")
+    finally:
+        if key in state["resources"]:
+            _delete_owned_resource(ctx, state, key)
+
+
+def _rhdh_channel(ctx: AppContext, aap_namespace: str) -> str:
+    namespace = str(ctx.env.get("PORTAL_OPERATOR_SOURCE_NAMESPACE") or aap_namespace)
+    package = kube.read_object(ctx, "packagemanifest", RHDH_SUBSCRIPTION, namespace=namespace)
+    status = (package or {}).get("status") or {}
+    if not package or status.get("catalogSource") != _operator_source(ctx):
+        return "fast-2.1"
+    arch = _cluster_arch(ctx)
+    labels = package.get("metadata", {}).get("labels") or {}
+    if labels.get(f"operatorframework.io/arch.{arch}") == "unsupported":
+        raise AddonError(
+            f"the RHDH operator catalog marks {arch} as unsupported",
+            hint="Use a compatible operator catalog or a supported cluster architecture.",
+        )
+    return str(status.get("defaultChannel") or "fast-2.1")
 
 
 def _prepare_catalog_source(
@@ -849,9 +965,7 @@ def _install_operator(
     )
 
     def ready(_attempt: int) -> bool:
-        if not kubectl.exists(
-            ctx.runner, "crd", "automationportals.automationportal.aap.redhat.com"
-        ):
+        if not kubectl.exists(ctx.runner, "crd", PORTAL_CRD):
             return False
         csv = kubectl.jsonpath(
             ctx.runner,
@@ -904,6 +1018,18 @@ def _ensure_organization(ctx: AppContext, url: str, password: str) -> str:
     return response.field("id")
 
 
+def _check_credential_ids(ownership: Mapping[str, Any], saved: Mapping[str, Any]) -> None:
+    for key in ("oauth_app", "api_token"):
+        recorded = str(ownership.get(f"{key}_id") or "")
+        stored = str(saved.get(f"{key}_id") or "")
+        if ownership.get(f"{key}_owned"):
+            if recorded.isdecimal() and int(recorded) > 0 and (not stored or recorded == stored):
+                continue
+        elif not recorded and not stored:
+            continue
+        raise AddonError("Portal credential IDs do not match the ownership record")
+
+
 def _ensure_credentials(
     ctx: AppContext,
     url: str,
@@ -915,8 +1041,14 @@ def _ensure_credentials(
 ) -> Dict[str, str]:
     del namespace
     app_name = _oauth_app_name(ctx)
-    store = ctx.secrets.scoped(NAME)
     saved = _load_credentials(ctx)
+    ownership = state["credentials"]
+    _check_credential_ids(ownership, saved)
+    for key in ("oauth_app", "api_token"):
+        if ownership.get(f"{key}_owned") and not saved.get(f"{key}_id"):
+            raise AddonError(
+                "missing stored Portal credentials", hint="Run aap-demo disable portal first."
+            )
     http = Http(context=tls_context(ctx))
     headers = {"Authorization": _basic_auth("admin", password)}
     base = f"{url}/api/gateway/v1"
@@ -928,13 +1060,31 @@ def _ensure_credentials(
         )
     apps = [item for item in existing.items() if item.get("name") == app_name]
     current = next((item for item in apps if str(item.get("id")) == app_id), None)
-    ownership = state["credentials"]
-    if saved and not ownership.get("oauth_app_owned"):
-        raise AddonError(
-            f"stored credentials for OAuth application {app_name!r} have no ownership record",
-            hint="Remove the old portal installation explicitly before enabling this one.",
-        )
-    if saved and (not saved.get("client_id") or not saved.get("client_secret") or current is None):
+
+    def checkpoint(key: str, resource: str) -> None:
+        # AAP only returns the secret at creation. Persist each response
+        # independently so a token rejection can resume with the same app.
+        identifier = str(saved[f"{key}_id"])
+        ownership[f"{key}_id"] = identifier
+        ownership[f"{key}_owned"] = True
+        try:
+            _save_state(ctx, state)
+            ctx.secrets.scoped(NAME).set(SECRET_KEY, json.dumps(saved, sort_keys=True))
+        except Exception as exc:  # noqa: BLE001 - compensate only for this POST
+            _delete_aap_resource(http, f"{base}/{resource}/{identifier}/", headers, resource)
+            ownership[f"{key}_id"] = ""
+            ownership[f"{key}_owned"] = False
+            _save_state(ctx, state)
+            raise AddonError(
+                "could not persist Portal credentials", hint=type(exc).__name__
+            ) from exc
+
+    if saved and (
+        not saved.get("client_id")
+        or not saved.get("client_secret")
+        or current is None
+        or current.get("client_id", saved["client_id"]) != saved["client_id"]
+    ):
         raise AddonError(
             f"the owned AAP OAuth application {app_name!r} was not found",
             hint="Run aap-demo disable portal, then enable it again.",
@@ -957,7 +1107,12 @@ def _ensure_credentials(
             },
             headers=headers,
         )
-        if not created.ok or not created.field("client_id") or not created.field("client_secret"):
+        if (
+            not created.ok
+            or not created.field("id").isdecimal()
+            or not created.field("client_id")
+            or not created.field("client_secret")
+        ):
             raise AddonError(
                 "could not create the AAP OAuth application", hint=f"HTTP {created.status}"
             )
@@ -966,13 +1121,7 @@ def _ensure_credentials(
             "client_id": created.field("client_id"),
             "client_secret": created.field("client_secret"),
         }
-        ownership.update(
-            {
-                "oauth_app_id": str(saved["oauth_app_id"]),
-                "oauth_app_owned": True,
-            }
-        )
-        _save_state(ctx, state)
+        checkpoint("oauth_app", "applications")
 
     token_values = (bool(saved.get("api_token")), bool(saved.get("api_token_id")))
     if any(token_values) and (token_values != (True, True) or not ownership.get("api_token_owned")):
@@ -984,19 +1133,11 @@ def _ensure_credentials(
             body={"description": "Automation Portal catalog access", "scope": "write"},
             headers=headers,
         )
-        if not token.ok or not token.field("token") or not token.field("id"):
+        if not token.ok or not token.field("token") or not token.field("id").isdecimal():
             raise AddonError("could not create the AAP catalog token", hint=f"HTTP {token.status}")
         saved["api_token"] = token.field("token")
         saved["api_token_id"] = token.field("id")
-        ownership.update(
-            {
-                "api_token_id": str(saved["api_token_id"]),
-                "api_token_owned": True,
-            }
-        )
-        _save_state(ctx, state)
-    store.set(SECRET_KEY, json.dumps(saved, sort_keys=True))
-    _save_state(ctx, state)
+        checkpoint("api_token", "tokens")
     return {key: str(value) for key, value in saved.items()}
 
 
@@ -1080,35 +1221,31 @@ def _registry_auth(ctx: AppContext, namespace: str) -> str:
         raise AddonError("AAP registry pull secret is not valid JSON") from None
 
 
+def _github_auth_type(ctx: AppContext) -> str:
+    mode = str(ctx.env.get("PORTAL_GITHUB_AUTH_TYPE") or "app")
+    if mode not in {"app", "token"}:
+        raise AddonError("PORTAL_GITHUB_AUTH_TYPE must be app or token")
+    return mode
+
+
 def _apply_scm_secret(ctx: AppContext, namespace: str, state: Dict[str, Any]) -> None:
     if not _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
         return
-    values: Dict[str, str] = {}
-    for name in (
-        "GITHUB_TOKEN",
-        "GITHUB_APP_ID",
-        "GITHUB_APP_CLIENT_ID",
-        "GITHUB_APP_CLIENT_SECRET",
-    ):
-        if ctx.env.get(name):
-            values[name.lower().replace("_", "-")] = str(ctx.env[name])
-    private_key = ctx.env.get("GITHUB_APP_PRIVATE_KEY_PATH")
-    if private_key:
+    if _github_auth_type(ctx) == "token":
+        values = {"github-token": str(ctx.env.get("GITHUB_TOKEN") or "")}
+    else:
+        values = {
+            name.lower().replace("_", "-"): str(ctx.env.get(name) or "")
+            for name in ("GITHUB_APP_ID", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET")
+        }
+        private_key = ctx.env.get("GITHUB_APP_PRIVATE_KEY_PATH")
+        if not private_key:
+            raise AddonError("GitHub integration credentials are incomplete")
         try:
             values["github-app-private-key"] = Path(private_key).read_text(encoding="utf-8")
-        except OSError as exc:
-            raise AddonError("could not read the GitHub App private key", hint=str(exc)) from exc
-    required = (
-        (
-            "github-app-id",
-            "github-app-client-id",
-            "github-app-client-secret",
-            "github-app-private-key",
-        )
-        if str(ctx.env.get("PORTAL_GITHUB_AUTH_TYPE") or "app") == "app"
-        else ("github-token",)
-    )
-    if any(not values.get(key) for key in required):
+        except (OSError, UnicodeError) as exc:
+            raise AddonError("could not read the GitHub App private key") from exc
+    if not all(values.values()):
         raise AddonError("GitHub integration credentials are incomplete")
     document = _secret_document(namespace, "secrets-scm", values)
     _apply_owned_document(
@@ -1164,7 +1301,7 @@ def _portal_document(
     }
     if _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
         host = str(ctx.env.get("PORTAL_GITHUB_HOST") or "github.com")
-        auth_type = str(ctx.env.get("PORTAL_GITHUB_AUTH_TYPE") or "app")
+        auth_type = _github_auth_type(ctx)
         spec["scm"] = {
             "credentials": {"secretRef": "secrets-scm"},  # pragma: allowlist secret
             "github": {"enabled": True, "host": host, "authType": auth_type},
@@ -1244,7 +1381,6 @@ def _route_host(ctx: AppContext, url: str) -> str:
 
 
 def _wait_for_deployment(ctx: AppContext, namespace: str, *, sleep: Sleep = time.sleep) -> str:
-    name = _portal_deployment(ctx, namespace)
     result = waiting.wait_for(
         lambda _attempt: _portal_deployment(ctx, namespace),
         timeout=DEFAULT_TIMEOUT,
@@ -1257,7 +1393,7 @@ def _wait_for_deployment(ctx: AppContext, namespace: str, *, sleep: Sleep = time
             "Automation Portal deployment was not created",
             hint=f"kubectl get deployment -n {namespace}",
         )
-    return str(result.value or name)
+    return str(result.value)
 
 
 def _portal_deployment(ctx: AppContext, namespace: str) -> str:
@@ -1268,18 +1404,29 @@ def _portal_deployment(ctx: AppContext, namespace: str) -> str:
         items = json.loads(result.stdout or "{}").get("items", [])
     except json.JSONDecodeError:
         return ""
+    matches = [item["metadata"]["name"] for item in items if _matches_deployment(ctx, item)]
+    if len(matches) > 1:
+        raise AddonError("multiple deployments match the Automation Portal")
+    return str(matches[0]) if matches else ""
+
+
+def _matches_deployment(ctx: AppContext, item: Mapping[str, Any]) -> bool:
+    metadata = item.get("metadata") or {}
     expected = f"backstage-{_portal_name(ctx)}"
-    for item in items:
-        metadata = item.get("metadata") or {}
-        labels = metadata.get("labels") or {}
-        name = str(metadata.get("name") or "")
-        if labels.get("rhdh.redhat.com/app", "").startswith(expected) or name == expected:
-            return name
-    return (
-        expected
-        if any((item.get("metadata") or {}).get("name") == expected for item in items)
-        else ""
-    )
+    name = metadata.get("name")
+    label = (metadata.get("labels") or {}).get("rhdh.redhat.com/app")
+    owners = metadata.get("ownerReferences") or []
+    if owners and not any(
+        ref.get("kind") == "Backstage"
+        and ref.get("name") in {_portal_name(ctx), f"{_portal_name(ctx)}-backstage"}
+        for ref in owners
+    ):
+        return False
+    return name in {expected, f"{expected}-backstage"} and label in {
+        None,
+        expected,
+        f"{expected}-backstage",
+    }
 
 
 def _patch_router_host_alias(
@@ -1304,7 +1451,11 @@ def _patch_router_host_alias(
         ctx.console.warn("OpenShift router Service IP not found; skipping the AAP route host alias")
         return
     current = kube.read_object(ctx, "deployment", deployment, namespace=namespace)
-    if current is None:
+    if (
+        current is None
+        or not _matches_deployment(ctx, current)
+        or not current["metadata"].get("resourceVersion")
+    ):
         raise AddonError("could not inspect the portal deployment before patching host aliases")
     aliases = (((current.get("spec") or {}).get("template") or {}).get("spec") or {}).get(
         "hostAliases"
@@ -1336,7 +1487,12 @@ def _patch_router_host_alias(
             namespace,
             "--type=merge",
             "-p",
-            json.dumps({"spec": {"template": {"spec": {"hostAliases": desired}}}}),
+            json.dumps(
+                {
+                    "metadata": {"resourceVersion": current["metadata"]["resourceVersion"]},
+                    "spec": {"template": {"spec": {"hostAliases": desired}}},
+                }
+            ),
         ]
     )
     if not patched.ok:
@@ -1375,7 +1531,9 @@ def _wait_for_portal(ctx: AppContext, namespace: str, *, sleep: Sleep = time.sle
         phase = str(status.get("phase") or "")
         if phase.lower() == "failed":
             raise waiting.Aborted("portal reconciliation failed", value=portal)
-        return phase.lower() in {"running", "ready"}
+        return phase.lower() in {"running", "ready"} and bool(
+            portal and _route(ctx, namespace, portal)
+        )
 
     result = waiting.wait_for(
         running,
@@ -1392,69 +1550,51 @@ def _wait_for_portal(ctx: AppContext, namespace: str, *, sleep: Sleep = time.sle
 
 
 def _configure_rhdh_subscription(
-    ctx: AppContext,
-    source_namespace: str,
-    state: Dict[str, Any],
-    *,
-    sleep: Sleep = time.sleep,
+    ctx: AppContext, source_namespace: str, state: Dict[str, Any], *, channel: str
 ) -> None:
-    def found(_attempt: int) -> bool:
-        return (
-            kube.read_object(ctx, "subscription", RHDH_SUBSCRIPTION, namespace=RHDH_NAMESPACE)
-            is not None
-        )
-
-    result = waiting.wait_for(
-        found,
-        timeout=120,
-        interval=2,
-        description="RHDH Operator Subscription",
-        sleep=sleep,
+    # The operator otherwise creates this in a shared namespace. A name and
+    # creation time cannot establish which installation owns that object.
+    key = _resource_key("subscription", RHDH_SUBSCRIPTION, RHDH_NAMESPACE)
+    entry = state["resources"][key]
+    if not entry["created"]:
+        raise AddonError("refusing to claim an existing shared RHDH Subscription")
+    current = kube.read_object(ctx, "subscription", RHDH_SUBSCRIPTION, namespace=RHDH_NAMESPACE)
+    if current is not None:
+        if not entry["uid"] or entry["uid"] != _uid(current) or not _is_owned(current):
+            raise AddonError("refusing to claim an unowned shared RHDH Subscription")
+        return
+    document = {
+        "apiVersion": "operators.coreos.com/v1alpha1",
+        "kind": "Subscription",
+        "metadata": {
+            "name": RHDH_SUBSCRIPTION,
+            "namespace": RHDH_NAMESPACE,
+            "labels": {OWNER_LABEL: OWNER},
+        },
+        "spec": {
+            "name": RHDH_SUBSCRIPTION,
+            "channel": channel,
+            "installPlanApproval": "Automatic",
+            "source": _operator_source(ctx),
+            "sourceNamespace": (
+                "openshift-marketplace"
+                if source_namespace == "openshift-marketplace"
+                else RHDH_NAMESPACE
+            ),
+        },
+    }
+    result = ctx.runner.run(
+        ["kubectl", "create", "-f", "-", "-o", "json"], input=json.dumps(document)
     )
     if not result.ok:
         raise AddonError(
-            "RHDH Operator Subscription was not created",
-            hint=f"kubectl get subscription -n {RHDH_NAMESPACE}",
+            "could not create the shared RHDH Subscription", hint=kube.output_of(result)
         )
-    target_source_namespace = (
-        "openshift-marketplace" if source_namespace == "openshift-marketplace" else RHDH_NAMESPACE
-    )
-    if target_source_namespace == RHDH_NAMESPACE:
-        _copy_catalog_source(ctx, source_namespace, RHDH_NAMESPACE, state)
-    _guard_resource(
-        ctx,
-        state,
-        "subscription",
-        RHDH_SUBSCRIPTION,
-        RHDH_NAMESPACE,
-        adopt=True,
-        delete=True,
-    )
-    patched = ctx.runner.run(
-        [
-            "kubectl",
-            "patch",
-            "subscription",
-            RHDH_SUBSCRIPTION,
-            "-n",
-            RHDH_NAMESPACE,
-            "--type=merge",
-            "-p",
-            json.dumps(
-                {
-                    "spec": {
-                        "source": _operator_source(ctx),
-                        "sourceNamespace": target_source_namespace,
-                    }
-                }
-            ),
-        ]
-    )
-    if not patched.ok:
-        raise AddonError(
-            "could not configure the RHDH Operator catalog", hint=kube.output_of(patched)
-        )
-    _record_resource(ctx, state, "subscription", RHDH_SUBSCRIPTION, RHDH_NAMESPACE)
+    uid = _uid(json.loads(result.stdout))
+    if not uid:
+        raise AddonError("missing UID for the new RHDH Subscription")
+    entry.update(uid=uid, managed=True)
+    _save_state(ctx, state)
 
 
 def _patch_oauth_redirect(
@@ -1485,7 +1625,10 @@ def _bool_env(ctx: AppContext, name: str, default: bool) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _route(ctx: AppContext, namespace: str) -> str:
+def _route(ctx: AppContext, namespace: str, portal: Mapping[str, Any]) -> str:
+    expected = portal.get("spec", {}).get("deployment", {}).get("route", {}).get("host")
+    if not expected:
+        return ""
     result = ctx.runner.run(["kubectl", "get", "route", "-n", namespace, "-o", "json"])
     if not result.ok:
         return ""
@@ -1493,14 +1636,12 @@ def _route(ctx: AppContext, namespace: str) -> str:
         items = json.loads(result.stdout or "{}").get("items", [])
     except json.JSONDecodeError:
         return ""
-    expected = _portal_name(ctx)
-    for item in items:
-        host = str((item.get("spec") or {}).get("host") or "")
-        if "." in host and host == f"automation-portal.{host.split('.', 1)[1]}":
-            return host
-        if expected in str((item.get("metadata") or {}).get("name") or ""):
-            return host
-    return ""
+    matches = [item for item in items if (item.get("spec") or {}).get("host") == expected]
+    if len(matches) != 1:
+        return ""
+    service = matches[0]["spec"].get("to", {}).get("name")
+    target = f"backstage-{_portal_name(ctx)}"
+    return str(expected) if service in {target, f"{target}-backstage"} else ""
 
 
 def _remember(ctx: AppContext) -> None:
