@@ -63,7 +63,9 @@ for the installed lab with `aap-demo enable keycloak --oidc all`. Choose
 `aap` or `ao` in place of `all` to select one consumer. Add `--apply` to
 save the changes. Review the [lab group mappings](../../addons/keycloak/README.md)
 before adding `--map-groups`. This grants AAP superuser access to
-`aap-admins` when Gateway is selected.
+`aap-admins` when Gateway is selected. On local CRC, apply also configures
+[issuer DNS and CA trust](../../addons/keycloak/README.md#sign-in-on-local-crc)
+and verifies discovery from each selected consumer.
 
 ## Commands provided by the older CLI
 
