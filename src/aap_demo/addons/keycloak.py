@@ -147,6 +147,14 @@ class KeycloakAddon:
             or labels.get("app.kubernetes.io/part-of") != PART_OF
         ):
             raise AddonError("refusing to delete unowned namespace aap-demo-keycloak")
+        from aap_demo.addons import keycloak_crc
+
+        annotations = document.get("metadata", {}).get("annotations", {})
+        host = annotations.get(keycloak_crc.OWNER, "")
+        if keycloak_crc.local(ctx, host):
+            if annotations.get(keycloak_crc.OWNER + "-ao") == host:
+                keycloak_crc.ao_trust(ctx, host, "", remove=True)
+            keycloak_crc.dns(ctx, host, remove=True)
         result = ctx.runner.run(["kubectl", "delete", "namespace", NAMESPACE, "--ignore-not-found"])
         if not result.ok:
             raise AddonError(

@@ -84,22 +84,40 @@ AO reads groups from `groups[*]`. A new provider allows all authenticated
 users unless you select `--map-groups`, which restricts access to mapped groups.
 AO-to-AAP job execution must continue using a separate AAP API key/PAT.
 
-Configuration verifies TLS by default. Set `KEYCLOAK_CA_FILE` if the ingress CA
-is not at the default aap-demo path. When applying AAP configuration with a CA
-file available, the add-on merges it into the configured AAP CA bundle (or
-`bundle-ca-secret` for a new bundle), links that
-secret through `spec.bundle_cacert_secret`, and waits for the Gateway rollout.
-This makes Gateway trust the local Keycloak route while keeping certificate
-verification enabled. The AAP CA bundle is shared across AAP services, so an
-existing bundle is preserved and extended. The command waits for the Gateway
-Deployment to reference the CA Secret before checking the rollout.
+### Sign in on local CRC
 
-Both consumers must be able to resolve the Keycloak route from inside their
-pods. On local MicroShift, a route that resolves to `127.0.0.1` inside a pod
-points back at that pod. Check the cluster DNS rewrite for the route domain
-if sign-in fails. The AO backend also needs to trust the Keycloak issuer’s
-CA. `KEYCLOAK_CA_FILE` configures the CLI and Gateway. It does not change
-the AO backend’s trust store.
+With AAP and AO running, deploy the lab and preview the changes before applying.
+The example enables group mappings, including the Gateway superuser grant.
+
+```bash
+aap-demo enable keycloak
+aap-demo enable keycloak --oidc all --map-groups
+aap-demo enable keycloak --oidc all --map-groups --apply
+```
+
+For the default Keycloak route on local CRC, the CLI reads the cluster
+ingress CA automatically. Use `KEYCLOAK_CA_FILE` to supply a different PEM
+bundle. Preview shows the CA source and leaves the cluster unchanged.
+
+On apply, the command adds a CoreDNS rule for the exact Keycloak hostname
+if the cluster route rewrite is missing. This directs pods to the ingress
+router instead of their own loopback address. It then configures the
+selected consumers.
+
+- **Gateway** uses the AAP operator’s shared CA bundle. The command appends
+  missing certificates, links the Secret through `spec.bundle_cacert_secret`
+  and waits for Gateway to mount it and finish rolling out. This can restart
+  other AAP services that use the same bundle.
+- **AO** uses an init container with the backend image. It combines the
+  image’s system and Python roots with the issuer CA in a pod-local volume.
+  The backend mounts the bundle read-only. Conflicting custom trust
+  settings stop the operation.
+
+The command checks the issuer’s HTTPS discovery document from each selected
+pod. It needs permission to update the relevant resources and run
+`kubectl exec`. If the DNS operator replaces the rule, the CA rotates, or an
+operator resets the AO deployment, repeat the apply command. For other
+clusters and custom routes, configure DNS and AO trust separately.
 
 On a repeat `--map-groups --apply`, the command sends the saved
 `ao-client-secret` again because AO omits it when reading the provider.
@@ -118,9 +136,10 @@ Organization Admin/Member in `AAP Demo`. This role profile is for local testing.
 
 ## Cleanup
 
-`aap-demo disable keycloak` deletes only the Kubernetes namespace. Local credentials
-remain so a later reinstall can reproduce the same realm data. Remove that directory
-only when its test credentials are no longer needed.
+`aap-demo disable keycloak` removes the lab namespace and the local DNS rule
+and AO trust mount that this add-on installed. It keeps the shared AAP CA
+bundle and local credentials. Keep the credential directory if you plan to
+reinstall the same realm.
 
 Disabling the lab leaves consumer settings and group mappings in place.
 Remove them in Gateway and AO if you no longer need them.

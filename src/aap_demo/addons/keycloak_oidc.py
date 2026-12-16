@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
-from aap_demo.addons import keycloak
+from aap_demo.addons import keycloak, keycloak_crc
 from aap_demo.addons.ao.api import MAX_PAGES, AoClient, Http, Response
 from aap_demo.addons.common import kube
 from aap_demo.cluster import ingress_ca
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.core.output import render
+from aap_demo.core.waiting import wait_for
 
 
 class GroupMap(NamedTuple):
@@ -207,17 +208,32 @@ def _aap(
     issuer: str,
     host: str,
     key: str,
-    ca: str,
     maps: bool,
 ) -> None:
     name = ctx.env.get("KEYCLOAK_AAP_AUTHENTICATOR_NAME", "Keycloak lab")
     password = _password(ctx, "aap-admin-password", ctx.namespace)
     admin_password = _value(state, "admin-password")
     secret = _value(state, "aap-client-secret")
-    if ca:
-        _trust_gateway(ctx, ca)
     base = f"https://{host}/api/gateway/v1/"
     auth = {"Authorization": "Basic " + base64.b64encode(("admin:" + password).encode()).decode()}
+
+    def read_page(page: str, endpoint: str) -> dict:
+        # The ingress route can return 503 briefly after the Gateway rollout.
+        # Only retry idempotent reads. Never replay a create or update.
+        def available(_attempt: int) -> Response | None:
+            result = http.call("GET", page, headers=auth)
+            return None if result.status == 503 else result
+
+        result = wait_for(available, timeout=60, interval=3)
+        if not result.ok:
+            raise AddonError(
+                "Gateway route still unavailable (HTTP 503).",
+                hint="Check the Gateway rollout and retry.",
+            )
+        response = checked(result.value, "Looking up " + endpoint)
+        if not isinstance(response, dict):
+            raise AddonError(f"Invalid Gateway list response for {endpoint}.")
+        return response
 
     def upsert(endpoint: str, payload: dict, query: dict) -> dict:
         url = base + endpoint + "/"
@@ -228,9 +244,7 @@ def _aap(
             if urlsplit(page).netloc != host or not page.startswith(base) or page in visited:
                 raise AddonError("Invalid Gateway pagination URL.")
             visited.add(page)
-            response = checked(http.call("GET", page, headers=auth), "Looking up " + endpoint)
-            if not isinstance(response, dict):
-                raise AddonError(f"Invalid Gateway list response for {endpoint}.")
+            response = read_page(page, endpoint)
             records = response.get("results", response.get(endpoint))
             if not isinstance(records, list) or any(
                 not isinstance(x, dict) or "name" not in x or "id" not in x for x in records
@@ -428,7 +442,8 @@ def _ao(
 
 def configure(ctx: AppContext, args: argparse.Namespace) -> int:
     ns = keycloak.NAMESPACE
-    labels = (kube.read_object(ctx, "namespace", ns) or {}).get("metadata", {}).get("labels", {})
+    metadata = (kube.read_object(ctx, "namespace", ns) or {}).get("metadata", {})
+    labels = metadata.get("labels", {})
     if (
         labels.get("app.kubernetes.io/managed-by") != keycloak.OWNER
         or labels.get("app.kubernetes.io/part-of") != keycloak.PART_OF
@@ -438,11 +453,16 @@ def configure(ctx: AppContext, args: argparse.Namespace) -> int:
             hint="Run aap-demo enable keycloak first.",
         )
     state = ctx.paths.addon_dir("keycloak")
-    issuer = f"https://{_host(ctx, 'keycloak', ns)}/realms/{keycloak.REALM}"
+    host = _host(ctx, "keycloak", ns)
+    issuer = f"https://{host}/realms/{keycloak.REALM}"
+    local = keycloak_crc.local(ctx, host)
     configured = ctx.env.get("KEYCLOAK_CA_FILE")
     path = Path(configured) if configured else ctx.paths.ingress_ca
     try:
-        ca = path.read_text(encoding="utf-8") if configured or path.exists() else ""
+        if local and not configured:
+            ca = keycloak_crc.router_ca(ctx)
+        else:
+            ca = path.read_text(encoding="utf-8") if configured or path.exists() else ""
         if configured and not ca:
             raise ValueError("empty CA file")
         tls = ssl.create_default_context()
@@ -469,8 +489,35 @@ def configure(ctx: AppContext, args: argparse.Namespace) -> int:
         _value(state, "aap-client-secret")
         _value(state, "admin-password")
     if args.apply:
+        if local:
+            # Record cleanup scope before the first write, including partial installs.
+            markers = {keycloak_crc.OWNER: host}
+            if ao:
+                markers[keycloak_crc.OWNER + "-ao"] = host
+            existing = metadata.get("annotations", {})
+            if any(existing.get(k) != v for k, v in markers.items()):
+                kube.run_or_raise(
+                    ctx,
+                    [
+                        "kubectl",
+                        "annotate",
+                        "namespace",
+                        ns,
+                        *(f"{k}={v}" for k, v in markers.items()),
+                        "--overwrite",
+                    ],
+                    message="Could not record Keycloak cleanup scope",
+                )
+            keycloak_crc.dns(ctx, host)
+            if ao:
+                keycloak_crc.ao_trust(ctx, host, ca)
+                keycloak_crc.verify(ctx, issuer, ao=True)
         if aap:
-            _aap(ctx, http, state, issuer, aap, key, ca, args.map_groups)
+            if ca:
+                _trust_gateway(ctx, ca)
+            if local:
+                keycloak_crc.verify(ctx, issuer, ao=False)
+            _aap(ctx, http, state, issuer, aap, key, args.map_groups)
         if ao:
             _ao(ctx, http, state, issuer, ao, redirect, args.map_groups)
     report = {
@@ -480,7 +527,8 @@ def configure(ctx: AppContext, args: argparse.Namespace) -> int:
         "ao": ao,
         "group_mapping": list(GROUPS) if args.map_groups else [],
         "gateway_superuser_group": "aap-admins" if aap and args.map_groups else "",
-        "gateway_ca_bundle": str(path) if aap and ca else "",
+        "gateway_ca_bundle": str(path) if aap and ca and not local else "",
+        "local_issuer_ca": (str(path) if configured else "CRC ingress CA") if local else "",
     }
     render(
         ctx.console,

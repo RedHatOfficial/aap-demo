@@ -342,3 +342,56 @@ def test_pagination_limit_stops_before_creating_duplicates(lab, monkeypatch, tar
     with pytest.raises(AddonError, match="more than 2 pages"):
         enable(lab, target, "--apply")
     assert len(set(pages)) == 2
+
+
+@pytest.mark.parametrize("target", ["all", "aap", "ao"])
+def test_crc_preview_and_apply_are_scoped(lab, monkeypatch, target):
+    host = "keycloak.apps.127.0.0.1.nip.io"
+    routes = {"keycloak": host, "aap": "gateway.test", "": "ao.test"}
+    monkeypatch.setattr(keycloak, "_route", lambda ctx, name, ns: routes[name])
+    lab.runner.ok("kubectl config view", "https://localhost:6443")
+    lab.runner.ok("kubectl annotate namespace")
+    ca = (Path(__file__).resolve().parents[1] / "fixtures/certs/new-ca.crt").read_text()
+    monkeypatch.setattr(kc.keycloak_crc, "router_ca", lambda ctx: ca)
+    monkeypatch.setattr(Http, "call", lambda *a: Response(200, {"public_key": "fixture"}))
+    actions = []
+    for module, names in [
+        (kc.keycloak_crc, ["dns", "ao_trust", "verify"]),
+        (kc, ["_trust_gateway", "_aap", "_ao"]),
+    ]:
+        for name in names:
+            monkeypatch.setattr(
+                module, name, lambda *a, _name=name, **kw: actions.append((_name, kw))
+            )
+    assert enable(lab, target) == 0
+    assert not actions and not lab.runner.called("kubectl annotate")
+    assert "CRC ingress CA" in lab.console.stdout
+    assert enable(lab, target, "--apply") == 0
+    assert lab.runner.called("kubectl annotate")
+    assert actions[0] == ("dns", {})
+    for name in ("_trust_gateway", "_aap"):
+        assert ((name, {}) in actions) == (target != "ao")
+    for name in ("ao_trust", "_ao"):
+        assert ((name, {}) in actions) == (target != "aap")
+    assert (("verify", {"ao": True}) in actions) == (target != "aap")
+    assert (("verify", {"ao": False}) in actions) == (target != "ao")
+
+
+def test_gateway_retries_only_transient_reads(lab, monkeypatch):
+    calls = []
+    monkeypatch.setattr(kc, "_password", lambda *args: "fixture")
+    wait = kc.wait_for
+    monkeypatch.setattr(kc, "wait_for", lambda *a, **kw: wait(*a, **kw, sleep=lambda _: None))
+
+    def request(self, method, url, **kwargs):
+        if url.endswith("/aap-lab"):
+            return Response(200, {"public_key": "fixture"})
+        calls.append(method)
+        if len(calls) == 2:
+            return Response(200, {"results": []})
+        return Response(503, {})
+
+    monkeypatch.setattr(Http, "call", request)
+    with pytest.raises(AddonError, match="Saving authenticators failed"):
+        enable(lab, "aap", "--apply")
+    assert calls == ["GET", "GET", "POST"]

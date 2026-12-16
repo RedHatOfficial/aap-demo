@@ -102,12 +102,20 @@ def render_corefile(route_domain: str) -> str:
     return _COREFILE_TEMPLATE.format(rewrites="\n".join(stanzas))
 
 
+def _without_keycloak(corefile: str) -> str:
+    # A single issuer rule does not cover the full route zone.
+    return "\n".join(
+        line for line in corefile.splitlines() if not line.endswith("# aap-demo-keycloak")
+    )
+
+
 def rewrite_covers(corefile: str, route_domain: str) -> bool:
     """Ports ``configure_coredns``'s early-return test.
 
     A Corefile that rewrites only the cluster domain is not done: nip.io routes
     still need their own rule, unless the cluster domain *is* that nip.io name.
     """
+    corefile = _without_keycloak(corefile)
     if ROUTER_TARGET not in corefile:
         return False
     if route_domain == NIPIO_ROUTE_DOMAIN:
@@ -206,7 +214,7 @@ def needs_configuration(corefile: str) -> bool:
     into it — and an empty Corefile means "no DNS ConfigMap to judge", which
     bash returns from before either test.
     """
-    if ROUTER_TARGET in corefile:
+    if ROUTER_TARGET in _without_keycloak(corefile):
         return "baseDomain:" in corefile
     return True
 
