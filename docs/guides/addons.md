@@ -174,6 +174,11 @@ aap-demo enable ao
 AO needs the `mcp-server` add-on, the MCP server for AAP, and `enable ao` installs it first when it is
 missing.
 
+If a fresh install stopped because the operator could not find
+`automation-orchestrator-execution-plane-database`, update aap-demo and run `aap-demo enable ao`
+again. The installer creates the missing `execution_plane` database and Secret with the existing
+PostgreSQL credentials. Leave off `--force` to keep your data.
+
 AO links its workflows to the product demos' job templates when it installs. When no product demos are
 enabled, `enable ao` says so and carries on. Enable them and run `aap-demo enable ao` again to link them later.
 

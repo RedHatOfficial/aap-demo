@@ -18,12 +18,13 @@ Placeholders (`__NAMESPACE__`, `__OPERATOR_CHANNEL__`, etc.) are substituted by 
 
 ## Not checked in (by design)
 
-Database **Secrets are not committed**. `deploy.sh` creates them at install time and reuses the
+Database **Secrets are not committed**. The installers create them at install time and reuse the
 PostgreSQL password on a re-run.
 
 | Secret | Purpose |
 |--------|---------|
 | `orchestrator-postgres-secret` | PostgreSQL user and backend DB connection (`kubernetes.io/basic-auth`) |
+| `automation-orchestrator-execution-plane-database` | Execution-plane DB connection (operator default when `spec.postgres.executionPlaneDatabase` is omitted) |
 | `temporal-postgres-secret` | Temporal DB connection |
 | `temporal-visibility-postgres-secret` | Temporal visibility DB connection |
 | `orchestrator-postgres-ca` | The service-ca CA, for the CR's `caCertSecretRef` and `sslMode: verify-ca` |
