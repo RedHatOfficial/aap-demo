@@ -262,12 +262,30 @@ def _secret_runner(stored: Dict[str, str], *, pvc: bool = False) -> FakeRunner:
 
 def test_database_secrets_reuse_the_existing_password(app_ctx) -> None:
     encoded = base64.b64encode(b"kept-password").decode()
-    app_ctx.runner = _secret_runner({"orchestrator-postgres-secret": encoded})
+    app_ctx.runner = _secret_runner({"orchestrator-postgres-secret": encoded}, pvc=True)
     postgres.ensure_database_secrets(app_ctx)
     applied = json.loads(app_ctx.runner.calls[-1].input or "{}")
-    passwords = {item["stringData"]["password"] for item in applied["items"]}
-    assert passwords == {"kept-password"}
-    assert {item["metadata"]["name"] for item in applied["items"]} == set(postgres.DATABASE_SECRETS)
+    secrets = {item["metadata"]["name"]: item["stringData"] for item in applied["items"]}
+    assert set(secrets) == set(postgres.DATABASE_SECRETS)
+    assert {data["password"] for data in secrets.values()} == {"kept-password"}
+    connection = secrets["automation-orchestrator-execution-plane-database"]
+    assert connection == {**secrets["orchestrator-postgres-secret"], "database": "execution_plane"}
+
+
+def test_execution_plane_database_is_created_once_on_retry(app_ctx, monkeypatch) -> None:
+    existing = {"orchestrator", "temporal", "temporal_visibility"}
+    monkeypatch.setattr(postgres, "database_exists", lambda ctx, name: name in existing)
+
+    def create(args):
+        existing.add("execution_plane")
+        return _ok()
+
+    app_ctx.runner = FakeRunner().register("kubectl exec", create)
+    postgres.ensure_databases(app_ctx)
+    postgres.ensure_databases(app_ctx)
+    assert [call.argv[-1] for call in app_ctx.runner.calls] == [
+        'CREATE DATABASE "execution_plane" OWNER orchestrator'
+    ]
 
 
 def test_database_secrets_generate_one_password_for_a_new_install(app_ctx) -> None:
