@@ -11,7 +11,7 @@ from __future__ import annotations
 import platform
 import shutil
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Dict, Optional, Sequence
 
 import aap_demo
 from aap_demo.addons.base import AddonKind
@@ -33,6 +33,8 @@ PUBLIC_SHELL_ADDONS: tuple = (
     "ao",
     "mcp-server",
 )
+
+Prepare = Callable[[AppContext], Dict[str, str]]
 
 _INSTALLER_TOOLS = ("bash", "curl", "jq")
 _DELETE_TOOLS = ("bash",)
@@ -100,12 +102,14 @@ class ShellAddon:
         required_tools: Sequence[str] = _INSTALLER_TOOLS,
         delete_tools: Sequence[str] = _DELETE_TOOLS,
         state_dir_env: Optional[str] = None,
+        prepare: Optional[Prepare] = None,
     ) -> None:
         self.name = name
         self.public = name in PUBLIC_SHELL_ADDONS
         self.required_tools = tuple(required_tools)
         self.delete_tools = tuple(delete_tools)
         self.state_dir_env = state_dir_env
+        self.prepare = prepare
 
     def enable(self, ctx: AppContext, args: object) -> int:
         extra = getattr(args, "addon_args", None) or []
@@ -127,7 +131,9 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
     if not deploy.is_file():
         raise AddonError(f"addon {name!r} has no deploy.sh")
 
+    extra_env = addon.prepare(ctx) if addon.prepare is not None and not delete else {}
     env = ctx.kube_env()
+    env.update(extra_env)
     env["NAMESPACE"] = ctx.namespace
     # The global --force reaches installers the way the bash command passed it.
     if ctx.force:
