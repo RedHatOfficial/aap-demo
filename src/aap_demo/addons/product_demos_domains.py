@@ -192,6 +192,8 @@ class ProductDemoDomainAddon:
         self.public = domain.public
 
     def enable(self, ctx: AppContext, args: object) -> int:
+        from aap_demo.addons.product_demos_wiring import wire_credentials
+
         client = ensure_base(ctx)
         install_domain(ctx, client, self.domain)
         enabled = enabled_names(ctx)
@@ -199,6 +201,7 @@ class ProductDemoDomainAddon:
             if name not in enabled:
                 enabled.append(name)
         set_enabled_names(ctx, enabled, save=True)
+        wire_credentials(ctx, client)
         ctx.console.note(f"Log into AAP at https://{client.route} and open '{APD_ORGANIZATION}'.")
         for step in self.domain.next_steps:
             ctx.console.note(step.format(api_host=self.domain.openshift_api_host))

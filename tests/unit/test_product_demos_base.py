@@ -131,6 +131,7 @@ def base_context(app_ctx, fake_runner, monkeypatch):
 def test_base_creates_resources_syncs_overlays_launches_and_waits(base_context, fake_apd_api):
     api = fake_apd_api
     assert base.ensure_base(base_context) is api
+    assert not any("Ansible+Product+Demos+%28APD%29" in call[2] for call in api.calls)
     assert not base_context.config.get("addons.enabled")
 
     cred_type = api.resources["/credential_types/"][0]
@@ -394,6 +395,7 @@ def test_base_failed_job_keeps_enable_unrecorded(base_context, fake_apd_api):
         base.ProductDemosBaseAddon().enable(base_context, argparse.Namespace())
 
     assert "/#/jobs/playbook/99/output" in exc.value.hint
+    assert not any("Ansible+Product+Demos+%28APD%29" in call[2] for call in fake_apd_api.calls)
     assert fake_apd_api.password not in str(exc.value) + exc.value.hint
     assert not base_context.config.get("addons.enabled")
 

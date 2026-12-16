@@ -545,11 +545,14 @@ class ProductDemosBaseAddon:
     needs_cluster = True
 
     def enable(self, ctx: AppContext, args: object) -> int:
+        from aap_demo.addons.product_demos_wiring import wire_credentials
+
         client = ensure_base(ctx)
         enabled = enabled_names(ctx)
         if self.name not in enabled:
             enabled.append(self.name)
         set_enabled_names(ctx, enabled, save=True)
+        wire_credentials(ctx, client)
         ctx.console.success("Product Demos base enabled")
         ctx.console.note(
             "Install all domains with aap-demo enable product-demos, or install one domain "

@@ -10,6 +10,8 @@ from aap_demo.addons import product_demos_base as base
 from aap_demo.addons import product_demos_domains as domains
 from aap_demo.core.errors import AddonError
 
+APD_ORG_PATH = "/organizations/?name=Ansible+Product+Demos+%28APD%29"
+
 
 @pytest.fixture
 def domain_api(app_ctx, monkeypatch):
@@ -72,7 +74,16 @@ def test_domain_creates_launches_and_waits(
             assert not app_ctx.config.get("addons.enabled")
         return call(api, method, path, body)
 
+    list_all = domain_api.list_all
+
+    def check_wiring_state(api, path):
+        if path == APD_ORG_PATH:
+            assert app_ctx.config.get("addons.enabled") == [addon.name, "product-demos-base"]
+            assert app_ctx.paths.config_file.exists()
+        return list_all(api, path)
+
     monkeypatch.setattr(domain_api, "call", check_state)
+    monkeypatch.setattr(domain_api, "list_all", check_wiring_state)
     assert addon.enable(app_ctx, argparse.Namespace()) == 0
 
     template = domain_api.resources["/job_templates/"][0]
@@ -95,6 +106,7 @@ def test_domain_creates_launches_and_waits(
     assert ("controller", "POST", f"{path}launch/", None) in domain_api.writes
     assert domain_api.calls.count(("controller", "GET", "/jobs/99/", None)) == 2
     assert app_ctx.config.get("addons.enabled") == [addon.name, "product-demos-base"]
+    assert domain_api.calls[-1] == ("controller", "GET", APD_ORG_PATH, None)
     assert "https://aap.example.test" in app_ctx.console.stdout
     assert "Ansible Product Demos (APD)" in app_ctx.console.stdout
     for step in next_steps:
@@ -139,9 +151,10 @@ def test_domain_adopts_only_the_default_org_and_honors_overrides(app_ctx, domain
     assert extra_vars["apd_ee_image"] == "registry.example.test/apd-ee:v1"
     assert ("controller", "POST", "/job_templates/51/credentials/", {"id": 33}) in domain_api.writes
     assert ("controller", "POST", "/job_templates/51/launch/", None) in domain_api.writes
-    assert domain_api.calls[-2:] == [
+    assert domain_api.calls[-3:] == [
         ("controller", "GET", "/jobs/99/", None),
         ("controller", "DELETE", "/job_templates/52/", None),
+        ("controller", "GET", APD_ORG_PATH, None),
     ]
     assert app_ctx.config.get("addons.enabled") == [
         "unrelated",
@@ -177,5 +190,6 @@ def test_failed_install_preserves_state_and_keeps_a_retry_path(
     assert "aap-demo enable product-demo-windows" in ex.value.hint
     assert domain_api.password not in str(ex.value) + app_ctx.console.stdout
     assert "Add Windows hosts" not in app_ctx.console.stdout
+    assert not any(call[2] == APD_ORG_PATH for call in domain_api.calls)
     if failure == "timeout":
         assert domain_api.calls.count(("controller", "GET", "/jobs/99/", None)) == 160
