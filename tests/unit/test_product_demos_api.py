@@ -152,12 +152,12 @@ def test_list_all_refuses_cross_host_next_link():
 
 
 def test_list_all_error_omits_secret_in_same_origin_next_path():
-    secret = "test-secret-token"
+    sentinel = "test-secret-token"
     http = FakeHttp(
         [
             Response(
                 200,
-                {"results": [], "next": f"https://aap.example.test/api/controller/v2/{secret}/"},
+                {"results": [], "next": f"https://aap.example.test/api/controller/v2/{sentinel}/"},
             ),
             Response(500, {"detail": "private error"}),
         ]
@@ -169,13 +169,13 @@ def test_list_all_error_omits_secret_in_same_origin_next_path():
 
     assert "/api/controller/v2/projects/" in str(exc.value)
     assert "HTTP 500" in str(exc.value)
-    assert secret not in str(exc.value)
+    assert sentinel not in str(exc.value)
     assert "private error" not in str(exc.value)
 
 
 def test_list_all_redacts_transport_errors_on_follow_up_requests():
-    secret = "transport-secret-sentinel"
-    link = f"https://aap.example.test/api/controller/v2/{secret}/"
+    sentinel = "transport-secret-sentinel"
+    link = f"https://aap.example.test/api/controller/v2/{sentinel}/"
     urls = []
 
     def opener(request, **kwargs):
@@ -195,14 +195,14 @@ def test_list_all_redacts_transport_errors_on_follow_up_requests():
     assert urls == ["https://aap.example.test/api/controller/v2/projects/", link]
     assert exc.value.hint is None
     assert "/api/controller/v2/projects/" in str(exc.value)
-    assert secret not in str(exc.value)
+    assert sentinel not in str(exc.value)
     assert exc.value.__cause__ is None
     assert exc.value.__context__ is None
 
 
 def test_list_all_redacts_malformed_next_link_errors():
-    secret = "ipv6-secret-sentinel"
-    link = f"https://[{secret}/path"
+    sentinel = "ipv6-secret-sentinel"
+    link = f"https://[{sentinel}/path"
     http = FakeHttp([Response(200, {"results": [], "next": link})])
     client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
 
@@ -210,7 +210,7 @@ def test_list_all_redacts_malformed_next_link_errors():
         client.list_all("controller", "/projects/")
 
     assert "/api/controller/v2/projects/" in str(exc.value)
-    assert secret not in str(exc.value)
+    assert sentinel not in str(exc.value)
     assert link not in str(exc.value)
     assert len(http.calls) == 1
 

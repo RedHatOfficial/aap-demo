@@ -9,7 +9,17 @@ from typing import Optional
 from aap_demo.addons.common.gateway import aap_namespace
 from aap_demo.addons.common.kube import as_dict
 from aap_demo.addons.product_demos_api import ProductDemosClient, RequestRejected
-from aap_demo.addons.product_demos_base import _id, _job_hostname, _named_path, _org_resources
+from aap_demo.addons.product_demos_base import (
+    _id,
+    _job_hostname,
+    _named_path,
+    _org_resources,
+    _owned_token_ids,
+    _retire_tokens,
+    _revoke_new_token,
+    _stored_secret,
+    _upsert,
+)
 from aap_demo.addons.product_demos_domains import APD_ORGANIZATION, DOMAINS
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, AddonError
@@ -18,6 +28,9 @@ from aap_demo.exec import kubectl
 CREDENTIALS = "/credentials/"
 SERVICE_ACCOUNT = "apd-openshift-demo"
 BINDING = "apd-openshift-demo-admin"
+AAP_CREDENTIAL_TYPE = "Red Hat Ansible Automation Platform"
+OPENSHIFT_CREDENTIAL_TYPE = "OpenShift or Kubernetes API Bearer Token"
+CALLBACK_TOKEN_DESCRIPTION = "APD AAP callback (aap-demo)"
 
 
 def _credential(client: ProductDemosClient, org: int, name: str) -> Optional[dict]:
@@ -28,29 +41,58 @@ def _patch_inputs(client: ProductDemosClient, target: int, inputs: dict) -> None
     client.call("controller", "PATCH", f"{CREDENTIALS}{target}/", {"inputs": inputs})
 
 
+def _credential_type(client: ProductDemosClient, name: str) -> int:
+    credential_type = client.find("controller", _named_path("/credential_types/", name), name=name)
+    if credential_type is None:
+        raise AddonError(f"Could not find the {name} credential type in AAP")
+    return _id(credential_type)
+
+
 def _update_aap(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     credential = _credential(client, org, "AAP Credential")
-    if credential is None:
-        return
-    target = _id(credential)
+    if credential is not None:
+        _id(credential)
+    credential_type = _credential_type(client, AAP_CREDENTIAL_TYPE) if credential is None else None
     hostname = _job_hostname(ctx, client, aap_namespace(ctx))
-    response = client.call(
-        "gateway",
-        "POST",
-        "/tokens/",
-        {"description": "APD AAP callback (aap-demo)", "scope": "write"},
-    )
-    token = as_dict(response.body).get("token")
-    if not isinstance(token, str) or not token.strip():
-        raise AddonError("Could not get an AAP callback token")
+    token, has_token = _stored_secret(credential, "oauth_token")
+    old_tokens: set[int] = set()
+    token_response = None
+    if not has_token:
+        old_tokens = _owned_token_ids(client, CALLBACK_TOKEN_DESCRIPTION)
+        token_response = client.call(
+            "gateway",
+            "POST",
+            "/tokens/",
+            {"description": CALLBACK_TOKEN_DESCRIPTION, "scope": "write"},
+        )
+        token = as_dict(token_response.body).get("token")
+        if not isinstance(token, str) or not token.strip():
+            _revoke_new_token(ctx, client, token_response)
+            raise AddonError("Could not get an AAP callback token")
+    existing_inputs = as_dict(as_dict(credential).get("inputs"))
+    timeout = str(existing_inputs.get("request_timeout") or "").strip() or "10"
+    inputs = {"host": hostname, "verify_ssl": False, "request_timeout": timeout}
+    if token:
+        inputs["oauth_token"] = token
     try:
-        _patch_inputs(client, target, {"host": hostname, "oauth_token": token, "verify_ssl": False})
+        _upsert(
+            client,
+            CREDENTIALS,
+            credential,
+            {
+                "name": "AAP Credential",
+                "organization": org,
+                "credential_type": credential_type,
+                "inputs": inputs,
+            },
+            {"inputs": inputs},
+        )
     except RequestRejected:
-        # A timeout may follow a successful PATCH. Only revoke a known, unused new token.
-        token_id = as_dict(response.body).get("id")
-        if response.status == 201 and type(token_id) is int and token_id > 0:
-            client.call("gateway", "DELETE", f"/tokens/{token_id}/")
+        if token_response is not None:
+            _revoke_new_token(ctx, client, token_response)
         raise
+    if token_response is not None:
+        _retire_tokens(ctx, client, CALLBACK_TOKEN_DESCRIPTION, old_tokens)
 
 
 def _kubectl_output(ctx: AppContext, *args: str) -> str:
@@ -107,14 +149,11 @@ def _create_openshift_token(ctx: AppContext) -> str:
 
 def _update_openshift(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     credential = _credential(client, org, "OpenShift Credential")
-    if credential is None:
-        ctx.console.warn(
-            "OpenShift Credential was not found in the Product Demos organization. "
-            "Check Credentials in AAP before running OpenShift demos."
-        )
-        return
-
-    target = _id(credential)
+    if credential is not None:
+        _id(credential)
+    credential_type = (
+        _credential_type(client, OPENSHIFT_CREDENTIAL_TYPE) if credential is None else None
+    )
     host = ctx.env.get("OPENSHIFT_API_HOST") or DOMAINS["openshift"].openshift_api_host
     token = (ctx.env.get("OPENSHIFT_BEARER_TOKEN") or "").strip()
     if not token:
@@ -133,7 +172,19 @@ def _update_openshift(ctx: AppContext, client: ProductDemosClient, org: int) -> 
         token = _create_openshift_token(ctx)
     if not token:
         raise AddonError("Could not get an OpenShift bearer token")
-    _patch_inputs(client, target, {"host": host, "bearer_token": token, "verify_ssl": False})
+    inputs = {"host": host, "bearer_token": token, "verify_ssl": False}
+    _upsert(
+        client,
+        CREDENTIALS,
+        credential,
+        {
+            "name": "OpenShift Credential",
+            "organization": org,
+            "credential_type": credential_type,
+            "inputs": inputs,
+        },
+        {"inputs": inputs},
+    )
 
 
 def _galaxy_token(ctx: AppContext) -> str:

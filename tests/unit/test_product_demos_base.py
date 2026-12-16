@@ -9,13 +9,16 @@ import yaml
 
 from aap_demo.addons import product_demos_base as base
 from aap_demo.addons.ao.api import Response
+from aap_demo.addons.product_demos_api import RequestRejected
 from aap_demo.core.errors import AddonError
+
+ADMIN_SENTINEL = "private-admin-password"
 
 
 class FakeProductDemosClient:
     route = "aap.example.test"
     username = "admin"
-    password = "private-admin-password"
+    password = ADMIN_SENTINEL
 
     def __init__(self):
         self.calls = []
@@ -208,6 +211,50 @@ def test_base_creates_resources_syncs_overlays_launches_and_waits(base_context, 
     assert overlays[0].argv[7:10] == ("awx-manage", "shell", "-c")
     assert api.password not in str(base_context.runner.calls)
     assert "private-installer-token" not in base_context.console.stdout
+
+
+def test_installer_reuses_existing_token_on_reenable(base_context, fake_apd_api):
+    api = fake_apd_api
+
+    base._installer_credential(base_context, api, 2, "https://aap.example.test")
+    base._installer_credential(base_context, api, 2, "https://aap.example.test")
+
+    assert [call for call in api.writes if call[0:3] == ("gateway", "POST", "/tokens/")] == [
+        (
+            "gateway",
+            "POST",
+            "/tokens/",
+            {"description": "APD installer (aap-demo)", "scope": "write"},
+        )
+    ]
+
+
+@pytest.mark.parametrize("failure", ["rejected", "timeout"])
+def test_installer_token_cleanup_only_after_definitive_rejection(
+    base_context, fake_apd_api, monkeypatch, failure
+):
+    api = fake_apd_api
+    api.add("/tokens/", id=44, description="APD installer (aap-demo)")
+    call = api.call
+
+    def request(api_name, method, path, body=None):
+        if api_name == "gateway" and method == "POST" and path == "/tokens/":
+            return Response(201, {"id": 77, "token": "new-installer-token"})
+        if api_name == "controller" and method == "POST" and path == "/credentials/":
+            if failure == "rejected":
+                raise RequestRejected("credential write rejected")
+            raise AddonError("credential write timed out")
+        return call(api_name, method, path, body)
+
+    monkeypatch.setattr(api, "call", request)
+
+    with pytest.raises(AddonError):
+        base._installer_credential(base_context, api, 2, "https://aap.example.test")
+
+    assert [path for api_name, method, path, _ in api.writes if method == "DELETE"] == (
+        ["/tokens/77/"] if failure == "rejected" else []
+    )
+    assert {item["id"] for item in api.resources["/tokens/"]} == {44}
 
 
 def test_base_adopts_legacy_project_and_cleans_duplicates_only_in_default_org(

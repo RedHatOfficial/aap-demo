@@ -9,9 +9,16 @@ from keyring.errors import KeyringError
 
 from aap_demo.addons import product_demos_base as base
 from aap_demo.addons import product_demos_domains as domains
+from aap_demo.addons import product_demos_wiring as wiring
 from aap_demo.addons.ao.api import Http, Response
 from aap_demo.addons.product_demos_api import ProductDemosClient
-from aap_demo.addons.product_demos_wiring import update_apd_credentials, wire_credentials
+from aap_demo.addons.product_demos_wiring import (
+    _update_aap,
+    _update_galaxy,
+    _update_openshift,
+    update_apd_credentials,
+    wire_credentials,
+)
 from aap_demo.core.errors import AddonError
 
 SENTINEL = "private-test-value"
@@ -34,7 +41,13 @@ CREATE_TOKEN = "kubectl create token apd-openshift-demo -n demo-ns --duration=87
 class WiringHttp(Http):
     def __init__(self):
         super().__init__(context=None)
-        self.resources = {"/organizations/": [{"id": 2, "name": domains.APD_ORGANIZATION}]}
+        self.resources = {
+            "/organizations/": [{"id": 2, "name": domains.APD_ORGANIZATION}],
+            "/credential_types/": [
+                {"id": 10, "name": "Red Hat Ansible Automation Platform"},
+                {"id": 11, "name": "OpenShift or Kubernetes API Bearer Token"},
+            ],
+        }
         self.writes = []
         self.failed = set()
 
@@ -57,45 +70,23 @@ class WiringHttp(Http):
             return Response(201, {"id": 56, "token": SENTINEL})
         if method == "DELETE":
             return Response(204, {})
+        if method == "POST":
+            identifier = 100 + len(self.resources.get(path, []))
+            resource = {"id": identifier, **body}
+            self.resources.setdefault(path, []).append(resource)
+            return Response(201, resource)
         assert method == "PATCH"
-        return Response(200, {})
+        parts = path.strip("/").split("/")
+        collection = f"/{parts[0]}/"
+        resource = next(item for item in self.resources[collection] if item["id"] == int(parts[1]))
+        resource.update(body)
+        return Response(200, resource)
 
 
 @pytest.fixture
 def apd():
     http = WiringHttp()
     return http, ProductDemosClient(http, "aap.example.test", "admin", SENTINEL)
-
-
-def test_aap_uses_verified_job_hostname_and_updates_only_exact_apd_credential(app_ctx, apd):
-    http, client = apd
-    http.add(AAP, 7, organization=1)
-    http.add(AAP + " copy", 8)
-    http.add(AAP, 9, organization=None, summary_fields={"organization": {"id": 2}})
-    app_ctx.runner.ok(INGRESS, "apps.example.test")
-    app_ctx.env["OPENSHIFT_BEARER_TOKEN"] = SENTINEL
-
-    update_apd_credentials(app_ctx, client)
-
-    assert http.writes == [
-        (
-            "POST",
-            "/api/gateway/v1/tokens/",
-            {"description": "APD AAP callback (aap-demo)", "scope": "write"},
-        ),
-        (
-            "PATCH",
-            "/credentials/9/",
-            {
-                "inputs": {
-                    "host": "https://aap.example.test",
-                    "oauth_token": SENTINEL,
-                    "verify_ssl": False,
-                }
-            },
-        ),
-    ]
-    assert app_ctx.runner.commands == [INGRESS]
 
 
 def test_microshift_callback_uses_the_verified_service_address(app_ctx, apd, monkeypatch):
@@ -105,7 +96,7 @@ def test_microshift_callback_uses_the_verified_service_address(app_ctx, apd, mon
     app_ctx.runner.fail(INGRESS)
     monkeypatch.setattr(base, "gateway_route", lambda *args, **kwargs: (client.route, "10.43.5.4"))
 
-    update_apd_credentials(app_ctx, client)
+    _update_aap(app_ctx, client, 2)
 
     assert http.writes[0][:2] == ("PATCH", "/instance_groups/3/")
     assert json.loads(http.writes[0][2]["pod_spec_override"]) == {
@@ -122,10 +113,87 @@ def test_microshift_callback_rejects_a_changed_route_before_minting(app_ctx, apd
         base, "gateway_route", lambda *args, **kwargs: ("different.test", "10.0.0.1")
     )
 
-    wire_credentials(app_ctx, client)
+    with pytest.raises(AddonError, match="verified gateway"):
+        _update_aap(app_ctx, client, 2)
 
-    assert "AAP credentials were not updated" in app_ctx.console.stderr
     assert not http.writes
+
+
+@pytest.mark.parametrize(("timeout", "expected_timeout"), [(None, "10"), (" ", "10"), ("35", "35")])
+def test_aap_uses_verified_job_hostname_and_preserves_request_timeout(
+    app_ctx, apd, timeout, expected_timeout
+):
+    http, client = apd
+    http.add(AAP, 7, organization=1)
+    http.add(AAP + " copy", 8)
+    http.add(
+        AAP,
+        9,
+        organization=None,
+        summary_fields={"organization": {"id": 2}},
+        inputs={"request_timeout": timeout} if timeout is not None else {},
+    )
+    app_ctx.runner.ok(INGRESS, "apps.example.test")
+    app_ctx.env["OPENSHIFT_BEARER_TOKEN"] = SENTINEL
+
+    _update_aap(app_ctx, client, 2)
+
+    assert http.writes == [
+        (
+            "POST",
+            "/api/gateway/v1/tokens/",
+            {"description": "APD AAP callback (aap-demo)", "scope": "write"},
+        ),
+        (
+            "PATCH",
+            "/credentials/9/",
+            {
+                "inputs": {
+                    "host": "https://aap.example.test",
+                    "oauth_token": SENTINEL,
+                    "verify_ssl": False,
+                    "request_timeout": expected_timeout,
+                }
+            },
+        ),
+    ]
+    assert app_ctx.runner.commands == [INGRESS]
+
+
+def test_missing_apd_credentials_are_created_once_in_the_apd_organization(app_ctx, apd):
+    http, client = apd
+    http.add(AAP, 7, organization=1)
+    http.add(OPENSHIFT, 8, organization=1)
+    app_ctx.env.update(OPENSHIFT_BEARER_TOKEN=SENTINEL, OPENSHIFT_API_HOST="https://api.test")
+    app_ctx.runner.ok(INGRESS, "apps.example.test")
+
+    update_apd_credentials(app_ctx, client)
+    update_apd_credentials(app_ctx, client)
+
+    creates = [
+        body for method, path, body in http.writes if method == "POST" and path == "/credentials/"
+    ]
+    assert creates == [
+        {
+            "name": AAP,
+            "organization": 2,
+            "credential_type": 10,
+            "inputs": {
+                "host": "https://aap.example.test",
+                "oauth_token": SENTINEL,
+                "verify_ssl": False,
+                "request_timeout": "10",
+            },
+        },
+        {
+            "name": OPENSHIFT,
+            "organization": 2,
+            "credential_type": 11,
+            "inputs": {"host": "https://api.test", "bearer_token": SENTINEL, "verify_ssl": False},
+        },
+    ]
+    assert sum(path == "/api/gateway/v1/tokens/" for _, path, _ in http.writes) == 1
+    assert sum(method == "POST" and path == "/credentials/" for method, path, _ in http.writes) == 2
 
 
 @pytest.mark.parametrize("source", ["environment", "context", "generated", "existing_account"])
@@ -171,7 +239,7 @@ def test_openshift_token_precedence_and_in_memory_payload(app_ctx, apd, source):
             commands = [CONTEXT_TOKEN, SERVICE_ACCOUNT, BINDING]
         commands.append(CREATE_TOKEN)
 
-    update_apd_credentials(app_ctx, client)
+    _update_openshift(app_ctx, client, 2)
 
     assert app_ctx.runner.commands == commands
     assert http.writes == [
@@ -210,8 +278,8 @@ def test_openshift_failures_omit_kubectl_output(app_ctx, apd, stage):
         app_ctx.runner.ok(BINDING).ok(CREATE_BINDING)
         app_ctx.runner.fail(CREATE_TOKEN, stderr=SENTINEL)
 
-    with pytest.raises(AddonError, match="OpenShift credentials were not updated") as error:
-        update_apd_credentials(app_ctx, client)
+    with pytest.raises(AddonError) as error:
+        _update_openshift(app_ctx, client, 2)
 
     assert SENTINEL not in "".join(
         traceback.format_exception(type(error.value), error.value, error.value.__traceback__)
@@ -235,7 +303,7 @@ def test_galaxy_updates_both_credentials_and_preserves_existing_inputs(
         token_file.write_text(f" \n{SENTINEL}\t\n", encoding="utf-8")
         app_ctx.env["GALAXY_TOKEN_FILE"] = str(token_file)
 
-    update_apd_credentials(app_ctx, client)
+    _update_galaxy(app_ctx, client, 2)
 
     assert http.writes == [
         (
@@ -261,6 +329,8 @@ def test_galaxy_updates_both_credentials_and_preserves_existing_inputs(
 def test_galaxy_optional_lookup_uses_redacted_warnings(app_ctx, apd, monkeypatch, tmp_path, source):
     http, client = apd
     http.add(CERTIFIED, 8)
+    monkeypatch.setattr(wiring, "_update_aap", lambda *_args: None)
+    monkeypatch.setattr(wiring, "_update_openshift", lambda *_args: None)
 
     def keyring_error(*args):
         raise KeyringError(SENTINEL)
@@ -289,6 +359,7 @@ def test_galaxy_optional_lookup_uses_redacted_warnings(app_ctx, apd, monkeypatch
 
 def test_standalone_base_records_success_before_best_effort_wiring(app_ctx, apd, monkeypatch):
     http, client = apd
+    monkeypatch.setattr(wiring, "_update_openshift", lambda *_args: None)
     http.add(AAP, 7)
     http.add(CERTIFIED, 8)
     http.add(VALIDATED, 9)
@@ -318,6 +389,7 @@ def test_revoke_only_new_callback_token_after_definitive_rejection(
     app_ctx, apd, monkeypatch, status
 ):
     http, client = apd
+    monkeypatch.setattr(wiring, "_update_openshift", lambda *_args: None)
     http.add(AAP, 7)
     app_ctx.runner.ok(INGRESS, "apps.example.test")
     call = http.call
@@ -338,8 +410,9 @@ def test_revoke_only_new_callback_token_after_definitive_rejection(
     assert SENTINEL not in app_ctx.console.stdout + app_ctx.console.stderr
 
 
-def test_invalid_callback_target_cannot_mint_a_token(app_ctx, apd):
+def test_invalid_callback_target_cannot_mint_a_token(app_ctx, apd, monkeypatch):
     http, client = apd
+    monkeypatch.setattr(wiring, "_update_openshift", lambda *_args: None)
     http.add(AAP, None)
     app_ctx.runner.ok(INGRESS, "apps.example.test")
     wire_credentials(app_ctx, client)
@@ -350,6 +423,7 @@ def test_invalid_callback_target_cannot_mint_a_token(app_ctx, apd):
 @pytest.mark.parametrize("issued", [{"id": True}, {}, {"id": -1}, {"id": "unverified"}])
 def test_rejection_without_valid_new_token_id_never_revokes(app_ctx, apd, monkeypatch, issued):
     http, client = apd
+    monkeypatch.setattr(wiring, "_update_openshift", lambda *_args: None)
     http.add(AAP, 7)
     app_ctx.runner.ok(INGRESS, "apps.example.test")
     http.failed.add("/credentials/7/")

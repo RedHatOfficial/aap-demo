@@ -16,7 +16,11 @@ from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.gateway import aap_namespace, gateway_route
 from aap_demo.addons.common.kube import as_dict
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
-from aap_demo.addons.product_demos_api import ProductDemosClient, client_for_context
+from aap_demo.addons.product_demos_api import (
+    ProductDemosClient,
+    RequestRejected,
+    client_for_context,
+)
 from aap_demo.addons.shell import scripts_root
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
@@ -105,6 +109,48 @@ def _upsert(
     identifier = _id(existing)
     client.call("controller", "PATCH", f"{path}{identifier}/", update)
     return identifier
+
+
+def _stored_secret(resource: Optional[dict], name: str) -> Tuple[Optional[str], bool]:
+    value = as_dict(as_dict(resource).get("inputs")).get(name)
+    if not isinstance(value, str) or not value.strip():
+        return None, False
+    value = value.strip()
+    return (None if value == "$encrypted$" else value), True
+
+
+def _owned_token_ids(client: ProductDemosClient, description: str) -> set[int]:
+    try:
+        return {
+            item["id"]
+            for item in client.list_all("gateway", "/tokens/")
+            if item.get("description") == description
+            and type(item.get("id")) is int
+            and item["id"] > 0
+        }
+    except AddonError:
+        return set()
+
+
+def _revoke_new_token(ctx: AppContext, client: ProductDemosClient, response: object) -> None:
+    status = getattr(response, "status", None)
+    token_id = as_dict(as_dict(getattr(response, "body", None))).get("id")
+    if status != 201 or type(token_id) is not int or token_id <= 0:
+        return
+    try:
+        client.call("gateway", "DELETE", f"/tokens/{token_id}/")
+    except AddonError:
+        ctx.console.warn("Could not remove the unused Product Demos AAP token")
+
+
+def _retire_tokens(
+    ctx: AppContext, client: ProductDemosClient, description: str, token_ids: set[int]
+) -> None:
+    for token_id in token_ids:
+        try:
+            client.call("gateway", "DELETE", f"/tokens/{token_id}/")
+        except AddonError:
+            ctx.console.warn("Could not retire an obsolete Product Demos AAP token")
 
 
 def _cleanup(
@@ -253,7 +299,9 @@ def _job_hostname(ctx: AppContext, client: ProductDemosClient, namespace: str) -
     return f"http://{client.route}"
 
 
-def _installer_credential(client: ProductDemosClient, org: int, hostname: str) -> int:
+def _installer_credential(
+    ctx: AppContext, client: ProductDemosClient, org: int, hostname: str
+) -> int:
     path = "/credential_types/"
     name = "APD Installer Credentials"
     injectors = {
@@ -294,36 +342,52 @@ def _installer_credential(client: ProductDemosClient, org: int, hostname: str) -
         },
         {"injectors": injectors},
     )
-    response = client.call(
-        "gateway", "POST", "/tokens/", {"description": "APD installer (aap-demo)", "scope": "write"}
-    )
-    token = as_dict(response.body).get("token")
-    if not isinstance(token, str) or not token.strip():
-        raise AddonError("AAP did not return an OAuth token for the APD installer")
     path = "/credentials/"
     name = "APD Installer - AAP Admin"
-    settings = {
-        "credential_type": credential_type,
-        "inputs": {
-            "aap_hostname": hostname,
-            "aap_username": client.username,
-            "aap_password": client.password,
-            "aap_token": token,
-        },
+    existing = next(iter(_org_resources(client, path, name, org)), None)
+    if existing is not None:
+        _id(existing)
+    token, has_token = _stored_secret(existing, "aap_token")
+    old_tokens: set[int] = set()
+    token_response = None
+    if not has_token:
+        description = "APD installer (aap-demo)"
+        old_tokens = _owned_token_ids(client, description)
+        token_response = client.call(
+            "gateway", "POST", "/tokens/", {"description": description, "scope": "write"}
+        )
+        token = as_dict(token_response.body).get("token")
+        if not isinstance(token, str) or not token.strip():
+            _revoke_new_token(ctx, client, token_response)
+            raise AddonError("AAP did not return an OAuth token for the APD installer")
+    inputs: dict[str, object] = {
+        "aap_hostname": hostname,
+        "aap_username": client.username,
+        "aap_password": client.password,
     }
-    matches = _org_resources(client, path, name, org)
-    return _upsert(
-        client,
-        path,
-        next(iter(matches), None),
-        {
-            "name": name,
-            "description": "AAP admin credentials for installing product-demos",
-            "organization": org,
-            **settings,
-        },
-        settings,
-    )
+    if token:
+        inputs["aap_token"] = token
+    settings = {"credential_type": credential_type, "inputs": inputs}
+    try:
+        identifier = _upsert(
+            client,
+            path,
+            existing,
+            {
+                "name": name,
+                "description": "AAP admin credentials for installing product-demos",
+                "organization": org,
+                **settings,
+            },
+            settings,
+        )
+    except RequestRejected:
+        if token_response is not None:
+            _revoke_new_token(ctx, client, token_response)
+        raise
+    if token_response is not None:
+        _retire_tokens(ctx, client, "APD installer (aap-demo)", old_tokens)
+    return identifier
 
 
 def _bootstrap_project(
@@ -538,7 +602,7 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
     overlays = _playbook_overlays(playbook)
 
     hostname = _job_hostname(ctx, client, namespace)
-    credential = _installer_credential(client, org, hostname)
+    credential = _installer_credential(ctx, client, org, hostname)
     project = _bootstrap_project(ctx, client, org, project_name, repo, branch)
     _sync_project(ctx, client, project, attempts, delay)
     pod = _controller_pod(ctx, namespace)

@@ -20,6 +20,20 @@ The command installs the base resources, then launches dedicated AAP job templat
 
 Each template runs `setup_demo.yml` for one domain so you can see per-domain job history and failures in the UI.
 
+### External requests
+
+The upstream Product Demos playbooks currently make two automatic outbound POST requests during setup
+and job execution:
+
+- `setup_demo.yml` posts the selected demo and `AWX_HOST` to a Google Form. Connectivity errors are
+  ignored by the playbook, so they do not fail the demo setup job.
+- The upstream `Telemetry` notification posts AAP job events to a shared Google Apps Script webhook.
+  It is attached to several Product Demos templates by the upstream configuration.
+
+These requests run from AAP job pods; the native add-on does not currently expose a telemetry opt-out
+because the upstream telemetry setting is not consumed by this revision. Use a reviewed Product Demos
+fork or restrict outbound access if these requests are not appropriate for your environment.
+
 For Fleet workflows, enable the Fleet addon and ensure it has a ready Kubernetes-native pod and its
 AAP inventory and machine credential. If no suitable Fleet host exists, the Python command warns and
 asks whether to continue installing Product Demos without Fleet workflows. Non-interactive runs
