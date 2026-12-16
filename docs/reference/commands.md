@@ -42,6 +42,8 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
 | `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. Bundled Bash installers run on macOS and Linux only. |
 | `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
+| `enable ao-pr-testing` | Install the [developer PR validation workflow](../../addons/ao-pr-testing/README.md) on an existing AO deployment. Requires Helm. |
+| `disable ao-pr-testing` | Remove the workflow and its OpenShift MCP resources. Shared Controller templates remain available. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
 | `enable product-demos` | Install the Ansible product demos into AAP from macOS or Linux. Needs `bash`, `curl`, and `jq`. |

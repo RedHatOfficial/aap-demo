@@ -7,15 +7,37 @@
   vars:
     publication_payload_raw: "{{ review_publication_payload | default('{}', true) }}"
     publication_payload: >-
-      {{ publication_payload_raw
+      {{ publication_payload_raw | open_review(review_signing_key) if ao_pr_repository is defined
+         else publication_payload_raw
          if (publication_payload_raw is mapping)
          else (publication_payload_raw | from_json) }}
-    publication_repository: "{{ github_repository | default(publication_payload.repository | default('')) }}"
+    publication_repository: >-
+      {{ ao_pr_repository | default(github_repository | default(publication_payload.repository | default(''))) }}
     publication_number: >-
       {{ github_pull_request_number | default(publication_payload.pull_request_number | default('')) }}
     publication_token: "{{ github_token | default('', true) }}"
 
   tasks:
+    - name: Check the saved target against the repository configured at enable
+      ansible.builtin.assert:
+        that:
+          - publication_payload.repository | lower == ao_pr_repository | lower
+          - github_repository | default(ao_pr_repository) | lower == ao_pr_repository | lower
+          - publication_number | string is match('^[1-9][0-9]*$')
+          - publication_payload.pull_request_number | string == publication_number | string
+          - publication_payload.head_sha is match('^[a-f0-9]{40}$')
+        fail_msg: Refusing publication outside the configured repository or saved PR.
+      when: ao_pr_repository is defined
+
+    - name: Recheck the PR head before publication or a publication retry
+      ansible.builtin.import_tasks: tasks/check-pr-head.yml
+      vars:
+        pr_number: "{{ publication_number }}"
+        requested_sha: "{{ publication_payload.head_sha }}"
+      when:
+        - ao_pr_repository is defined
+        - publication_token | length > 0
+
     - name: Validate the saved publication payload
       ansible.builtin.assert:
         that:
@@ -25,6 +47,16 @@
         fail_msg: >-
           The publication-only job requires repository, pull request number, and
           a saved plaibook result payload.
+      when: publication_token | length > 0
+
+    - name: Identify the authenticated GitHub publisher
+      ansible.builtin.uri:
+        url: https://api.github.com/user
+        headers:
+          Authorization: "Bearer {{ publication_token }}"
+        follow_redirects: none
+      register: publisher
+      no_log: true
       when: publication_token | length > 0
 
     - name: Build the stale-findings issue body
@@ -64,6 +96,7 @@
         return_content: true
         status_code: 200
         validate_certs: true
+        follow_redirects: none
       register: github_open_issues
       changed_when: false
       no_log: true
@@ -75,18 +108,25 @@
       ansible.builtin.set_fact:
         github_stale_issue_id: >-
           {{ (github_open_issues.json | default([])
-              | selectattr('body', 'defined')
-              | selectattr('body', 'search', '<!-- aap-demo-plaibook-stale-findings -->')
+              | selectattr('user', 'mapping')
+              | selectattr('user.id', 'defined')
+              | selectattr('user.id', 'equalto', publisher.json.id)
+              | selectattr('body', 'string')
+              | rejectattr('pull_request', 'defined')
+              | selectattr('body', 'match', '^<!-- aap-demo-plaibook-stale-findings -->')
               | selectattr('body', 'search',
-                  'https://github.com/' ~ publication_repository ~ '/pull/'
-                  ~ (publication_number | string))
+                  'https://github.com/' ~ (publication_repository | regex_escape) ~ '/pull/'
+                  ~ (publication_number | string) ~ '[)]')
               | map(attribute='number') | list | first) | default(0) | int }}
-      when: github_open_issues is defined
+      when: github_open_issues.json is defined
 
-    - name: Update the stale-findings issue
+    - name: Create or update the stale-findings issue
+      vars:
+        updating: "{{ github_stale_issue_id | default(0) | int > 0 }}"
       ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues/{{ github_stale_issue_id }}"
-        method: PATCH
+        url: >-
+          https://api.github.com/repos/{{ publication_repository }}/issues{{ '/' ~ github_stale_issue_id if updating else '' }}
+        method: "{{ 'PATCH' if updating else 'POST' }}"
         headers:
           Accept: application/vnd.github+json
           Authorization: "Bearer {{ publication_token }}"
@@ -95,37 +135,14 @@
         body:
           title: "[aap-demo] Stale plaibook findings for PR #{{ publication_number }}"
           body: "{{ stale_findings_issue_body }}"
-          state: open
-        status_code: 200
+        status_code: "{{ 200 if updating else 201 }}"
         validate_certs: true
+        follow_redirects: none
       register: github_stale_issue_write
       changed_when: true
       failed_when: false
       no_log: true
       when:
-        - github_stale_issue_id | default(0) | int > 0
-        - stale_findings_issue_body is defined
-
-    - name: Create the stale-findings issue
-      ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues"
-        method: POST
-        headers:
-          Accept: application/vnd.github+json
-          Authorization: "Bearer {{ publication_token }}"
-          X-GitHub-Api-Version: "2022-11-28"
-        body_format: json
-        body:
-          title: "[aap-demo] Stale plaibook findings for PR #{{ publication_number }}"
-          body: "{{ stale_findings_issue_body }}"
-        status_code: 201
-        validate_certs: true
-      register: github_stale_issue_write
-      changed_when: true
-      failed_when: false
-      no_log: true
-      when:
-        - github_stale_issue_id | default(0) | int == 0
         - stale_findings_issue_body is defined
 
     - name: Capture stale-findings issue URL
@@ -140,11 +157,6 @@
           ## Plaibook review: {{ publication_payload.verdict | default('UNKNOWN') }}
 
           **Review status:** {{ publication_payload.status | default('unknown') }}
-          {% if publication_payload.error | default('') | length > 0 %}
-
-          **Review details:** {{ publication_payload.error }}
-          {% endif %}
-
           **Score:** {{ publication_payload.score | default('n/a') }}
           **Commit:** {{ publication_payload.commit | default('n/a') }}
 
@@ -201,6 +213,7 @@
         return_content: true
         status_code: 200
         validate_certs: true
+        follow_redirects: none
       register: github_review_comments
       changed_when: false
       no_log: true
@@ -212,15 +225,21 @@
       ansible.builtin.set_fact:
         github_review_comment_id: >-
           {{ (github_review_comments.json | default([])
-              | selectattr('body', 'defined')
-              | selectattr('body', 'search', '<!-- aap-demo-plaibook-review -->')
+              | selectattr('user', 'mapping')
+              | selectattr('user.id', 'defined')
+              | selectattr('user.id', 'equalto', publisher.json.id)
+              | selectattr('body', 'string')
+              | selectattr('body', 'match', '^<!-- aap-demo-plaibook-review -->')
               | map(attribute='id') | list | first) | default(0) | int }}
-      when: github_review_comments is defined
+      when: github_review_comments.json is defined
 
-    - name: Update the marked PR review comment
+    - name: Create or update the marked PR review comment
+      vars:
+        updating: "{{ github_review_comment_id | default(0) | int > 0 }}"
       ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues/comments/{{ github_review_comment_id }}"
-        method: PATCH
+        url: >-
+          https://api.github.com/repos/{{ publication_repository }}/issues/{{ 'comments/' ~ github_review_comment_id if updating else publication_number ~ '/comments' }}
+        method: "{{ 'PATCH' if updating else 'POST' }}"
         headers:
           Accept: application/vnd.github+json
           Authorization: "Bearer {{ publication_token }}"
@@ -228,35 +247,14 @@
         body_format: json
         body:
           body: "{{ review_comment_body }}"
-        status_code: 200
+        status_code: "{{ 200 if updating else 201 }}"
         validate_certs: true
+        follow_redirects: none
       register: github_review_comment_write
       changed_when: true
       failed_when: false
       no_log: true
       when:
-        - github_review_comment_id | default(0) | int > 0
-        - review_comment_body is defined
-
-    - name: Create the marked PR review comment
-      ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues/{{ publication_number }}/comments"
-        method: POST
-        headers:
-          Accept: application/vnd.github+json
-          Authorization: "Bearer {{ publication_token }}"
-          X-GitHub-Api-Version: "2022-11-28"
-        body_format: json
-        body:
-          body: "{{ review_comment_body }}"
-        status_code: 201
-        validate_certs: true
-      register: github_review_comment_write
-      changed_when: true
-      failed_when: false
-      no_log: true
-      when:
-        - github_review_comment_id | default(0) | int == 0
         - review_comment_body is defined
 
     - name: Publish publication status to AAP artifacts
@@ -269,8 +267,9 @@
                               and github_review_comment_write.status | default(0) | int in [200, 201])
                  else 'skipped' }}
             operation: >-
-              {{ 'updated' if github_review_comment_id | default(0) | int > 0
-                 else ('created' if github_review_comment_write is defined else 'skipped') }}
+              {{ 'skipped' if github_review_comment_write is skipped
+                 else 'updated' if github_review_comment_id | default(0) | int > 0
+                 else 'created' }}
             repository: "{{ publication_repository }}"
             pull_request_number: "{{ publication_number }}"
             http_status: "{{ github_review_comment_write.status | default(0) | int }}"
@@ -286,15 +285,13 @@
       ansible.builtin.assert:
         that:
           - >-
-              {{ github_review_comment_write is not defined or
-                 github_review_comment_write.skipped | default(false) | bool or
-                 github_review_comment_write.status | default(0) | int in [200, 201] }}
+              github_review_comment_write is skipped or
+              github_review_comment_write.status | default(0) | int in [200, 201]
           - >-
-              {{ github_stale_issue_write is not defined or
-                 github_stale_issue_write.skipped | default(false) | bool or
-                 github_stale_issue_write.status | default(0) | int in [200, 201] }}
+              github_stale_issue_write is skipped or
+              github_stale_issue_write.status | default(0) | int in [200, 201]
         fail_msg: >-
-          GitHub publication failed; retry this publication-only node after
+          GitHub publication failed. Retry the publication node after
           correcting the credential or repository permissions.
       when:
         - publication_token | length > 0

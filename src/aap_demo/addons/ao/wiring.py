@@ -10,13 +10,13 @@ import base64
 import json
 import time
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from aap_demo.addons.ao import llm as llm_mod
 from aap_demo.addons.ao.admin import SECRET as ADMIN_SECRET
 from aap_demo.addons.ao.api import AoClient, Http, Response, aap_token, error_text, quote
-from aap_demo.addons.ao.instance import CALLERS
+from aap_demo.addons.ao.instance import CALLERS, pr_testing_hosts
 from aap_demo.addons.ao.postgres import NAMESPACE
 from aap_demo.addons.common.kube import as_dict
 from aap_demo.cluster import ingress_ca
@@ -60,6 +60,7 @@ class Routes:
     llm: str = ""
     #: The cluster ingress CA that signs these routes, or "" when unreadable.
     ca: str = ""
+    extra_hosts: List[str] = field(default_factory=list)
 
     @classmethod
     def read(cls, ctx: AppContext, aap_namespace: str) -> "Routes":
@@ -81,6 +82,7 @@ class Routes:
             ao=kubectl.jsonpath(ctx.runner, "route", "-n", NAMESPACE, path="{.items[0].spec.host}"),
             mcp=mcp,
             llm=llm_host(ctx),
+            extra_hosts=pr_testing_hosts(ctx),
         )
 
 
@@ -103,6 +105,7 @@ def allowed_hosts(routes: Routes, aap_namespace: str) -> List[str]:
         f"aap-mcp-server.{aap_namespace}.svc.cluster.local",
         routes.mcp,
         routes.llm,
+        *routes.extra_hosts,
     ]
     unique: List[str] = []
     for host in hosts:
