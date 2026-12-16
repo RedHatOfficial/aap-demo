@@ -12,6 +12,10 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 
 
+class RequestRejected(AddonError):
+    """The API explicitly rejected the request before applying it."""
+
+
 class ProductDemosClient:
     def __init__(self, http: Http, route: str, username: str, password: str) -> None:
         self.http = http
@@ -19,11 +23,14 @@ class ProductDemosClient:
         self.username = username
         self.password = password
 
-    def call(self, api: str, method: str, path: str, body: Optional[Any] = None) -> Response:
+    def _url(self, api: str, path: str) -> str:
         if api not in ("controller", "gateway"):
             raise AddonError("unknown Product Demos API")
         root = "/api/controller/v2" if api == "controller" else "/api/gateway/v1"
-        return self._call_url(method, f"https://{self.route}{root}{path}", body)
+        return f"https://{self.route}{root}{path}"
+
+    def call(self, api: str, method: str, path: str, body: Optional[Any] = None) -> Response:
+        return self._call_url(method, self._url(api, path), body)
 
     def _call_url(
         self,
@@ -46,14 +53,14 @@ class ProductDemosClient:
         if response is None or not response.ok:
             endpoint = error_endpoint or urllib.parse.urlsplit(url).path
             status = f" (HTTP {response.status})" if response is not None else ""
-            raise AddonError(f"AAP API request failed: {method} {endpoint}{status}")
+            message = f"AAP API request failed: {method} {endpoint}{status}"
+            if response is not None and response.status in (400, 401, 403, 404, 405, 409, 415, 422):
+                raise RequestRejected(message)
+            raise AddonError(message)
         return response
 
     def list_all(self, api: str, path: str) -> List[dict]:
-        root = "/api/controller/v2" if api == "controller" else "/api/gateway/v1"
-        if api not in ("controller", "gateway"):
-            raise AddonError("unknown Product Demos API")
-        base = f"https://{self.route}{root}{path}"
+        base = self._url(api, path)
         url = base
         endpoint = urllib.parse.urlsplit(base).path
         items: List[dict] = []
@@ -67,10 +74,12 @@ class ProductDemosClient:
                 )
             items.extend(found)
             next_link = body.get("next")
-            if not next_link:
+            if next_link is None or next_link == "":
                 break
+            if not isinstance(next_link, str):
+                raise AddonError(f"AAP API pagination link is invalid for {endpoint}")
             try:
-                candidate = urllib.parse.urljoin(url, str(next_link))
+                candidate = urllib.parse.urljoin(url, next_link)
                 candidate_origin = urllib.parse.urlsplit(candidate)
                 base_origin = urllib.parse.urlsplit(base)
             except Exception:
@@ -104,4 +113,4 @@ def client_for_context(ctx: AppContext) -> ProductDemosClient:
     return ProductDemosClient(Http(tls_context(ctx)), route, "admin", password)
 
 
-__all__ = ("ProductDemosClient", "client_for_context")
+__all__ = ("ProductDemosClient", "RequestRejected", "client_for_context")

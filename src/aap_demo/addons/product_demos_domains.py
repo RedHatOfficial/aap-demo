@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.kube import as_dict
@@ -19,6 +19,8 @@ from aap_demo.addons.product_demos_base import (
     _named_path,
     _org_resources,
     _upsert,
+    cleanup_projects,
+    completion,
     ensure_base,
     monitor_job,
 )
@@ -84,8 +86,8 @@ DOMAINS = {
         "OpenShift",
         "OPENSHIFT",
         (
-            "OpenShift Credential is auto-configured for local MicroShift "
-            "(in-cluster API at {api_host})",
+            "Verify the OpenShift Credential in AAP before running demos. "
+            "Check the bearer token and API host ({api_host}).",
             "Run OpenShift demo templates",
         ),
         openshift_api_host="https://kubernetes.default.svc:443",
@@ -104,9 +106,7 @@ DOMAINS = {
 }
 
 
-def _ensure_domain_template(
-    ctx: AppContext, client: ProductDemosClient, domain: Domain
-) -> Tuple[int, List[dict]]:
+def _install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain) -> None:
     organization = client.find(
         "controller", _named_path("/organizations/", "Default"), name="Default"
     )
@@ -126,8 +126,10 @@ def _ensure_domain_template(
             "or installer credential"
         )
 
+    project = _id(projects[0])
+    cleanup_projects(ctx, client, org, project)
     settings = {
-        "project": _id(projects[0]),
+        "project": project,
         "execution_environment": _id(environments[0]),
         "playbook": "setup_demo.yml",
         "ask_variables_on_launch": False,
@@ -161,16 +163,18 @@ def _ensure_domain_template(
         settings,
     )
     client.call("controller", "POST", f"{path}{template}/credentials/", {"id": _id(credentials[0])})
-    return template, matches
+    launch = client.call("controller", "POST", f"/job_templates/{template}/launch/")
+    job = _id(as_dict(launch.body))
+    try:
+        monitor_job(ctx, client, job, domain.template_name, attempts=160)
+    finally:
+        cleanup_projects(ctx, client, org, project)
+    _cleanup(ctx, client, path, matches, keep=template)
 
 
 def install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain) -> None:
     try:
-        template, matches = _ensure_domain_template(ctx, client, domain)
-        launch = client.call("controller", "POST", f"/job_templates/{template}/launch/")
-        job = _id(as_dict(launch.body))
-        monitor_job(ctx, client, job, domain.template_name, attempts=160)
-        _cleanup(ctx, client, "/job_templates/", matches, keep=template)
+        _install_domain(ctx, client, domain)
     except AddonError as exc:
         retry = (
             f"Run aap-demo enable {domain.addon_name} to retry. "
@@ -203,8 +207,14 @@ class ProductDemoDomainAddon:
         set_enabled_names(ctx, enabled, save=True)
         wire_credentials(ctx, client)
         ctx.console.note(f"Log into AAP at https://{client.route} and open '{APD_ORGANIZATION}'.")
+        api_host = (
+            "OPENSHIFT_API_HOST"
+            if ctx.env.get("OPENSHIFT_API_HOST")
+            else self.domain.openshift_api_host
+        )
         for step in self.domain.next_steps:
-            ctx.console.note(step.format(api_host=self.domain.openshift_api_host))
+            ctx.console.note(step.format(api_host=api_host))
+        completion(ctx, self.name, f"{self.domain.display_name} demos enabled", enabled=True)
         return 0
 
     def disable(self, ctx: AppContext, args: object) -> int:
@@ -216,5 +226,5 @@ class ProductDemoDomainAddon:
         set_enabled_names(
             ctx, [name for name in enabled_names(ctx) if name != self.name], save=True
         )
-        ctx.console.success(f"{self.domain.display_name} demos disabled")
+        completion(ctx, self.name, f"{self.domain.display_name} demos disabled", enabled=False)
         return 0

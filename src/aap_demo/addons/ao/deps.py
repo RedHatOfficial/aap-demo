@@ -27,7 +27,7 @@ def dependencies() -> List[str]:
     return ["mcp-server"]
 
 
-def prepare(ctx: AppContext) -> str:
+def prepare(ctx: AppContext, *, configure_claude: bool = True) -> str:
     """Install AO's dependencies. Returns the pull secret path, or ""."""
     llm.choose_provider(ctx)
     settings = llm.settings(ctx)
@@ -63,6 +63,8 @@ def prepare(ctx: AppContext) -> str:
             set_enabled_names(ctx, [n for n in enabled_names(ctx) if n != name], save=True)
             ctx.console.note(f"{name} is recorded as enabled but is not on this cluster.")
         ctx.console.note(f"AO needs the {name} addon. Enabling it first.")
-        get(name).enable(ctx, argparse.Namespace(addon=name, addon_args=[]))
+        get(name).enable(
+            ctx, argparse.Namespace(addon=name, addon_args=[], configure_claude=configure_claude)
+        )
     found = pull_secret.discover(ctx)
     return str(found) if found is not None else ""

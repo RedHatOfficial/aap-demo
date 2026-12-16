@@ -8,7 +8,7 @@ from typing import Optional
 
 from aap_demo.addons.common.gateway import aap_namespace
 from aap_demo.addons.common.kube import as_dict
-from aap_demo.addons.product_demos_api import ProductDemosClient
+from aap_demo.addons.product_demos_api import ProductDemosClient, RequestRejected
 from aap_demo.addons.product_demos_base import _id, _job_hostname, _named_path, _org_resources
 from aap_demo.addons.product_demos_domains import APD_ORGANIZATION, DOMAINS
 from aap_demo.core.context import AppContext
@@ -24,14 +24,15 @@ def _credential(client: ProductDemosClient, org: int, name: str) -> Optional[dic
     return next(iter(_org_resources(client, CREDENTIALS, name, org)), None)
 
 
-def _patch_inputs(client: ProductDemosClient, credential: dict, inputs: dict) -> None:
-    client.call("controller", "PATCH", f"{CREDENTIALS}{_id(credential)}/", {"inputs": inputs})
+def _patch_inputs(client: ProductDemosClient, target: int, inputs: dict) -> None:
+    client.call("controller", "PATCH", f"{CREDENTIALS}{target}/", {"inputs": inputs})
 
 
 def _update_aap(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     credential = _credential(client, org, "AAP Credential")
     if credential is None:
         return
+    target = _id(credential)
     hostname = _job_hostname(ctx, client, aap_namespace(ctx))
     response = client.call(
         "gateway",
@@ -42,7 +43,14 @@ def _update_aap(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     token = as_dict(response.body).get("token")
     if not isinstance(token, str) or not token.strip():
         raise AddonError("Could not get an AAP callback token")
-    _patch_inputs(client, credential, {"host": hostname, "oauth_token": token, "verify_ssl": False})
+    try:
+        _patch_inputs(client, target, {"host": hostname, "oauth_token": token, "verify_ssl": False})
+    except RequestRejected:
+        # A timeout may follow a successful PATCH. Only revoke a known, unused new token.
+        token_id = as_dict(response.body).get("id")
+        if response.status == 201 and type(token_id) is int and token_id > 0:
+            client.call("gateway", "DELETE", f"/tokens/{token_id}/")
+        raise
 
 
 def _kubectl_output(ctx: AppContext, *args: str) -> str:
@@ -100,8 +108,13 @@ def _create_openshift_token(ctx: AppContext) -> str:
 def _update_openshift(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     credential = _credential(client, org, "OpenShift Credential")
     if credential is None:
+        ctx.console.warn(
+            "OpenShift Credential was not found in the Product Demos organization. "
+            "Check Credentials in AAP before running OpenShift demos."
+        )
         return
 
+    target = _id(credential)
     host = ctx.env.get("OPENSHIFT_API_HOST") or DOMAINS["openshift"].openshift_api_host
     token = (ctx.env.get("OPENSHIFT_BEARER_TOKEN") or "").strip()
     if not token:
@@ -120,7 +133,7 @@ def _update_openshift(ctx: AppContext, client: ProductDemosClient, org: int) -> 
         token = _create_openshift_token(ctx)
     if not token:
         raise AddonError("Could not get an OpenShift bearer token")
-    _patch_inputs(client, credential, {"host": host, "bearer_token": token, "verify_ssl": False})
+    _patch_inputs(client, target, {"host": host, "bearer_token": token, "verify_ssl": False})
 
 
 def _galaxy_token(ctx: AppContext) -> str:
@@ -132,10 +145,10 @@ def _galaxy_token(ctx: AppContext) -> str:
         return token
 
     try:
-        token = ctx.secrets.get("galaxy-token") if ctx.secrets.available() else None
+        stored = ctx.secrets.get("galaxy-token") if ctx.secrets.available() else None
     except Exception:  # noqa: BLE001 - keyring backends can raise provider-specific errors
         raise AddonError("Could not read the Galaxy token from the credential store") from None
-    return "".join((token or "").split())
+    return "".join((stored or "").split())
 
 
 def _update_galaxy(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
@@ -148,7 +161,7 @@ def _update_galaxy(ctx: AppContext, client: ProductDemosClient, org: int) -> Non
             credential = _credential(client, org, name)
             if credential is not None:
                 _patch_inputs(
-                    client, credential, {**as_dict(credential.get("inputs")), "token": token}
+                    client, _id(credential), {**as_dict(credential.get("inputs")), "token": token}
                 )
         except AddonError:
             failed = True

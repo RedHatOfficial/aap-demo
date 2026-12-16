@@ -151,8 +151,9 @@ def test_domain_adopts_only_the_default_org_and_honors_overrides(app_ctx, domain
     assert extra_vars["apd_ee_image"] == "registry.example.test/apd-ee:v1"
     assert ("controller", "POST", "/job_templates/51/credentials/", {"id": 33}) in domain_api.writes
     assert ("controller", "POST", "/job_templates/51/launch/", None) in domain_api.writes
-    assert domain_api.calls[-3:] == [
+    assert domain_api.calls[-4:] == [
         ("controller", "GET", "/jobs/99/", None),
+        ("controller", "GET", "/projects/?name=Ansible+Product+Demos", None),
         ("controller", "DELETE", "/job_templates/52/", None),
         ("controller", "GET", APD_ORG_PATH, None),
     ]
@@ -193,3 +194,36 @@ def test_failed_install_preserves_state_and_keeps_a_retry_path(
     assert not any(call[2] == APD_ORG_PATH for call in domain_api.calls)
     if failure == "timeout":
         assert domain_api.calls.count(("controller", "GET", "/jobs/99/", None)) == 160
+
+
+@pytest.mark.parametrize("outcome", ["absent", "failed", "updated"])
+def test_openshift_guidance_uses_configured_host_without_claiming_success(
+    app_ctx, domain_api, monkeypatch, outcome
+):
+    app_ctx.env.update(
+        OPENSHIFT_BEARER_TOKEN="test-private", OPENSHIFT_API_HOST="https://api.example.test"
+    )
+    domain_api.add("/organizations/", name=domains.APD_ORGANIZATION, id=3)
+    if outcome != "absent":
+        domain_api.add("/credentials/", name="OpenShift Credential", organization=3, id=30)
+    original = domain_api.call
+
+    def patch(api, method, path, body=None):
+        if path == "/credentials/30/" and outcome == "failed":
+            raise AddonError("test-private")
+        return original(api, method, path, body)
+
+    monkeypatch.setattr(domain_api, "call", patch)
+
+    addon = domains.ProductDemoDomainAddon(domains.DOMAINS["openshift"])
+    assert addon.enable(app_ctx, argparse.Namespace()) == 0
+    assert "Verify" in app_ctx.console.stdout
+    assert "OpenShift Credential" in app_ctx.console.stdout
+    assert "OPENSHIFT_API_HOST" in app_ctx.console.stdout
+    assert "auto-configured" not in app_ctx.console.stdout
+    assert "kubernetes.default.svc" not in app_ctx.console.stdout
+    assert "test-private" not in app_ctx.console.stdout + app_ctx.console.stderr
+    assert ("OpenShift" in app_ctx.console.stderr) == (outcome != "updated")
+    assert not any(
+        method == "POST" and path == "/credentials/" for _, method, path, _ in domain_api.writes
+    )

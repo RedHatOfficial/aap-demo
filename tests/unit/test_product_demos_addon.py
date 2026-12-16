@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import pytest
+import yaml
 from test_product_demos_base import base_context as base_context
 from test_product_demos_base import fake_apd_api as fake_apd_api
 
@@ -27,10 +29,13 @@ PRODUCT_DEMO_ADDONS = (
 )
 
 
+@pytest.mark.parametrize("output", ["basic", "json", "yaml"])
 @pytest.mark.parametrize("name", PRODUCT_DEMO_ADDONS)
 def test_registered_product_demos_run_without_shell_tools(
-    name, base_context, fake_apd_api, monkeypatch
+    name, base_context, fake_apd_api, monkeypatch, output
 ) -> None:
+    base_context.output = output
+    base_context.console.structured = output != "basic"
     monkeypatch.setattr("aap_demo.addons.shell.platform.system", lambda: "Linux")
     monkeypatch.setattr(
         "aap_demo.addons.shell.shutil.which",
@@ -43,10 +48,20 @@ def test_registered_product_demos_run_without_shell_tools(
     fake_apd_api.add("/organizations/", id=3, name="Ansible Product Demos (APD)")
 
     addon = get(name)
-    assert addon.enable(base_context, argparse.Namespace()) == 0
-    assert name in base_context.config.get("addons.enabled")
-    assert addon.disable(base_context, argparse.Namespace()) == 0
-    assert name not in base_context.config.get("addons.enabled")
+    for action, enabled in ((addon.enable, True), (addon.disable, False)):
+        base_context.console.stdout_lines.clear()
+        assert action(base_context, argparse.Namespace()) == 0
+        assert (name in base_context.config.get("addons.enabled")) is enabled
+        if output != "basic":
+            (document,) = base_context.console.stdout_lines
+            result = json.loads(document) if output == "json" else yaml.safe_load(document)
+            assert result["message"]
+            assert result["addon"] == name
+            assert result["enabled"] is enabled
+            if name == "product-demos":
+                assert result["message"] == (
+                    "Product demos installed" if enabled else "product-demos disabled"
+                )
     assert base_context.runner.calls
     assert all(call.argv[0] == "kubectl" for call in base_context.runner.calls)
 

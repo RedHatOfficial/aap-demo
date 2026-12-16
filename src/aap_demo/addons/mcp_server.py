@@ -29,7 +29,6 @@ class McpServerAddon:
     needs_cluster = True
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
-        del args
         _cluster(ctx)
         rollout_timeout = _rollout_timeout(ctx)
         aap_host = _route(ctx, "aap") or f"aap-{ctx.namespace}.apps.127.0.0.1.nip.io"
@@ -66,7 +65,9 @@ class McpServerAddon:
                 "MCP server rollout did not complete", hint=rollout.stderr.strip() or None
             )
         _apply_ingress_ca(ctx, rollout_timeout=rollout_timeout)
-        if shutil.which("claude") is None:
+        if not getattr(args, "configure_claude", True):
+            ctx.console.note("Skipping automatic Claude Code setup.")
+        elif shutil.which("claude") is None:
             ctx.console.note("Claude CLI was not found; skipping automatic Claude Code setup.")
         else:
             token = _generate_token(ctx, aap_host)

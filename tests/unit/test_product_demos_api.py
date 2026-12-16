@@ -102,6 +102,18 @@ def test_list_all_accepts_empty_resources():
     assert client.list_all("gateway", "/users/") == []
 
 
+@pytest.mark.parametrize("link", [False, 0, [], {}, 1, {"private": "secret"}])
+def test_list_all_rejects_non_string_next_without_requesting_it(link):
+    http = FakeHttp([Response(200, {"results": [], "next": link})])
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    with pytest.raises(AddonError, match="pagination link") as error:
+        client.list_all("controller", "/projects/")
+
+    assert "secret" not in str(error.value)
+    assert len(http.calls) == 1
+
+
 def test_list_all_refuses_cross_host_next_link():
     http = FakeHttp([Response(200, {"results": [], "next": "https://other.example.test/leak"})])
     client = ProductDemosClient(http, "aap.example.test", "admin", "pw")

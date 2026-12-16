@@ -10,6 +10,8 @@ from ipaddress import ip_address
 from typing import List, Optional, Tuple
 from urllib.parse import urlencode
 
+import yaml
+
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.gateway import aap_namespace, gateway_route
 from aap_demo.addons.common.kube import as_dict
@@ -18,6 +20,7 @@ from aap_demo.addons.product_demos_api import ProductDemosClient, client_for_con
 from aap_demo.addons.shell import scripts_root
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
+from aap_demo.core.output import render
 
 BASE_NAME = "product-demos-base"
 BASE_TEMPLATE = "APD | Install Base Resources"
@@ -56,6 +59,15 @@ if added:
     project.playbook_files = files + added
     project.save(update_fields=["playbook_files"])
 """
+
+
+def completion(ctx: AppContext, name: str, message: str, *, enabled: bool) -> None:
+    render(
+        ctx.console,
+        {"message": message, "addon": name, "enabled": enabled},
+        output=ctx.output,
+        text=lambda: message,
+    )
 
 
 def _id(resource: dict) -> int:
@@ -107,6 +119,16 @@ def _cleanup(
                 ctx.console.warn(f"Could not remove obsolete AAP resource {path}{identifier}/")
 
 
+def cleanup_projects(ctx: AppContext, client: ProductDemosClient, org: int, project: int) -> None:
+    # The setup playbooks can recreate a legacy project in Default on each run.
+    path = "/projects/"
+    try:
+        matches = _org_resources(client, path, LEGACY_PROJECT, org)
+        _cleanup(ctx, client, path, matches, keep=project)
+    except AddonError:
+        ctx.console.warn("Could not check for duplicate Product Demos projects in Default.")
+
+
 def _wait_settings(ctx: AppContext, key: str) -> Tuple[int, float]:
     attempts_name = f"{key}_ATTEMPTS"
     delay_name = f"{key}_DELAY"
@@ -150,6 +172,46 @@ def _require_subscription(client: ProductDemosClient) -> None:
         )
 
 
+def _gateway_override(raw: str, host: str, service_ip: str) -> Optional[str]:
+    invalid = AddonError("Invalid default instance group pod_spec_override")
+    if not isinstance(raw, str):
+        raise invalid
+    try:
+        override = yaml.safe_load(raw) if raw.strip() else {}
+        if not isinstance(override, dict):
+            raise invalid
+        spec = override.setdefault("spec", {})
+        if not isinstance(spec, dict) or not isinstance(spec.get("hostAliases", []), list):
+            raise invalid
+        aliases = spec.get("hostAliases", [])
+        merged = []
+        current = []
+        for alias in aliases:
+            if not isinstance(alias, dict) or not isinstance(alias.get("ip"), str):
+                raise invalid
+            ip_address(alias["ip"])
+            names = alias.get("hostnames")
+            if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+                raise invalid
+            current.extend([alias["ip"]] * names.count(host))
+            if host not in names:
+                merged.append(alias)
+            elif any(n != host for n in names):
+                merged.append({**alias, "hostnames": [n for n in names if n != host]})
+        if current == [service_ip]:
+            return None
+        for alias in merged:
+            if alias["ip"] == service_ip:
+                alias["hostnames"] = [*alias["hostnames"], host]
+                break
+        else:
+            merged.append({"ip": service_ip, "hostnames": [host]})
+        spec["hostAliases"] = merged
+        return json.dumps(override, allow_nan=False)
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
+        raise invalid from None
+
+
 def _job_hostname(ctx: AppContext, client: ProductDemosClient, namespace: str) -> str:
     result = ctx.runner.run(
         [
@@ -180,13 +242,14 @@ def _job_hostname(ctx: AppContext, client: ProductDemosClient, namespace: str) -
     group = client.find("controller", "/instance_groups/?name=default", name="default")
     if group is None:
         raise AddonError("Could not configure MicroShift job networking for Product Demos")
-    override = {"spec": {"hostAliases": [{"ip": service_ip, "hostnames": [host]}]}}
-    client.call(
-        "controller",
-        "PATCH",
-        f"/instance_groups/{_id(group)}/",
-        {"pod_spec_override": json.dumps(override)},
-    )
+    override = _gateway_override(group.get("pod_spec_override", ""), host, service_ip)
+    if override is not None:
+        client.call(
+            "controller",
+            "PATCH",
+            f"/instance_groups/{_id(group)}/",
+            {"pod_spec_override": override},
+        )
     return f"http://{client.route}"
 
 
@@ -534,7 +597,10 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
     _apply_overlays(ctx, namespace, pod, project, overlays)
     launch = client.call("controller", "POST", f"{path}{template}/launch/", {"extra_vars": extra})
     job = _id(as_dict(launch.body))
-    monitor_job(ctx, client, job, "APD base install")
+    try:
+        monitor_job(ctx, client, job, "APD base install")
+    finally:
+        cleanup_projects(ctx, client, org, project)
     return client
 
 
@@ -553,7 +619,7 @@ class ProductDemosBaseAddon:
             enabled.append(self.name)
         set_enabled_names(ctx, enabled, save=True)
         wire_credentials(ctx, client)
-        ctx.console.success("Product Demos base enabled")
+        completion(ctx, self.name, "Product Demos base enabled", enabled=True)
         ctx.console.note(
             "Run aap-demo enable product-demos to install the five default domains. "
             "Include satellite in PRODUCT_DEMOS_DOMAINS to opt in during that install. "
@@ -591,5 +657,5 @@ class ProductDemosBaseAddon:
             f"Optionally remove '{ee_name}' from Execution Environments."
         )
         set_enabled_names(ctx, [name for name in enabled if name != self.name], save=True)
-        ctx.console.success("Product Demos base disabled")
+        completion(ctx, self.name, "Product Demos base disabled", enabled=False)
         return 0

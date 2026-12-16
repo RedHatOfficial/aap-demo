@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import json
+import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+import yaml
 
-from aap_demo.addons import product_demos
+from aap_demo.addons import ao, mcp_server, product_demos
 from aap_demo.addons.ao import AoAddon, llm
+from aap_demo.addons.ao.api import Response
 from aap_demo.addons.base import Addon
 from aap_demo.addons.product_demos import ProductDemosAddon
 from aap_demo.addons.product_demos_fleet import NoFleetHostError
@@ -169,7 +173,7 @@ def test_ao_failure_only_removes_new_aggregate_state(
     app_ctx.config.set("addons.enabled", initial)
     lifecycle.discover_fleet_host.side_effect = None
     lifecycle.discover_fleet_host.return_value = "fleet-ubi9"
-    failure = error_class("AO setup failed")
+    failure = error_class("private message", hint="private hint")
 
     def fail(ctx, args):
         recorded = ctx.config.get("addons.enabled")
@@ -182,7 +186,8 @@ def test_ao_failure_only_removes_new_aggregate_state(
     with pytest.raises(error_class) as error:
         ProductDemosAddon().enable(app_ctx, argparse.Namespace())
 
-    assert error.value is failure
+    assert "private" not in str(error.value) + (error.value.hint or "")
+    assert error.value.__context__ is None
     assert app_ctx.config.get("addons.enabled") == [*initial, BASE, "mcp-server"]
 
 
@@ -197,3 +202,77 @@ def test_disable_removes_only_local_aggregate_state(app_ctx):
     assert "APD | Install Domain Demo" in app_ctx.console.stdout
     assert "SATELLITE |" in app_ctx.console.stdout
     assert "product-demos disabled" in app_ctx.console.stdout
+
+
+@pytest.fixture
+def nested_ao(app_ctx, monkeypatch):
+    monkeypatch.setattr(product_demos, "discover_fleet_host", lambda ctx: "fleet-ubi9")
+    monkeypatch.setattr(product_demos, "ensure_base", lambda ctx: SimpleNamespace(route="aap.test"))
+    monkeypatch.setattr(product_demos, "install_domain", Mock())
+    monkeypatch.setattr(product_demos, "wire_credentials", Mock())
+    monkeypatch.setattr(ao.deps.mcp, "installed", lambda ctx: False)
+    monkeypatch.setattr(ao.deps.pull_secret, "discover", lambda ctx: None)
+    monkeypatch.setattr(ao.postgres, "cnpg_cluster", lambda ctx: "")
+    monkeypatch.setattr(ao.instance, "ingress_host", lambda ctx, ns: "ao.test")
+    monkeypatch.setattr(ao.instance, "already_running", lambda ctx, **kwargs: (1, 1))
+    monkeypatch.setattr(AoAddon, "_adopt", Mock())
+    monkeypatch.setattr(ao.instance, "configure_local_access", Mock())
+    monkeypatch.setattr(ao.instance, "allow_aap_ingress", Mock())
+    monkeypatch.setattr(ao.admin, "saved", lambda ctx: "synthetic-ao-password")
+    monkeypatch.setattr(ao.wiring, "wire", Mock(return_value=None))
+    monkeypatch.setattr(
+        mcp_server.shutil, "which", lambda name: "/bin/claude" if name == "claude" else None
+    )
+    monkeypatch.setattr(mcp_server, "_apply_ingress_ca", Mock())
+    runner = app_ctx.runner
+    runner.ok("kubectl cluster-info").ok("kubectl get route aap", "aap.apps.example.test")
+    runner.ok("kubectl get ingresses.config/cluster").ok("kubectl apply")
+    runner.ok("kubectl get deployment aap-mcp-server").ok("kubectl rollout status")
+    runner.ok("kubectl get routes", "ao.example.test")
+    runner.ok("kubectl get secret aap-admin-password", "cHc=")
+    runner.fail("curl")
+
+
+@pytest.mark.parametrize("output", ["basic", "json", "yaml"])
+def test_nested_ao_mcp_skips_claude_and_emits_only_aggregate(app_ctx, nested_ao, output, capsys):
+    app_ctx.output = output
+    app_ctx.console.structured = output != "basic"
+    assert ProductDemosAddon().enable(app_ctx, argparse.Namespace()) == 0
+    assert app_ctx.config.get("addons.enabled") == [AGGREGATE, BASE, "mcp-server", "ao"]
+    captured = capsys.readouterr()
+    assert not captured.out and not captured.err
+    assert "synthetic-ao-password" not in app_ctx.console.stdout + app_ctx.console.stderr
+    assert all(call.argv[0] == "kubectl" for call in app_ctx.runner.calls)
+    assert not app_ctx.runner.called("kubectl get secret aap-admin-password")
+    if output != "basic":
+        (document,) = app_ctx.console.stdout_lines
+        result = json.loads(document) if output == "json" else yaml.safe_load(document)
+        assert result == {"message": "Product demos installed", "addon": AGGREGATE, "enabled": True}
+
+
+def test_nested_ao_credential_api_failure_is_redacted(app_ctx, nested_ao):
+    client = Mock()
+    client.default_project.return_value = "1"
+    client.get.side_effect = [
+        Response(200, {"results": [{"name": "token", "id": 2}]}),
+        Response(200, {"results": []}),
+    ]
+    client.call.return_value = Response(400, {"detail": "synthetic-credential-body"})
+
+    def wire(ctx, namespace, **kwargs):
+        if "sleep" in kwargs:
+            ao.wiring.ensure_credential(client, "demo", "token", {})
+
+    ao.wiring.wire.side_effect = wire
+
+    with pytest.raises(AddonError, match="Automation Orchestrator") as error:
+        ProductDemosAddon().enable(app_ctx, argparse.Namespace())
+
+    client.call.assert_called_once()
+    output = app_ctx.console.stdout + app_ctx.console.stderr + (error.value.hint or "")
+    output += "".join(
+        traceback.format_exception(type(error.value), error.value, error.value.__traceback__)
+    )
+    assert "synthetic-" not in output
+    assert error.value.__context__ is None
+    assert app_ctx.config.get("addons.enabled") == [BASE, "mcp-server"]

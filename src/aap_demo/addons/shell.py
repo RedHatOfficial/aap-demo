@@ -20,7 +20,7 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.core.output import is_structured, render
 
-#: Installers shipped beside this package, and present in a git checkout.
+#: Shell registration only. pyproject.toml lists the installers shipped in the wheel.
 BUNDLED_ADDON_DIRS: tuple = (
     "eda-playground",
     "ao",

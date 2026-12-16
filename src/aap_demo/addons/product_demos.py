@@ -8,14 +8,15 @@ from dataclasses import replace
 from aap_demo.addons.ao import llm
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
-from aap_demo.addons.product_demos_base import BASE_NAME, ensure_base
+from aap_demo.addons.product_demos_base import BASE_NAME, completion, ensure_base
 from aap_demo.addons.product_demos_domains import APD_ORGANIZATION, DOMAINS, install_domain
 from aap_demo.addons.product_demos_fleet import NoFleetHostError, discover_fleet_host
 from aap_demo.addons.product_demos_wiring import wire_credentials
 from aap_demo.core import prompts
+from aap_demo.core.console import Console
 from aap_demo.core.context import AppContext
-from aap_demo.core.errors import AddonError
-from aap_demo.core.output import is_structured, render
+from aap_demo.core.errors import AddonError, UsageError
+from aap_demo.core.output import is_structured
 
 DEFAULT_DOMAINS = ("linux", "windows", "network", "cloud", "openshift")
 
@@ -23,9 +24,24 @@ DEFAULT_DOMAINS = ("linux", "windows", "network", "cloud", "openshift")
 def _enable_ao(ctx: AppContext, fleet_host: str) -> None:
     from aap_demo.addons import get
 
-    if not llm.configured_provider(ctx):
-        ctx = replace(ctx, env={**ctx.env, "AO_LLM_PROVIDER": "none"})
-    get("ao").enable(ctx, argparse.Namespace(addon="ao", addon_args=[], fleet_host=fleet_host))
+    # Standalone AO shows the admin password and MCP renders its own completion.
+    env = dict(ctx.env)
+    args = argparse.Namespace(
+        addon="ao", addon_args=[], fleet_host=fleet_host, configure_claude=False
+    )
+    try:
+        if not llm.configured_provider(ctx):
+            env["AO_LLM_PROVIDER"] = "none"
+        child = replace(ctx, console=Console(quiet=True), output="basic", env=env)
+        get("ao").enable(child, args)
+        return
+    except Exception as exc:
+        # AO credential errors can contain the API response in their message or hint.
+        error = UsageError if isinstance(exc, UsageError) else AddonError
+    raise error(
+        "Automation Orchestrator setup failed after installing Product Demos.",
+        hint="Check the AO configuration and run aap-demo enable product-demos again.",
+    )
 
 
 class ProductDemosAddon:
@@ -50,7 +66,12 @@ class ProductDemosAddon:
                 "No ready Fleet host found. To run end-to-end workflows using Fleet, "
                 "first run aap-demo enable fleet, then enable product-demos again."
             )
-            if not ctx.assume_yes and not ctx.quiet and prompts.can_ask(ctx.env):
+            if (
+                not is_structured(ctx.output)
+                and not ctx.assume_yes
+                and not ctx.quiet
+                and prompts.can_ask(ctx.env)
+            ):
                 if not prompts.confirm("Continue installing Product Demos without Fleet? [y/N] "):
                     ctx.console.out("Product Demos installation cancelled.")
                     return 0
@@ -79,7 +100,7 @@ class ProductDemosAddon:
         if fleet_host:
             try:
                 _enable_ao(ctx, fleet_host)
-            except Exception:
+            except (AddonError, UsageError):
                 if not was_enabled:
                     set_enabled_names(
                         ctx, [name for name in enabled_names(ctx) if name != self.name], save=True
@@ -89,7 +110,7 @@ class ProductDemosAddon:
             ctx.console.note(
                 f"Log into AAP at https://{client.route} and open '{APD_ORGANIZATION}'."
             )
-        self._say(ctx, "Product demos installed", enabled=True)
+        completion(ctx, self.name, "Product demos installed", enabled=True)
         return 0
 
     def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
@@ -108,15 +129,5 @@ class ProductDemosAddon:
                 f"Open '{APD_ORGANIZATION}' to delete demo content templates starting with "
                 f"{prefixes}."
             )
-        self._say(ctx, f"{self.name} disabled", enabled=False)
+        completion(ctx, self.name, f"{self.name} disabled", enabled=False)
         return 0
-
-    def _say(self, ctx: AppContext, message: str, *, enabled: bool) -> None:
-        if is_structured(ctx.output):
-            render(
-                ctx.console,
-                {"message": message, "addon": self.name, "enabled": enabled},
-                output=ctx.output,
-            )
-            return
-        ctx.console.out(message)

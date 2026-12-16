@@ -54,7 +54,9 @@ class WiringHttp(Http):
         if path in self.failed:
             return Response(400, {"detail": SENTINEL})
         if path == "/api/gateway/v1/tokens/":
-            return Response(201, {"token": SENTINEL})
+            return Response(201, {"id": 56, "token": SENTINEL})
+        if method == "DELETE":
+            return Response(204, {})
         assert method == "PATCH"
         return Response(200, {})
 
@@ -309,3 +311,55 @@ def test_standalone_base_records_success_before_best_effort_wiring(app_ctx, apd,
     assert "Galaxy credentials were not updated" in app_ctx.console.stderr
     assert "Run aap-demo enable again to retry wiring" in app_ctx.console.stderr
     assert SENTINEL not in app_ctx.console.stdout + app_ctx.console.stderr
+
+
+@pytest.mark.parametrize("status", [400, 403, 408, 503, None])
+def test_revoke_only_new_callback_token_after_definitive_rejection(
+    app_ctx, apd, monkeypatch, status
+):
+    http, client = apd
+    http.add(AAP, 7)
+    app_ctx.runner.ok(INGRESS, "apps.example.test")
+    call = http.call
+
+    def reject(method, url, **kwargs):
+        if method == "PATCH":
+            if status is None:
+                raise OSError(SENTINEL)
+            return Response(status, {"detail": SENTINEL})
+        return call(method, url, **kwargs)
+
+    monkeypatch.setattr(http, "call", reject)
+    wire_credentials(app_ctx, client)
+    assert [path for method, path, _ in http.writes if method == "DELETE"] == (
+        ["/api/gateway/v1/tokens/56/"] if status in (400, 403) else []
+    )
+    assert "AAP credentials were not updated" in app_ctx.console.stderr
+    assert SENTINEL not in app_ctx.console.stdout + app_ctx.console.stderr
+
+
+def test_invalid_callback_target_cannot_mint_a_token(app_ctx, apd):
+    http, client = apd
+    http.add(AAP, None)
+    app_ctx.runner.ok(INGRESS, "apps.example.test")
+    wire_credentials(app_ctx, client)
+    assert "AAP credentials were not updated" in app_ctx.console.stderr
+    assert not http.writes
+
+
+@pytest.mark.parametrize("issued", [{"id": True}, {}, {"id": -1}, {"id": "unverified"}])
+def test_rejection_without_valid_new_token_id_never_revokes(app_ctx, apd, monkeypatch, issued):
+    http, client = apd
+    http.add(AAP, 7)
+    app_ctx.runner.ok(INGRESS, "apps.example.test")
+    http.failed.add("/credentials/7/")
+    call = http.call
+
+    def issue(method, url, **kwargs):
+        if method == "POST":
+            return Response(201, {"token": SENTINEL, **issued})
+        return call(method, url, **kwargs)
+
+    monkeypatch.setattr(http, "call", issue)
+    wire_credentials(app_ctx, client)
+    assert [method for method, path, body in http.writes] == ["PATCH"]

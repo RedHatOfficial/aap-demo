@@ -5,6 +5,7 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 
 from aap_demo.addons import product_demos_base as base
 from aap_demo.addons.ao.api import Response
@@ -464,3 +465,119 @@ def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(base_con
     assert "Custom Demos EE" in base_context.console.stdout
     assert not fake_apd_api.calls
     assert not base_context.runner.calls
+
+
+def test_microshift_merges_gateway_alias_once(base_context, fake_apd_api):
+    api = fake_apd_api
+    api.route = "aap.127.0.0.1.nip.io"
+    register_microshift_gateway(base_context.runner, api.route)
+    group = api.resources["/instance_groups/"][0]
+    group["pod_spec_override"] = f"""
+metadata:
+  labels: {{demo: custom}}
+spec:
+  serviceAccountName: custom
+  hostAliases:
+  - ip: 10.0.0.5
+    hostnames: [{api.route}, another.test]
+  - ip: 10.0.0.3
+    hostnames: [{api.route}]
+  - ip: 10.0.0.4
+    hostnames: [unrelated.test]
+"""
+    for _ in range(2):
+        assert base._job_hostname(base_context, api, "demo-ns") == f"http://{api.route}"
+    assert yaml.safe_load(group["pod_spec_override"]) == {
+        "metadata": {"labels": {"demo": "custom"}},
+        "spec": {
+            "serviceAccountName": "custom",
+            "hostAliases": [
+                {"ip": "10.0.0.5", "hostnames": ["another.test"]},
+                {"ip": "10.0.0.4", "hostnames": ["unrelated.test"]},
+                {"ip": "10.0.0.2", "hostnames": [api.route]},
+            ],
+        },
+    }
+    assert len(api.writes) == 1
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "secret: [",
+        "[]",
+        "spec: []",
+        "spec: {hostAliases: {}}",
+        "spec: {hostAliases: [secret]}",
+        "spec: {hostAliases: [{ip: invalid, hostnames: [secret]}]}",
+        "spec: {hostAliases: [{ip: 10.0.0.1, hostnames: secret}]}",
+        42,
+    ],
+)
+def test_microshift_refuses_malformed_pod_spec(base_context, fake_apd_api, override):
+    api = fake_apd_api
+    api.route = "aap.127.0.0.1.nip.io"
+    register_microshift_gateway(base_context.runner, api.route)
+    api.resources["/instance_groups/"][0]["pod_spec_override"] = override
+    with pytest.raises(AddonError, match="pod_spec_override") as error:
+        base.ensure_base(base_context)
+    assert "secret" not in str(error.value)
+    assert not api.writes
+
+
+@pytest.mark.parametrize("bootstrap", ["Custom Project", base.LEGACY_PROJECT])
+def test_setup_jobs_clean_recreated_default_org_projects(
+    base_context, fake_apd_api, monkeypatch, bootstrap
+):
+    from aap_demo.addons.product_demos_domains import DOMAINS, install_domain
+
+    api = fake_apd_api
+    base_context.env["APD_BOOTSTRAP_PROJECT_NAME"] = bootstrap
+    api.add("/projects/", id=12, name=bootstrap, organization=2)
+    api.add("/projects/", id=13, name=base.LEGACY_PROJECT, organization=3)
+    api.job_status = ["successful"] * 3
+    call = api.call
+
+    def setup(api_name, method, path, body=None):
+        if path.endswith("/launch/"):
+            assert [p["id"] for p in api.resources["/projects/"]] == [12, 13]
+        result = call(api_name, method, path, body)
+        if path == "/jobs/99/":
+            api.add("/projects/", id=90, name=base.LEGACY_PROJECT, organization=2)
+        return result
+
+    monkeypatch.setattr(api, "call", setup)
+    base.ensure_base(base_context)
+    for domain in ("linux", "windows"):
+        assert [p["id"] for p in api.resources["/projects/"]] == [12, 13]
+        api.add("/projects/", id=91, name=base.LEGACY_PROJECT, organization=2)
+        install_domain(base_context, api, DOMAINS[domain])
+    assert [p["id"] for p in api.resources["/projects/"]] == [12, 13]
+    assert [t["project"] for t in api.resources["/job_templates/"]] == [12, 12, 12]
+
+
+def test_microshift_uses_existing_gateway_ip_without_rewriting_current_alias():
+    raw = "spec: {hostAliases: [{ip: 10.0.0.2, hostnames: [another.test]}]}"
+    updated = base._gateway_override(raw, "gateway.test", "10.0.0.2")
+    assert yaml.safe_load(updated)["spec"]["hostAliases"] == [
+        {"ip": "10.0.0.2", "hostnames": ["another.test", "gateway.test"]}
+    ]
+    assert base._gateway_override(updated, "gateway.test", "10.0.0.2") is None
+
+
+def test_project_cleanup_failure_preserves_job_diagnostic(base_context, fake_apd_api, monkeypatch):
+    api = fake_apd_api
+    api.job_status = ["failed"]
+    original = api.list_all
+
+    def list_all(name, path):
+        if not api.job_status and path.startswith("/projects/"):
+            raise AddonError("private")
+        return original(name, path)
+
+    monkeypatch.setattr(api, "list_all", list_all)
+    with pytest.raises(AddonError, match="APD base install failed") as error:
+        base.ensure_base(base_context)
+    assert "View job output" in error.value.hint
+    assert "duplicate Product Demos projects" in base_context.console.stderr
+    assert "private" not in base_context.console.stderr
