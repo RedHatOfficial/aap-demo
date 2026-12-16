@@ -40,15 +40,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TEST_TAG: ${{ inputs.tag }}
+          # Release-event fields go through env: so the Actions expression
+          # engine never interpolates them into the bash script itself
+          # (env values are not re-parsed as shell).
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          EVENT_URL: ${{ github.event.release.html_url }}
+          EVENT_BODY: ${{ github.event.release.body }}
         run: |
           if [ -n "$TEST_TAG" ]; then
             tag="$TEST_TAG"
             url=$(gh release view "$tag" --json url --jq .url)
             body=$(gh release view "$tag" --json body --jq .body)
           else
-            tag="${{ github.event.release.tag_name }}"
-            url="${{ github.event.release.html_url }}"
-            body="${{ github.event.release.body }}"
+            tag="$EVENT_TAG"
+            url="$EVENT_URL"
+            body="$EVENT_BODY"
           fi
           {
             echo "tag<<RELEASE_EOF"

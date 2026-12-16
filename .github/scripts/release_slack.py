@@ -21,7 +21,7 @@ MAX_BODY_CHARS = 2400
 HANDLE_RE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?)")
 
 
-def env(name: str, required: bool = True) -> str | None:
+def env(name: str, required: bool = True) -> str:
     value = os.environ.get(name, "").strip()
     if not value and required:
         print(f"::error::{name} is not set")
@@ -56,6 +56,9 @@ def trim_body(body: str) -> str:
         # into member mentions (display names) even inside code blocks.
         # The contributors line below carries the handles instead.
         stripped = HANDLE_RE.sub(lambda m: m.group(1), stripped)
+        # Break up triple backticks so the notes cannot close the code
+        # fence and inject mrkdwn (zero-width space, invisible in Slack).
+        stripped = stripped.replace("```", "`\u200b``")
         lines.append(stripped)
         total += len(stripped)
     return "\n".join(lines).strip()
@@ -73,9 +76,7 @@ def contributor_links(body: str) -> list[str]:
         handle = match.group(1)
         if handle.lower() not in [h.lower() for h in seen]:
             seen.append(handle)
-    return [
-        f"<https://github.com/{handle}|@{handle}>" for handle in seen
-    ]
+    return [f"<https://github.com/{handle}|@{handle}>" for handle in seen]
 
 
 def main() -> None:
@@ -83,8 +84,11 @@ def main() -> None:
     channel = env("SLACK_CHANNEL")
     tag = env("RELEASE_TAG")
     url = env("RELEASE_URL")
-    body = env("RELEASE_BODY", required=False) or ""
+    body = env("RELEASE_BODY", required=False)
     repo = env("REPO_NAME", required=False) or "aap-demo"
+
+    notes = trim_body(body)
+    contributors = contributor_links(body)
 
     payload = {
         "channel": channel,
@@ -120,11 +124,11 @@ def main() -> None:
                         "type": "section",
                         "text": {
                             "type": "mrkdwn",
-                            "text": f"```{trim_body(body)}```",
+                            "text": f"```{notes}```",
                         },
                     }
                 ]
-                if trim_body(body)
+                if notes
                 else []
             ),
             *(
@@ -133,23 +137,18 @@ def main() -> None:
                         "type": "section",
                         "text": {
                             "type": "mrkdwn",
-                            "text": "*Contributors:* "
-                            + " · ".join(contributor_links(body)),
+                            "text": "*Contributors:* " + " · ".join(contributors),
                         },
                     }
                 ]
-                if contributor_links(body)
+                if contributors
                 else []
             ),
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": (
-                        f"*To upgrade:*\n"
-                        f"```aap-demo update```\n"
-                        f"```pipx upgrade aap-demo```"
-                    ),
+                    "text": ("*To upgrade:*\n```aap-demo update```\n```pipx upgrade aap-demo```"),
                 },
             },
             # One link line at the bottom, carbonite-style; unfurling is
