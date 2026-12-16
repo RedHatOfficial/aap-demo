@@ -7,7 +7,8 @@
   vars:
     publication_payload_raw: "{{ review_publication_payload | default('{}', true) }}"
     publication_payload: >-
-      {{ publication_payload_raw
+      {{ publication_payload_raw | open_review(review_signing_key) if ao_pr_repository is defined
+         else publication_payload_raw
          if (publication_payload_raw is mapping)
          else (publication_payload_raw | from_json) }}
     publication_repository: >-
@@ -48,6 +49,16 @@
           a saved plaibook result payload.
       when: publication_token | length > 0
 
+    - name: Identify the authenticated GitHub publisher
+      ansible.builtin.uri:
+        url: https://api.github.com/user
+        headers:
+          Authorization: "Bearer {{ publication_token }}"
+        follow_redirects: none
+      register: publisher
+      no_log: true
+      when: publication_token | length > 0
+
     - name: Build the stale-findings issue body
       ansible.builtin.set_fact:
         stale_findings_issue_body: |-
@@ -85,6 +96,7 @@
         return_content: true
         status_code: 200
         validate_certs: true
+        follow_redirects: none
       register: github_open_issues
       changed_when: false
       no_log: true
@@ -96,13 +108,17 @@
       ansible.builtin.set_fact:
         github_stale_issue_id: >-
           {{ (github_open_issues.json | default([])
-              | selectattr('body', 'defined')
-              | selectattr('body', 'search', '<!-- aap-demo-plaibook-stale-findings -->')
+              | selectattr('user', 'mapping')
+              | selectattr('user.id', 'defined')
+              | selectattr('user.id', 'equalto', publisher.json.id)
+              | selectattr('body', 'string')
+              | rejectattr('pull_request', 'defined')
+              | selectattr('body', 'match', '^<!-- aap-demo-plaibook-stale-findings -->')
               | selectattr('body', 'search',
-                  'https://github.com/' ~ publication_repository ~ '/pull/'
-                  ~ (publication_number | string))
+                  'https://github.com/' ~ (publication_repository | regex_escape) ~ '/pull/'
+                  ~ (publication_number | string) ~ '[)]')
               | map(attribute='number') | list | first) | default(0) | int }}
-      when: github_open_issues is defined
+      when: github_open_issues.json is defined
 
     - name: Update the stale-findings issue
       ansible.builtin.uri:
@@ -119,6 +135,7 @@
           state: open
         status_code: 200
         validate_certs: true
+        follow_redirects: none
       register: github_stale_issue_write
       changed_when: true
       failed_when: false
@@ -141,6 +158,7 @@
           body: "{{ stale_findings_issue_body }}"
         status_code: 201
         validate_certs: true
+        follow_redirects: none
       register: github_stale_issue_write
       changed_when: true
       failed_when: false
@@ -161,11 +179,6 @@
           ## Plaibook review: {{ publication_payload.verdict | default('UNKNOWN') }}
 
           **Review status:** {{ publication_payload.status | default('unknown') }}
-          {% if publication_payload.error | default('') | length > 0 %}
-
-          **Review details:** {{ publication_payload.error }}
-          {% endif %}
-
           **Score:** {{ publication_payload.score | default('n/a') }}
           **Commit:** {{ publication_payload.commit | default('n/a') }}
 
@@ -222,6 +235,7 @@
         return_content: true
         status_code: 200
         validate_certs: true
+        follow_redirects: none
       register: github_review_comments
       changed_when: false
       no_log: true
@@ -233,10 +247,13 @@
       ansible.builtin.set_fact:
         github_review_comment_id: >-
           {{ (github_review_comments.json | default([])
-              | selectattr('body', 'defined')
-              | selectattr('body', 'search', '<!-- aap-demo-plaibook-review -->')
+              | selectattr('user', 'mapping')
+              | selectattr('user.id', 'defined')
+              | selectattr('user.id', 'equalto', publisher.json.id)
+              | selectattr('body', 'string')
+              | selectattr('body', 'match', '^<!-- aap-demo-plaibook-review -->')
               | map(attribute='id') | list | first) | default(0) | int }}
-      when: github_review_comments is defined
+      when: github_review_comments.json is defined
 
     - name: Update the marked PR review comment
       ansible.builtin.uri:
@@ -251,6 +268,7 @@
           body: "{{ review_comment_body }}"
         status_code: 200
         validate_certs: true
+        follow_redirects: none
       register: github_review_comment_write
       changed_when: true
       failed_when: false
@@ -272,6 +290,7 @@
           body: "{{ review_comment_body }}"
         status_code: 201
         validate_certs: true
+        follow_redirects: none
       register: github_review_comment_write
       changed_when: true
       failed_when: false

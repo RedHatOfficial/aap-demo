@@ -18,6 +18,7 @@ def test_bridge_always_publishes_payload_when_publication_is_requested() -> None
     )
 
     assert task["when"] == ["bridge_prepare_publication | bool"]
-    payload = task["ansible.builtin.set_stats"]["data"]["review_publication_payload"]
+    assert "seal_review" in task["ansible.builtin.set_stats"]["data"]["review_publication_payload"]
+    payload = task["vars"]["review_data"]
     assert "'status': plaibook_result.status | default('failed')" in payload
     assert "'head_sha': requested_sha" in payload
