@@ -25,7 +25,8 @@ class FakeProductDemosClient:
         self.licensed = True
         self.ready_after = 0
         self.update_start_fails = False
-        self.project_status = "running"
+        self.project_status = ["running"]
+        self.project_update_fields = {"current_update": 98}
         self.update_status = "successful"
         self.job_status = ["running", "successful"]
 
@@ -40,8 +41,7 @@ class FakeProductDemosClient:
         self.calls.append((api, "GET", path, None))
         parsed = urlsplit(path)
         params = parse_qs(parsed.query)
-        if parsed.path == "/project_updates/":
-            return [{"id": 98}]
+        assert parsed.path != "/project_updates/", "unexpected traversal of project update history"
         if parsed.path == "/organizations/" and self.ready_after:
             self.ready_after -= 1
             raise AddonError("AAP API request failed")
@@ -76,7 +76,11 @@ class FakeProductDemosClient:
         elif collection == "/project_updates/":
             result = {"id": 98, "status": self.update_status, "job_explanation": self.password}
         elif method == "GET" and collection == "/projects/":
-            result = {"id": int(parts[1]), "status": self.project_status, "current_update": 98}
+            result = {
+                "id": int(parts[1]),
+                "status": self.project_status.pop(0),
+                **self.project_update_fields,
+            }
         elif path.endswith("/credentials/") and len(parts) == 3:
             result = {}
         elif path.endswith("/launch/"):
@@ -233,6 +237,51 @@ def test_base_adopts_legacy_project_and_cleans_duplicates_only_in_default_org(
     }
 
 
+def register_microshift_gateway(runner, host):
+    labels = {
+        "app.kubernetes.io/component": "aap-gateway",
+        "app.kubernetes.io/managed-by": "aap-operator",
+    }
+    deployment = {"kind": "Deployment", "name": "gateway", "uid": "deploy-uid", "controller": True}
+    replica_set = {"kind": "ReplicaSet", "name": "gateway-rs", "uid": "rs-uid", "controller": True}
+    platform = {"kind": "AnsibleAutomationPlatform", "name": "aap", "uid": "aap-uid"}
+    ready_pod = {"name": "gateway-rs-pod", "uid": "pod-uid"}
+    resources = {
+        "aap": [{"metadata": {"name": "aap", "uid": "aap-uid"}}],
+        "deploy": [
+            {
+                "metadata": {**deployment, "ownerReferences": [platform]},
+                "spec": {"selector": {"matchLabels": labels}},
+            }
+        ],
+        "rs": [{"metadata": {**replica_set, "ownerReferences": [deployment]}}],
+        "pods": [
+            {
+                "metadata": {**ready_pod, "labels": labels, "ownerReferences": [replica_set]},
+                "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]},
+            }
+        ],
+        "svc": [
+            {"metadata": {"name": "aap"}, "spec": {"clusterIP": "10.0.0.1", "selector": labels}},
+            {
+                "metadata": {"name": "aap-api"},
+                "spec": {"clusterIP": "10.0.0.2", "selector": labels},
+            },
+        ],
+        "route": [
+            {"spec": {"host": "unrelated.example.test", "to": {"name": "aap"}}},
+            {"spec": {"host": host, "to": {"name": "aap-api"}}},
+        ],
+    }
+    for name, items in resources.items():
+        runner.ok(f"kubectl get {name} -n demo-ns -o json", json.dumps({"items": items}))
+    endpoints = {"subsets": [{"addresses": [{"targetRef": {"kind": "Pod", **ready_pod}}]}]}
+    runner.ok("kubectl get endpoints aap-api -n demo-ns -o json", json.dumps(endpoints))
+    endpoints["subsets"][0]["addresses"][0]["targetRef"]["uid"] = "unrelated-uid"
+    runner.ok("kubectl get endpoints aap -n demo-ns -o json", json.dumps(endpoints))
+    runner.ok("kubectl get svc aap -n demo-ns -o jsonpath={.spec.clusterIP}", "10.0.0.1")
+
+
 def test_base_preserves_install_settings_and_microshift_job_networking(base_context, fake_apd_api):
     fake_apd_api.route = "aap.127.0.0.1.nip.io"
     base_context.env = {
@@ -244,15 +293,13 @@ def test_base_preserves_install_settings_and_microshift_job_networking(base_cont
         "APD_INSTALL_PLAYBOOK": "install-apd.yml",
         "APD_AAP_VERSION": "2.7.1",
     }
-    base_context.runner.ok(
-        "kubectl get svc aap -n demo-ns -o jsonpath={.spec.clusterIP}", "10.0.0.1"
-    )
+    register_microshift_gateway(base_context.runner, fake_apd_api.route)
 
     base.ensure_base(base_context)
 
     api = fake_apd_api
     override = json.loads(api.resources["/instance_groups/"][0]["pod_spec_override"])
-    assert override["spec"]["hostAliases"] == [{"ip": "10.0.0.1", "hostnames": [api.route]}]
+    assert override["spec"]["hostAliases"] == [{"ip": "10.0.0.2", "hostnames": [api.route]}]
     assert api.resources["/credentials/"][0]["inputs"]["aap_hostname"] == f"http://{api.route}"
     project = api.resources["/projects/"][0]
     assert (project["name"], project["scm_url"], project["scm_branch"]) == (
@@ -269,6 +316,16 @@ def test_base_preserves_install_settings_and_microshift_job_networking(base_cont
     payload = json.loads(overlay.input)
     assert set(payload["playbooks"]) == {"install-apd.yml"}
     assert not payload["register"]
+
+
+def test_base_refuses_microshift_alias_when_verified_route_changed(base_context, fake_apd_api):
+    fake_apd_api.route = "old.127.0.0.1.nip.io"
+    register_microshift_gateway(base_context.runner, "new.127.0.0.1.nip.io")
+
+    with pytest.raises(AddonError, match="verified gateway"):
+        base.ensure_base(base_context)
+
+    assert not fake_apd_api.writes
 
 
 def test_base_subscription_is_checked_before_mutating_api_or_cluster(base_context, fake_apd_api):
@@ -306,12 +363,28 @@ def test_base_uses_configured_waits_and_reports_safe_sync_diagnostics(
     assert not base_context.runner.called("kubectl exec")
 
 
-def test_base_waits_for_project_update_already_in_progress(base_context, fake_apd_api):
+@pytest.mark.parametrize(
+    "fields", [{"current_update": 98}, {"summary_fields": {"current_update": {"id": 98}}}]
+)
+def test_base_waits_for_project_update_already_in_progress(base_context, fake_apd_api, fields):
     fake_apd_api.update_start_fails = True
+    fake_apd_api.project_update_fields = fields
 
     base.ensure_base(base_context)
 
     assert ("controller", "GET", "/project_updates/98/", None) in fake_apd_api.calls
+
+
+def test_base_waits_on_project_when_active_update_id_is_unavailable(base_context, fake_apd_api):
+    fake_apd_api.update_start_fails = True
+    fake_apd_api.project_update_fields = {}
+    fake_apd_api.project_status = ["running", "successful"]
+
+    base.ensure_base(base_context)
+
+    project = fake_apd_api.resources["/projects/"][0]
+    assert fake_apd_api.calls.count(("controller", "GET", f"/projects/{project['id']}/", None)) == 2
+    assert not any("/project_updates/" in call[2] for call in fake_apd_api.calls)
 
 
 def test_base_failed_job_keeps_enable_unrecorded(base_context, fake_apd_api):

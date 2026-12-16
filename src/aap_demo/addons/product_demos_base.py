@@ -6,11 +6,12 @@ import json
 import math
 import re
 import time
+from ipaddress import ip_address
 from typing import List, Optional, Tuple
 from urllib.parse import urlencode
 
 from aap_demo.addons.base import AddonKind
-from aap_demo.addons.common.gateway import aap_namespace
+from aap_demo.addons.common.gateway import aap_namespace, gateway_route
 from aap_demo.addons.common.kube import as_dict
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
 from aap_demo.addons.product_demos_api import ProductDemosClient, client_for_context
@@ -168,16 +169,18 @@ def _job_hostname(ctx: AppContext, client: ProductDemosClient, namespace: str) -
     ):
         return f"https://{client.route}"
 
-    # The local job pod reaches the MicroShift route hostname through the service IP.
-    service = ctx.runner.run(
-        ["kubectl", "get", "svc", "aap", "-n", namespace, "-o", "jsonpath={.spec.clusterIP}"]
-    )
+    # The local job pod reaches the MicroShift gateway through the route's verified Service.
+    host, service_ip = gateway_route(ctx, namespace=namespace)
+    if host != client.route:
+        raise AddonError("The verified gateway route changed before configuring MicroShift jobs")
+    try:
+        service_ip = str(ip_address(service_ip))
+    except ValueError:
+        raise AddonError("The verified gateway Service has no usable ClusterIP") from None
     group = client.find("controller", "/instance_groups/?name=default", name="default")
-    if not service.ok or not service.stdout.strip() or group is None:
+    if group is None:
         raise AddonError("Could not configure MicroShift job networking for Product Demos")
-    override = {
-        "spec": {"hostAliases": [{"ip": service.stdout.strip(), "hostnames": [client.route]}]}
-    }
+    override = {"spec": {"hostAliases": [{"ip": service_ip, "hostnames": [host]}]}}
     client.call(
         "controller",
         "PATCH",
@@ -302,11 +305,11 @@ def _status(body: dict) -> str:
     return status if status in (*ACTIVE, *FAILED, "successful", "never updated") else "unknown"
 
 
-def _read_status(client: ProductDemosClient, path: str) -> str:
+def _read_resource(client: ProductDemosClient, path: str) -> dict:
     try:
-        return _status(as_dict(client.call("controller", "GET", path).body))
+        return as_dict(client.call("controller", "GET", path).body)
     except AddonError:
-        return "unknown"
+        return {}
 
 
 def _sync_project(
@@ -319,19 +322,19 @@ def _sync_project(
         body = as_dict(client.call("controller", "POST", f"{project_path}update/").body)
         update = _id(body)
     except AddonError:
-        if _read_status(client, project_path) not in ACTIVE:
+        state = _read_resource(client, project_path)
+        if _status(state) not in ACTIVE:
             raise AddonError(
                 f"Could not start project sync for AAP project {project}",
                 hint=f"Check https://{client.route}/api/controller/v2{project_path}update/.",
             ) from None
-        updates = client.list_all(
-            "controller", f"/project_updates/?project={project}&order_by=-id&page_size=1"
-        )
-        update = _id(updates[0]) if updates else None
+        current = as_dict(as_dict(state.get("summary_fields")).get("current_update"))
+        update_id = state.get("current_update") or current.get("id")
+        update = update_id if type(update_id) is int and update_id > 0 else None
 
     path = f"/project_updates/{update}/" if update is not None else project_path
     for attempt in range(1, attempts + 1):
-        status = _read_status(client, path)
+        status = _status(_read_resource(client, path))
         if status == "successful":
             return
         if status in FAILED:
@@ -435,7 +438,7 @@ def monitor_job(
     ctx.console.note(f"{label} started (job {job}). View progress at {output}")
     previous = status = "unknown"
     for attempt in range(1, attempts + 1):
-        status = _read_status(client, f"/jobs/{job}/")
+        status = _status(_read_resource(client, f"/jobs/{job}/"))
         if status == "successful":
             ctx.console.success(f"{label} completed (job {job})")
             return

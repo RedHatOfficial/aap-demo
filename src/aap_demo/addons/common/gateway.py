@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, cast
+from typing import Any, Dict, Optional, Tuple, cast
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
@@ -20,6 +20,14 @@ def aap_namespace(ctx: AppContext) -> str:
 
 
 def gateway_url(ctx: AppContext, *, namespace: str = "", platform_name: str = "") -> str:
+    host, _ = gateway_route(ctx, namespace=namespace, platform_name=platform_name)
+    return f"https://{host}"
+
+
+def gateway_route(
+    ctx: AppContext, *, namespace: str = "", platform_name: str = ""
+) -> Tuple[str, str]:
+    """Return the verified route host and its target Service ClusterIP, if assigned."""
     namespace = namespace or aap_namespace(ctx)
     pods = _operator_gateway_pods(ctx, namespace, platform_name)
     if not pods:
@@ -27,13 +35,13 @@ def gateway_url(ctx: AppContext, *, namespace: str = "", platform_name: str = ""
             "gateway deployment not found",
             hint=f"kubectl get deploy -n {namespace}",
         )
-    host = _route_for_pods(ctx, namespace, pods)
-    if not host:
+    route = _route_for_pods(ctx, namespace, pods)
+    if route is None:
         raise AddonError(
             "gateway route not found",
             hint=f"kubectl get route -n {namespace}",
         )
-    return f"https://{host}"
+    return route
 
 
 def _operator_gateway_pods(ctx: AppContext, namespace: str, platform_name: str) -> dict:
@@ -82,8 +90,8 @@ def _operator_gateway_pods(ctx: AppContext, namespace: str, platform_name: str) 
     return pods
 
 
-def _route_for_pods(ctx: AppContext, namespace: str, pods: dict) -> str:
-    services = set()
+def _route_for_pods(ctx: AppContext, namespace: str, pods: dict) -> Optional[Tuple[str, str]]:
+    services = {}
     for name, item in _named(ctx, "svc", namespace):
         selector = _service_selector(item)
         if selector.get("app.kubernetes.io/component") != "aap-gateway":
@@ -95,23 +103,19 @@ def _route_for_pods(ctx: AppContext, namespace: str, pods: dict) -> str:
             continue
         if any(endpoints[pod] != pods[pod] for pod in endpoints):
             continue
-        services.add(name)
+        services[name] = str(_as_dict(item.get("spec")).get("clusterIP") or "")
     # The operator creates more than one service for the gateway (aap and aap-api).
     # All of them reach only the ready gateway pods, so the single route decides.
     if not services:
-        return ""
-    hosts = []
+        return None
+    routes = []
     for item in _items(ctx, "route", namespace):
         spec = _as_dict(item.get("spec"))
-        target = _as_dict(spec.get("to"))
-        if str(target.get("name") or "") not in services:
-            continue
+        target = str(_as_dict(spec.get("to")).get("name") or "")
         host = str(spec.get("host") or "").strip()
-        if host:
-            hosts.append(host)
-    if len(hosts) != 1:
-        return ""
-    return hosts[0]
+        if target in services and host:
+            routes.append((host, services[target]))
+    return routes[0] if len(routes) == 1 else None
 
 
 def _endpoint_pods(ctx: AppContext, namespace: str, service: str) -> dict:
