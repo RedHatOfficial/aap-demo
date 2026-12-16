@@ -236,3 +236,11 @@ def test_openshift_guidance_uses_configured_host_without_claiming_success(
     assert not any(
         method == "POST" and path == "/credentials/" for _, method, path, _ in domain_api.writes
     )
+
+
+def test_domain_uses_same_job_poll_settings_as_base(app_ctx, domain_api, monkeypatch):
+    app_ctx.env.update(APD_JOB_WAIT_ATTEMPTS="2", APD_JOB_WAIT_DELAY="0.5")
+    sleeps = []
+    monkeypatch.setattr(base.time, "sleep", sleeps.append)
+    domains.install_domain(app_ctx, domain_api, domains.DOMAINS["linux"])
+    assert sleeps == [0.5]

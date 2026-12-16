@@ -653,3 +653,84 @@ def test_project_cleanup_failure_preserves_job_diagnostic(base_context, fake_apd
     assert "View job output" in error.value.hint
     assert "duplicate Product Demos projects" in base_context.console.stderr
     assert "private" not in base_context.console.stderr
+
+
+def test_cold_base_job_can_finish_on_last_poll(base_context, fake_apd_api, monkeypatch):
+    fake_apd_api.job_status = ["running"] * 159 + ["successful"]
+    sleeps = []
+    monkeypatch.setattr(base.time, "sleep", sleeps.append)
+    base.ensure_base(base_context)
+    assert sleeps == [3] * 159
+    assert sum(path.endswith("/launch/") for _, _, path, _ in fake_apd_api.writes) == 1
+
+
+def test_base_job_timeout_shows_active_job_and_preserves_state(
+    base_context, fake_apd_api, monkeypatch
+):
+    base_context.env.update(APD_JOB_WAIT_ATTEMPTS="2", APD_JOB_WAIT_DELAY="0.25")
+    fake_apd_api.job_status = ["running", "running", "successful"]
+    sleeps = []
+    monkeypatch.setattr(base.time, "sleep", sleeps.append)
+    with pytest.raises(AddonError, match="timeout") as error:
+        base.ProductDemosBaseAddon().enable(base_context, argparse.Namespace())
+    assert "/jobs/playbook/99/output" in error.value.hint
+    assert "before retrying" in error.value.hint
+    assert sleeps == [0.25]
+    assert not base_context.config.get("addons.enabled")
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("APD_JOB_WAIT_ATTEMPTS", "0"),
+        ("APD_JOB_WAIT_ATTEMPTS", "two"),
+        ("APD_JOB_WAIT_DELAY", "-1"),
+        ("APD_JOB_WAIT_DELAY", "nan"),
+    ],
+)
+def test_bad_job_wait_fails_before_writes(base_context, fake_apd_api, key, value):
+    base_context.env[key] = value
+    with pytest.raises(AddonError, match="APD_JOB_WAIT"):
+        base.ensure_base(base_context)
+    assert not fake_apd_api.writes
+
+
+def test_base_disable_protects_newly_registered_domain(base_context, monkeypatch):
+    from dataclasses import replace
+
+    from aap_demo.addons.product_demos_domains import DOMAINS
+
+    extra = replace(DOMAINS["linux"], category="extra", addon_name="product-demo-extra")
+    monkeypatch.setitem(DOMAINS, extra.category, extra)
+    enabled = [base.BASE_NAME, extra.addon_name]
+    base_context.config.set("addons.enabled", enabled)
+    with pytest.raises(AddonError, match=extra.addon_name):
+        base.ProductDemosBaseAddon().disable(base_context, argparse.Namespace())
+    assert base_context.config.get("addons.enabled") == enabled
+
+
+@pytest.mark.parametrize("callback", [False, True])
+def test_token_listing_failure_warns_without_guessing_which_to_delete(
+    base_context, fake_apd_api, monkeypatch, callback
+):
+    from aap_demo.addons import product_demos_wiring as wiring
+
+    api = fake_apd_api
+    api.add("/tokens/", id=44, description="APD installer (aap-demo)")
+    original = api.list_all
+
+    def unavailable(service, path):
+        if service == "gateway" and path == "/tokens/":
+            raise AddonError(ADMIN_SENTINEL)
+        return original(service, path)
+
+    monkeypatch.setattr(api, "list_all", unavailable)
+    if callback:
+        api.add("/credential_types/", id=12, name=wiring.AAP_CREDENTIAL_TYPE)
+        wiring._update_aap(base_context, api, 2)
+    else:
+        base._installer_credential(base_context, api, 2, "https://aap.example.test")
+    assert "Could not list Product Demos AAP tokens" in base_context.console.stderr
+    assert ADMIN_SENTINEL not in base_context.console.stderr
+    assert any(call[:3] == ("gateway", "POST", "/tokens/") for call in api.writes)
+    assert not any(call[:2] == ("gateway", "DELETE") for call in api.writes)

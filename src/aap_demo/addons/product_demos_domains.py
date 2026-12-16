@@ -16,6 +16,7 @@ from aap_demo.addons.product_demos_base import (
     LEGACY_PROJECT,
     _cleanup,
     _id,
+    _job_wait_settings,
     _named_path,
     _org_resources,
     _upsert,
@@ -107,6 +108,7 @@ DOMAINS = {
 
 
 def _install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain) -> None:
+    job_wait = _job_wait_settings(ctx)
     organization = client.find(
         "controller", _named_path("/organizations/", "Default"), name="Default"
     )
@@ -179,7 +181,7 @@ def _install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain)
     launch = client.call("controller", "POST", f"/job_templates/{template}/launch/")
     job = _id(as_dict(launch.body))
     try:
-        monitor_job(ctx, client, job, domain.template_name, attempts=160)
+        monitor_job(ctx, client, job, domain.template_name, wait=job_wait)
     finally:
         cleanup_projects(ctx, client, org, project)
     _cleanup(ctx, client, path, matches, keep=template)

@@ -120,7 +120,7 @@ def _stored_secret(resource: Optional[dict], name: str) -> Optional[str]:
     return value.strip() or None
 
 
-def _owned_token_ids(client: ProductDemosClient, description: str) -> set[int]:
+def _owned_token_ids(ctx: AppContext, client: ProductDemosClient, description: str) -> set[int]:
     try:
         return {
             item["id"]
@@ -130,6 +130,9 @@ def _owned_token_ids(client: ProductDemosClient, description: str) -> set[int]:
             and item["id"] > 0
         }
     except AddonError:
+        ctx.console.warn(
+            "Could not list Product Demos AAP tokens. Obsolete tokens were not retired."
+        )
         return set()
 
 
@@ -176,12 +179,14 @@ def cleanup_projects(ctx: AppContext, client: ProductDemosClient, org: int, proj
         ctx.console.warn("Could not check for duplicate Product Demos projects in Default.")
 
 
-def _wait_settings(ctx: AppContext, key: str) -> Tuple[int, float]:
+def _wait_settings(
+    ctx: AppContext, key: str, *, defaults: Tuple[int, float] = (60, 5)
+) -> Tuple[int, float]:
     attempts_name = f"{key}_ATTEMPTS"
     delay_name = f"{key}_DELAY"
     try:
-        attempts = int(ctx.env.get(attempts_name) or "60")
-        delay = float(ctx.env.get(delay_name) or "5")
+        attempts = int(ctx.env.get(attempts_name) or defaults[0])
+        delay = float(ctx.env.get(delay_name) or defaults[1])
     except ValueError:
         raise AddonError(f"{attempts_name} and {delay_name} must be numbers") from None
     if attempts < 1 or not math.isfinite(delay) or delay < 0:
@@ -353,7 +358,7 @@ def _installer_credential(
     token_response = None
     if token is None:
         description = "APD installer (aap-demo)"
-        old_tokens = _owned_token_ids(client, description)
+        old_tokens = _owned_token_ids(ctx, client, description)
         token_response = client.call(
             "gateway", "POST", "/tokens/", {"description": description, "scope": "write"}
         )
@@ -559,9 +564,14 @@ def _apply_overlays(
         )
 
 
+def _job_wait_settings(ctx: AppContext) -> Tuple[int, float]:
+    return _wait_settings(ctx, "APD_JOB_WAIT", defaults=(160, 3))
+
+
 def monitor_job(
-    ctx: AppContext, client: ProductDemosClient, job: int, label: str, *, attempts: int = 60
+    ctx: AppContext, client: ProductDemosClient, job: int, label: str, *, wait: Tuple[int, float]
 ) -> None:
+    attempts, delay = wait
     output = f"https://{client.route}/#/jobs/playbook/{job}/output"
     ctx.console.note(f"{label} started (job {job}). View progress at {output}")
     previous = status = "unknown"
@@ -578,15 +588,16 @@ def monitor_job(
             ctx.console.note(f"{label} status: {status}")
             previous = status
         if attempt < attempts:
-            time.sleep(3)
+            time.sleep(delay)
     raise AddonError(
         f"{label} did not finish before the timeout (job {job}, {status})",
-        hint=f"View job progress at {output}.",
+        hint=f"Check the existing job at {output} before retrying. The job may still be running.",
     )
 
 
 def ensure_base(ctx: AppContext) -> ProductDemosClient:
     """Reconcile the Default org bootstrap resources and run the base install."""
+    job_wait = _job_wait_settings(ctx)
     client = client_for_context(ctx)
     org = _wait_for_default_org(ctx, client)
     _require_subscription(client)
@@ -663,7 +674,7 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
     launch = client.call("controller", "POST", f"{path}{template}/launch/", {"extra_vars": extra})
     job = _id(as_dict(launch.body))
     try:
-        monitor_job(ctx, client, job, "APD base install")
+        monitor_job(ctx, client, job, "APD base install", wait=job_wait)
     finally:
         cleanup_projects(ctx, client, org, project)
     client.bootstrap_project_id = project
@@ -695,21 +706,11 @@ class ProductDemosBaseAddon:
         return 0
 
     def disable(self, ctx: AppContext, args: object) -> int:
+        from aap_demo.addons.product_demos_domains import DOMAINS
+
         enabled = enabled_names(ctx)
-        dependents = [
-            name
-            for name in enabled
-            if name == "product-demos"
-            or name
-            in {
-                "product-demo-linux",
-                "product-demo-windows",
-                "product-demo-network",
-                "product-demo-cloud",
-                "product-demo-openshift",
-                "product-demo-satellite",
-            }
-        ]
+        domain_names = {domain.addon_name for domain in DOMAINS.values()}
+        dependents = [name for name in enabled if name == "product-demos" or name in domain_names]
         if dependents:
             raise AddonError(
                 f"Cannot disable {self.name} while {', '.join(dependents)} are enabled",

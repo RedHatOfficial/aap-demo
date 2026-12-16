@@ -58,7 +58,7 @@ def _update_aap(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     old_tokens: set[int] = set()
     token_response = None
     if token is None:
-        old_tokens = _owned_token_ids(client, CALLBACK_TOKEN_DESCRIPTION)
+        old_tokens = _owned_token_ids(ctx, client, CALLBACK_TOKEN_DESCRIPTION)
         token_response = client.call(
             "gateway",
             "POST",
@@ -142,8 +142,9 @@ def _create_openshift_token(ctx: AppContext) -> str:
                 "The existing OpenShift demo binding does not grant the expected access"
             )
 
+    # Request one demo day. Re-enabling refreshes the generated credential.
     return _kubectl_output(
-        ctx, "create", "token", SERVICE_ACCOUNT, "-n", namespace, "--duration=8760h"
+        ctx, "create", "token", SERVICE_ACCOUNT, "-n", namespace, "--duration=8h"
     )
 
 

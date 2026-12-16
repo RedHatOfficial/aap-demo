@@ -35,7 +35,7 @@ CREATE_BINDING = (
     "kubectl create clusterrolebinding apd-openshift-demo-admin --clusterrole=cluster-admin "
     "--serviceaccount=demo-ns:apd-openshift-demo"
 )
-CREATE_TOKEN = "kubectl create token apd-openshift-demo -n demo-ns --duration=8760h"
+CREATE_TOKEN = "kubectl create token apd-openshift-demo -n demo-ns --duration=8h"
 
 
 class WiringHttp(Http):

@@ -60,7 +60,7 @@ The implementation has three lifecycle paths:
   `PRODUCT_DEMOS_DOMAINS`.
 
 Keep the existing AAP object names, repository and branch settings, execution-environment defaults,
-wait settings, and supported environment variables. This includes `PRODUCT_DEMOS_REPO`,
+API and project wait settings, and supported environment variables. This includes `PRODUCT_DEMOS_REPO`,
 `PRODUCT_DEMOS_BRANCH`, `PRODUCT_DEMOS_EE`, `PRODUCT_DEMOS_EE_NAME`, `APD_AAP_VERSION`,
 `APD_INSTALL_PLAYBOOK`, `PRODUCT_DEMOS_DOMAINS`, `APD_API_WAIT_ATTEMPTS`, `APD_API_WAIT_DELAY`,
 `APD_PROJECT_SYNC_ATTEMPTS`, `APD_PROJECT_SYNC_DELAY`, `OPENSHIFT_API_HOST`,
@@ -69,10 +69,19 @@ project-sync diagnostics, legacy-template and duplicate-project cleanup, job mon
 AAP/OpenShift/Galaxy credential wiring, and the optional Fleet/AO integration. Credential payloads
 and tokens must not appear in command arguments, logs, or API error messages.
 
-For OpenShift credential setup, keep the current order: use the configured bearer token, the active
+The base job can pull a cold execution environment image before creating the demo resources.
+Give it the same polling budget as domain jobs. Both use `APD_JOB_WAIT_ATTEMPTS` (160) and
+`APD_JOB_WAIT_DELAY` (3 seconds). Validate these before launching a job. On timeout the CLI
+links to the existing job so users can check it before launching another install.
+
+For OpenShift credentials, first use the configured bearer token, then the active
 `kubectl` context token, then create the existing `apd-openshift-demo` service account and
 `cluster-admin` binding if needed. The generated token remains in memory and is sent only in the
-credential API payload.
+credential API payload. Request eight hours for a single demo day and refresh it on re-enable.
+This limits the lifetime of newly generated administrator tokens while preserving local-only
+disable and existing credentials supplied by the user. Existing tokens retain their original
+expiry. If Gateway token discovery fails during AAP credential setup, warn that obsolete
+tokens could not be retired and skip deletion.
 
 The native handlers use the existing `addons.enabled` state. A successful single-domain install
 records that domain and the base. A successful aggregate install records `product-demos` and the

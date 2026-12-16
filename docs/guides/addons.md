@@ -130,6 +130,16 @@ All six domains also have native Python commands of their own, such as
 `aap-demo disable product-demos` drops the addon from this computer's settings. The job templates stay
 in AAP until you delete them in the UI.
 
+The CLI checks each base and domain job up to 160 times, three seconds apart. On a slow cluster,
+increase `APD_JOB_WAIT_ATTEMPTS` or set `APD_JOB_WAIT_DELAY` in seconds. A timeout stops local
+monitoring. Check the job link before retrying because Controller may still be running the job.
+
+For OpenShift demos, the CLI first checks `OPENSHIFT_BEARER_TOKEN` and then the active
+`kubectl` context for a token. If neither supplies one, the CLI requests an eight-hour token
+for the demo service account, which has cluster administrator access. Re-enable
+`product-demos-base` to refresh a generated token before a later session. Disabling the add-on
+leaves the account and binding in place. Previously issued tokens keep their original expiry.
+
 The cluster still wants about 8 processors and 24 GB of memory. Demo jobs add work on top of AAP.
 
 ## EDA Playground (experimental)
