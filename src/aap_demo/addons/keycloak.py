@@ -152,7 +152,7 @@ class KeycloakAddon:
         annotations = document.get("metadata", {}).get("annotations", {})
         host = annotations.get(keycloak_crc.OWNER, "")
         if keycloak_crc.local(ctx, host):
-            if annotations.get(keycloak_crc.OWNER + "-ao") == host:
+            if annotations.get(keycloak_crc.OWNER_AO) == host:
                 keycloak_crc.ao_trust(ctx, host, "", remove=True)
             keycloak_crc.dns(ctx, host, remove=True)
         result = ctx.runner.run(["kubectl", "delete", "namespace", NAMESPACE, "--ignore-not-found"])

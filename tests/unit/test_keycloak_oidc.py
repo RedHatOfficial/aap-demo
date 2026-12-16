@@ -167,6 +167,9 @@ def test_gateway_preserves_bundle_and_skips_duplicate_ca(app_ctx):
     }
     runner.ok("kubectl get secret custom", stdout=json.dumps(secret))
     kc._trust_gateway(app_ctx, new)
+    for call in runner.calls:
+        if call.argv[1:3] in (("get", "aap"), ("get", "deployment")) or call.argv[1] == "replace":
+            assert call.timeout == kc.keycloak_crc.KUBECTL_TIMEOUT
     wait, rollout = runner.calls[-2:]
     assert wait.argv[1] == "wait" and any(arg.endswith("}=custom") for arg in wait.argv)
     assert rollout.argv[1] == "rollout"
@@ -176,6 +179,38 @@ def test_gateway_preserves_bundle_and_skips_duplicate_ca(app_ctx):
     assert old.strip() in bundle and new.strip() in bundle
     kc._trust_gateway(app_ctx, old)
     assert sum(c.argv[1] == "replace" for c in runner.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, {}, {"resources": {}}, {"resources": [None]}, {"resources": [{"name": "Keycloak lab"}]}],
+)
+def test_ao_rejects_malformed_pages_before_writing(app_ctx, monkeypatch, tmp_path, body):
+    ao = MagicMock()
+    ao.get.return_value = Response(200, body)
+    monkeypatch.setattr(kc, "AoClient", lambda *args: ao)
+    monkeypatch.setattr(kc, "_password", lambda *args: "fixture")
+    with pytest.raises(AddonError, match="Invalid AO"):
+        kc._ao(app_ctx, None, tmp_path, "issuer", "ao.test", "callback", True)
+    ao.call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, {}, {"enabled": "false", "configuration": {}}, {"enabled": True, "configuration": []}],
+)
+def test_ao_rejects_malformed_provider_before_writing(app_ctx, monkeypatch, tmp_path, body):
+    ao = MagicMock()
+    ao.get.side_effect = [
+        Response(200, {"resources": [{"name": "Keycloak lab", "id": "idp"}]}),
+        Response(200, body),
+    ]
+    monkeypatch.setattr(kc, "AoClient", lambda *args: ao)
+    monkeypatch.setattr(kc, "_password", lambda *args: "fixture")
+    (tmp_path / "ao-client-secret").write_text("fixture")
+    with pytest.raises(AddonError, match="Invalid AO identity provider"):
+        kc._ao(app_ctx, None, tmp_path, "issuer", "ao.test", "callback", True)
+    ao.call.assert_not_called()
 
 
 def test_ao_mapping_retries_send_saved_secret_and_keep_provider_settings(
@@ -304,6 +339,9 @@ def test_checked_bounds_validation_detail_and_redacts_request_data():
         {"raw": f"password={ECHOED_VALUE}"},
         {"message": f"Bearer {ECHOED_VALUE}"},
         {"access_token": ECHOED_VALUE},
+        {"message": f"invalid client_secret value '{ECHOED_VALUE}'"},
+        {"errors": [f'Invalid password "{ECHOED_VALUE}"']},
+        {"detail": f"invalid access_token value '{ECHOED_VALUE}'"},
     ],
 )
 def test_checked_does_not_print_echoed_credentials(body):

@@ -32,6 +32,7 @@ def test_local_requires_both_the_default_route_and_a_local_api(app_ctx):
     assert not app_ctx.runner.calls
     assert crc.local(app_ctx, HOST)
     assert crc.local(app_ctx, "keycloak.apps.crc.testing")
+    assert all(call.timeout == crc.KUBECTL_TIMEOUT for call in app_ctx.runner.calls)
 
 
 def test_remote_context_is_untouched(app_ctx):
@@ -99,6 +100,7 @@ def backend(app_ctx, monkeypatch):
 def test_ao_trust_retries_and_cleanup_preserve_unrelated_settings(app_ctx, backend):
     before = json.loads(json.dumps(backend))
     crc.ao_trust(app_ctx, HOST, CA)
+    assert app_ctx.runner.calls[0].timeout == crc.KUBECTL_TIMEOUT
     saved = json.loads(app_ctx.runner.calls[0].input)
     assert saved == backend and saved["metadata"]["resourceVersion"] == "77"
     pod = backend["spec"]["template"]["spec"]
@@ -113,6 +115,33 @@ def test_ao_trust_retries_and_cleanup_preserve_unrelated_settings(app_ctx, backe
     count = len(app_ctx.runner.calls)
     crc.ao_trust(app_ctx, HOST, "", remove=True)
     assert len(app_ctx.runner.calls) == count
+
+
+def test_route_change_blocks_reconfiguration_but_allows_disable(app_ctx, backend, monkeypatch):
+    import argparse
+
+    from aap_demo.addons import keycloak
+
+    original = json.loads(json.dumps(backend))
+    crc.ao_trust(app_ctx, "keycloak.apps.crc.testing", CA)
+    with pytest.raises(AddonError, match="another Keycloak route"):
+        crc.ao_trust(app_ctx, HOST, CA)
+    assert backend["metadata"]["annotations"][crc.OWNER] == "keycloak.apps.crc.testing"
+
+    meta = {
+        "labels": {
+            "app.kubernetes.io/managed-by": keycloak.OWNER,
+            "app.kubernetes.io/part-of": keycloak.PART_OF,
+        },
+        "annotations": {crc.OWNER: HOST, crc.OWNER_AO: HOST},
+    }
+    runner = app_ctx.runner
+    runner.ok("kubectl cluster-info").ok("kubectl get namespace", json.dumps({"metadata": meta}))
+    runner.ok("kubectl config view", "https://localhost:6443").ok("kubectl delete namespace")
+    monkeypatch.setattr(crc, "dns", MagicMock())
+    assert keycloak.KeycloakAddon().disable(app_ctx, argparse.Namespace()) == 0
+    assert runner.called("kubectl delete namespace")
+    assert backend == original
 
 
 def test_ao_preserves_foreign_ca_mount_and_environment(app_ctx, backend):
@@ -176,7 +205,7 @@ def test_cleanup_after_partial_install_does_not_need_a_live_route(app_ctx, monke
             "app.kubernetes.io/managed-by": keycloak.OWNER,
             "app.kubernetes.io/part-of": keycloak.PART_OF,
         },
-        "annotations": {crc.OWNER: HOST, crc.OWNER + "-ao": HOST},
+        "annotations": {crc.OWNER: HOST, crc.OWNER_AO: HOST},
     }
     runner = app_ctx.runner
     runner.ok("kubectl cluster-info").ok("kubectl get namespace", json.dumps({"metadata": meta}))

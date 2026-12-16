@@ -46,7 +46,8 @@ def _redact(value: Any) -> Any:
     if isinstance(value, list):
         return [_redact(item) for item in value]
     if isinstance(value, str) and re.search(
-        r"(?i)\b(?:bearer|basic)\s+\S+|(?:secret|password|token|authorization|cookie)[\"']?\s*[:=]",
+        r"(?i)\b(?:bearer|basic)\s+\S+|(?:secret|password|token|authorization|cookie)[\"']?"
+        r"(?:\s*[:=]|\s+(?:value\s+)?[\"'])",
         value,
     ):
         return "[redacted]"
@@ -90,7 +91,10 @@ def _password(ctx: AppContext, name: str, ns: str) -> str:
 
 def _trust_gateway(ctx: AppContext, ca: str) -> None:
     def items(kind: str, *args: str) -> list:
-        result = ctx.runner.run(["kubectl", "get", kind, "-n", ctx.namespace, *args, "-o", "json"])
+        result = ctx.runner.run(
+            ["kubectl", "get", kind, "-n", ctx.namespace, *args, "-o", "json"],
+            timeout=keycloak_crc.KUBECTL_TIMEOUT,
+        )
         if not result.ok:
             raise AddonError(f"Could not inspect {kind} in {ctx.namespace}.")
         return list(json.loads(result.stdout)["items"])
@@ -142,7 +146,9 @@ def _trust_gateway(ctx: AppContext, ca: str) -> None:
             merged.encode()
         ).decode()
         saved = ctx.runner.run(
-            ["kubectl", "replace" if secret else "create", "-f", "-"], input=json.dumps(resource)
+            ["kubectl", "replace" if secret else "create", "-f", "-"],
+            input=json.dumps(resource),
+            timeout=keycloak_crc.KUBECTL_TIMEOUT,
         )
         if not saved.ok:
             raise AddonError(
@@ -375,7 +381,15 @@ def _ao(
                 raise AddonError("AO returned a repeated pagination cursor.")
             seen.add(url)
             page = checked(ao.get(url), "Reading " + path)
-            found = next((i for i in page["resources"] if i["name"] == name), None)
+            if not isinstance(page, dict) or not isinstance(page.get("resources"), list):
+                raise AddonError(f"Invalid AO response for {path}: expected a resources list.")
+            rows = page["resources"]
+            if any(
+                not isinstance(row, dict) or not row.get("name") or not row.get("id")
+                for row in rows
+            ):
+                raise AddonError(f"Invalid AO resource in {path}: expected a name and ID.")
+            found = next((row for row in rows if row["name"] == name), None)
             if found or not page.get("next"):
                 return found
             url = path + "?" + urlencode({"cursor": page["next"]})
@@ -410,6 +424,14 @@ def _ao(
     if provider:
         endpoint += "/" + quote(str(provider["id"]), safe="")
         existing = checked(ao.get(endpoint), "Reading AO identity provider")
+        if (
+            not isinstance(existing, dict)
+            or not isinstance(existing.get("enabled"), bool)
+            or not isinstance(existing.get("configuration"), dict)
+        ):
+            raise AddonError(
+                "Invalid AO identity provider response: expected enabled and configuration."
+            )
         enabled = existing["enabled"]
         config = dict(existing["configuration"], scopes="openid", client_secret=secret)
         if config.get("issuer_url") != issuer or config.get("client_id") != "aap-demo-ao":
@@ -493,7 +515,7 @@ def configure(ctx: AppContext, args: argparse.Namespace) -> int:
             # Record cleanup scope before the first write, including partial installs.
             markers = {keycloak_crc.OWNER: host}
             if ao:
-                markers[keycloak_crc.OWNER + "-ao"] = host
+                markers[keycloak_crc.OWNER_AO] = host
             existing = metadata.get("annotations", {})
             if any(existing.get(k) != v for k, v in markers.items()):
                 kube.run_or_raise(

@@ -14,6 +14,8 @@ from aap_demo.core.errors import AddonError
 from aap_demo.core.waiting import wait_for
 
 OWNER = "aap-demo.io/keycloak-issuer"
+OWNER_AO = OWNER + "-ao"
+KUBECTL_TIMEOUT = 30
 VOLUME = "aap-demo-keycloak-ca"
 DIRECTORY = "/var/run/aap-demo-keycloak"
 BUNDLE = DIRECTORY + "/ca.crt"
@@ -47,7 +49,8 @@ def local(ctx: AppContext, host: str) -> bool:
     if host not in ("keycloak.apps.127.0.0.1.nip.io", "keycloak.apps.crc.testing"):
         return False
     result = ctx.runner.run(
-        ["kubectl", "config", "view", "--minify", "-o", preflight.SERVER_JSONPATH]
+        ["kubectl", "config", "view", "--minify", "-o", preflight.SERVER_JSONPATH],
+        timeout=KUBECTL_TIMEOUT,
     )
     if not result.ok or not result.stdout.strip():
         raise AddonError("Cannot determine the Kubernetes API host for Keycloak.")
@@ -119,12 +122,14 @@ def dns(ctx: AppContext, host: str, *, remove: bool = False) -> None:
     )
 
 
-def _remove(doc: dict, container: dict, host: str) -> None:
+def _remove(doc: dict, container: dict, host: str, *, strict: bool = True) -> None:
     annotations = doc["metadata"].get("annotations", {})
     if OWNER not in annotations:
         return
-    if annotations.pop(OWNER) != host:
+    # Disable must still remove our trust mount if the route changed after installation.
+    if strict and annotations[OWNER] != host:
         raise AddonError("Deployment already configured for another Keycloak route.")
+    del annotations[OWNER]
     pod = doc["spec"]["template"]["spec"]
     for parent, field in ((pod, "volumes"), (pod, "initContainers"), (container, "volumeMounts")):
         if field in parent:
@@ -167,7 +172,7 @@ def ao_trust(ctx: AppContext, host: str, ca: str, *, remove: bool = False) -> No
     if not container:
         raise AddonError("No backend container in AO deployment.")
     old = next((c for c in pod.get("initContainers", []) if c["name"] == VOLUME), None)
-    _remove(doc, container, host)
+    _remove(doc, container, host, strict=not remove)
     if not remove:
         _install(doc, container, host, ca)
         # Kubernetes defaults fields such as resources and imagePullPolicy.
@@ -177,7 +182,9 @@ def ao_trust(ctx: AppContext, host: str, ca: str, *, remove: bool = False) -> No
             pod["initContainers"][-1] = old
     if doc != before:
         # replace checks resourceVersion. Never send environment data via argv.
-        saved = ctx.runner.run(["kubectl", "replace", "-f", "-"], input=json.dumps(doc))
+        saved = ctx.runner.run(
+            ["kubectl", "replace", "-f", "-"], input=json.dumps(doc), timeout=KUBECTL_TIMEOUT
+        )
         if not saved.ok:
             raise AddonError(
                 "Could not update AO trust for Keycloak.", hint="Check access and retry."
