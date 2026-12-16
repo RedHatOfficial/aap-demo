@@ -50,6 +50,10 @@ def trim_body(body: str) -> str:
         stripped = line.strip()
         if stripped.startswith("## "):
             stripped = stripped[3:].strip()
+            # The headline already says what released; drop the
+            # redundant "What's Changed" section heading.
+            if stripped == "What's Changed":
+                continue
         if not stripped:
             if lines and lines[-1]:
                 lines.append("")
@@ -62,9 +66,11 @@ def trim_body(body: str) -> str:
         # into member mentions (display names) even inside code blocks.
         # The contributors line below carries the handles instead.
         stripped = HANDLE_RE.sub(lambda m: m.group(1), stripped)
-        # Break up triple backticks so the notes cannot close the code
-        # fence and inject mrkdwn (zero-width space, invisible in Slack).
-        stripped = stripped.replace("```", "`\u200b``")
+        # Break up runs of three or more backticks so the notes cannot
+        # close the code fence and inject mrkdwn (zero-width space,
+        # invisible in Slack). Every backtick in the run is broken, not
+        # just the first three, or a 4+ run would leave a closing fence.
+        stripped = re.sub(r"`{3,}", lambda m: "`\u200b" * len(m.group(0)), stripped)
         lines.append(stripped)
         total += len(stripped)
     return "\n".join(lines).strip()
@@ -89,6 +95,11 @@ def main() -> None:
     token = env("SLACK_BOT_TOKEN")
     channel = env("SLACK_CHANNEL")
     tag = env("RELEASE_TAG")
+    # The tag lands in mrkdwn surfaces (code chip, link label, PyPI
+    # URL), so reject anything that could break out of them.
+    if not re.fullmatch(r"v?[A-Za-z0-9][A-Za-z0-9._+-]*", tag):
+        print(f"::error::RELEASE_TAG is not a valid release tag: {tag!r}")
+        sys.exit(1)
     url = env("RELEASE_URL")
     body = env("RELEASE_BODY", required=False)
     repo = env("REPO_NAME", required=False) or "aap-demo"
