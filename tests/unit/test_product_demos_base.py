@@ -213,6 +213,22 @@ def test_base_creates_resources_syncs_overlays_launches_and_waits(base_context, 
     assert "private-installer-token" not in base_context.console.stdout
 
 
+def test_installer_preserves_masked_token_on_reenable(base_context, fake_apd_api):
+    api = fake_apd_api
+    api.add(
+        "/credentials/",
+        name="APD Installer - AAP Admin",
+        id=88,
+        organization=2,
+        inputs={"aap_token": "$encrypted$"},
+    )
+    base._installer_credential(base_context, api, 2, "https://aap.example.test")
+
+    assert not any(service == "gateway" for service, *_ in api.writes)
+    patch = next(body for _, method, path, body in api.writes if path == "/credentials/88/")
+    assert patch["inputs"]["aap_token"] == "$encrypted$"
+
+
 def test_installer_reuses_existing_token_on_reenable(base_context, fake_apd_api):
     api = fake_apd_api
 

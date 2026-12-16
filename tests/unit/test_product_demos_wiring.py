@@ -160,6 +160,20 @@ def test_aap_uses_verified_job_hostname_and_preserves_request_timeout(
     assert app_ctx.runner.commands == [INGRESS]
 
 
+def test_callback_preserves_masked_token_on_reenable(app_ctx, apd):
+    http, client = apd
+    http.add(AAP, 9, inputs={"oauth_token": "$encrypted$", "request_timeout": "35"})
+    app_ctx.runner.ok(INGRESS, "apps.example.test")
+
+    _update_aap(app_ctx, client, 2)
+
+    assert len(http.writes) == 1
+    method, path, body = http.writes[0]
+    assert (method, path) == ("PATCH", "/credentials/9/")
+    assert body["inputs"]["oauth_token"] == "$encrypted$"
+    assert body["inputs"]["request_timeout"] == "35"
+
+
 def test_missing_apd_credentials_are_created_once_in_the_apd_organization(app_ctx, apd):
     http, client = apd
     http.add(AAP, 7, organization=1)

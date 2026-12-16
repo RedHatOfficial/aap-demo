@@ -111,12 +111,13 @@ def _upsert(
     return identifier
 
 
-def _stored_secret(resource: Optional[dict], name: str) -> Tuple[Optional[str], bool]:
+def _stored_secret(resource: Optional[dict], name: str) -> Optional[str]:
+    # Controller replaces the entire inputs object on PATCH. Echo its
+    # $encrypted$ placeholder to retain a masked secret across re-enables.
     value = as_dict(as_dict(resource).get("inputs")).get(name)
-    if not isinstance(value, str) or not value.strip():
-        return None, False
-    value = value.strip()
-    return (None if value == "$encrypted$" else value), True
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
 
 
 def _owned_token_ids(client: ProductDemosClient, description: str) -> set[int]:
@@ -347,10 +348,10 @@ def _installer_credential(
     existing = next(iter(_org_resources(client, path, name, org)), None)
     if existing is not None:
         _id(existing)
-    token, has_token = _stored_secret(existing, "aap_token")
+    token = _stored_secret(existing, "aap_token")
     old_tokens: set[int] = set()
     token_response = None
-    if not has_token:
+    if token is None:
         description = "APD installer (aap-demo)"
         old_tokens = _owned_token_ids(client, description)
         token_response = client.call(

@@ -54,10 +54,10 @@ def _update_aap(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
         _id(credential)
     credential_type = _credential_type(client, AAP_CREDENTIAL_TYPE) if credential is None else None
     hostname = _job_hostname(ctx, client, aap_namespace(ctx))
-    token, has_token = _stored_secret(credential, "oauth_token")
+    token = _stored_secret(credential, "oauth_token")
     old_tokens: set[int] = set()
     token_response = None
-    if not has_token:
+    if token is None:
         old_tokens = _owned_token_ids(client, CALLBACK_TOKEN_DESCRIPTION)
         token_response = client.call(
             "gateway",
