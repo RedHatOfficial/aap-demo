@@ -56,16 +56,17 @@ jobs:
             url="$EVENT_URL"
             body="$EVENT_BODY"
           fi
+          delimiter="RELEASE_EOF_$(openssl rand -hex 16)"
           {
-            echo "tag<<RELEASE_EOF"
+            echo "tag<<$delimiter"
             echo "$tag"
-            echo "RELEASE_EOF"
-            echo "url<<RELEASE_EOF"
+            echo "$delimiter"
+            echo "url<<$delimiter"
             echo "$url"
-            echo "RELEASE_EOF"
-            echo "body<<RELEASE_EOF"
+            echo "$delimiter"
+            echo "body<<$delimiter"
             echo "$body"
-            echo "RELEASE_EOF"
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
       - name: Post the announcement

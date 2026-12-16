@@ -18,7 +18,13 @@ import sys
 import urllib.request
 
 MAX_BODY_CHARS = 2400
+# Broad @word matcher: trim_body uses it to keep "@"-prefixed words out
+# of Slack's mention detection. Deliberately unanchored.
 HANDLE_RE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?)")
+# GitHub's generated notes credit authors as "... by @handle in <url>".
+# Anchoring here keeps decorator/email "@word" fragments in PR titles
+# out of the Contributors line.
+CONTRIBUTOR_RE = re.compile(r"by @([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?)")
 
 
 def env(name: str, required: bool = True) -> str:
@@ -72,7 +78,7 @@ def contributor_links(body: str) -> list[str]:
     https://github.com/<handle> link instead of a Slack mention.
     """
     seen: list[str] = []
-    for match in HANDLE_RE.finditer(body):
+    for match in CONTRIBUTOR_RE.finditer(body):
         handle = match.group(1)
         if handle.lower() not in [h.lower() for h in seen]:
             seen.append(handle)
