@@ -8,9 +8,12 @@
     bridge_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
     bridge_root: "{{ bridge_home }}/.cache/aap-demo-plaibook"
     bridge_source_url: "{{ plaibook_source_url | default('https://github.com/aknochow/ansible-plaibook.git') }}"
-    bridge_source_branch: "{{ plaibook_source_branch | default('8ed95473dc37ac580369d68fca0851fc95d8b653') }}"
+    bridge_source_branch: "{{ plaibook_source_branch | default('8ed95473dc37ac580369d68fca0851fc95d8b653') }}"  # pragma: allowlist secret
     bridge_aap_route_host: "{{ aap_route_host | default('') }}"
     bridge_ao_route_host: "{{ ao_route_host | default('') }}"
+    # The CRC wildcard resolves to loopback inside the execution pod. The
+    # internal router uses the original Host header to select the edge route.
+    bridge_router: router-internal-default.openshift-ingress.svc
     bridge_prepare_publication: "{{ review_prepare_publication | default(true) | bool }}"
     review_input_vars:
       review_type: "{{ review_type | default('pr') }}"
@@ -316,14 +319,10 @@
     - name: Derive the PR-scoped review verdict
       ansible.builtin.set_fact:
         review_effective_verdict: >-
-          {{ 'BLOCKED' if plaibook_detail.findings is not defined else 'PASS'
-             if (plaibook_result.status | default('failed') == 'ok')
-             and (plaibook_detail.findings is defined)
-             and (review_current_findings | length == 0)
-             else (plaibook_primary_target.verdict
-                   | default('BLOCKED'
-                     if (plaibook_result.status | default('failed')) != 'ok'
-                     else 'UNKNOWN')) }}
+          {{ 'BLOCKED' if plaibook_result.status | default('failed') != 'ok'
+             or plaibook_detail.findings is not defined
+             else 'PASS' if review_current_findings | length == 0
+             else plaibook_primary_target.verdict | default('UNKNOWN') }}
 
     - name: Publish the deterministic plaibook result to AAP artifacts
       ansible.builtin.set_stats:
@@ -339,7 +338,11 @@
     - name: Check the live AAP controller route
       when: bridge_aap_route_host | length > 0
       ansible.builtin.uri:
-        url: "https://{{ bridge_aap_route_host }}/api/controller/v2/ping/"
+        url: >-
+          https://{{ bridge_router if bridge_aap_route_host.endswith('.apps.127.0.0.1.nip.io') else bridge_aap_route_host }}/api/controller/v2/ping/
+        headers:
+          Host: "{{ bridge_aap_route_host }}"
+        timeout: 10
         method: GET
         validate_certs: false
         status_code: [200]
@@ -350,11 +353,15 @@
     - name: Check the live Automation Orchestrator route
       when: bridge_ao_route_host | length > 0
       ansible.builtin.uri:
-        url: "https://{{ bridge_ao_route_host }}/api/v1/"
+        url: >-
+          https://{{ bridge_router if bridge_ao_route_host.endswith('.apps.127.0.0.1.nip.io') else bridge_ao_route_host }}/api/v1/auth/providers
+        headers:
+          Host: "{{ bridge_ao_route_host }}"
+        timeout: 10
         method: GET
         validate_certs: false
         follow_redirects: none
-        status_code: [200, 307]
+        status_code: [200]
         return_content: false
       register: live_ao_check
       failed_when: false
@@ -367,7 +374,7 @@
             status: >-
               {{ 'passed'
                  if (live_aap_check.status | default(0) | int == 200)
-                 and (live_ao_check.status | default(0) | int in [200, 307])
+                 and (live_ao_check.status | default(0) | int == 200)
                  else 'failed' }}
             checks:
               aap_controller_route:
@@ -410,7 +417,7 @@
                    'status': (
                      'passed'
                      if (live_aap_check.status | default(0) | int == 200)
-                     and (live_ao_check.status | default(0) | int in [200, 307])
+                     and (live_ao_check.status | default(0) | int == 200)
                      else 'failed'
                    ),
                    'checks': {
