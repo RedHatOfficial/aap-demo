@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.request
 
 MAX_BODY_CHARS = 2400
+HANDLE_RE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?)")
 
 
 def env(name: str, required: bool = True) -> str | None:
@@ -28,27 +30,52 @@ def env(name: str, required: bool = True) -> str | None:
 
 
 def trim_body(body: str) -> str:
-    """Reduce GitHub release notes to text Slack can render in one block."""
+    """Reduce GitHub release notes to plain lines for a Slack code block.
+
+    The changelog renders inside a ``` block, so no mrkdwn formatting is
+    applied: sections keep their plain names and links stay as text.
+    """
     lines: list[str] = []
     total = 0
     for line in body.splitlines():
-        # GitHub notes use "## Section" and "* #PR: title" shapes. Slack
-        # mrkdwn has no headers, so promote sections to bold lines and
-        # drop the "What's Changed" heading the header block replaces.
+        # GitHub notes use "## Section" and "* #PR: title" shapes. Promote
+        # section headings to plain lines and drop the "What's Changed"
+        # heading the header block replaces.
         stripped = line.strip()
         if stripped.startswith("## "):
-            stripped = f"*{stripped[3:].strip()}*"
+            stripped = stripped[3:].strip()
         if not stripped:
             if lines and lines[-1]:
                 lines.append("")
                 total += 1
             continue
         if total + len(stripped) > MAX_BODY_CHARS:
-            lines.append(f"_… {len(body)} characters in the full notes — see the release._")
+            lines.append(f"... {len(body)} characters in the full notes - see the release.")
             break
+        # Strip the "@" from GitHub handles: Slack resolves "@handle"
+        # into member mentions (display names) even inside code blocks.
+        # The contributors line below carries the handles instead.
+        stripped = HANDLE_RE.sub(lambda m: m.group(1), stripped)
         lines.append(stripped)
         total += len(stripped)
     return "\n".join(lines).strip()
+
+
+def contributor_links(body: str) -> list[str]:
+    """Return unique GitHub profile links for every @handle in the notes.
+
+    Order of first appearance, deduplicated. Inside the code block the
+    handles stay plain text; this line makes each one a clickable
+    https://github.com/<handle> link instead of a Slack mention.
+    """
+    seen: list[str] = []
+    for match in HANDLE_RE.finditer(body):
+        handle = match.group(1)
+        if handle.lower() not in [h.lower() for h in seen]:
+            seen.append(handle)
+    return [
+        f"<https://github.com/{handle}|@{handle}>" for handle in seen
+    ]
 
 
 def main() -> None:
@@ -63,15 +90,57 @@ def main() -> None:
         "channel": channel,
         "username": "aap-demo",
         "icon_emoji": ":ansible-product-icon:",
-        "text": f"aap-demo {tag} is out — {url}",
+        # Keep the message compact: never unfurl links or media into
+        # previews, in DMs or channels alike. link_names=0 stops Slack
+        # from resolving "@handle" text (e.g. the contributor link
+        # labels) into real mentions.
+        "unfurl_links": False,
+        "unfurl_media": False,
+        "link_names": False,
+        "text": f"aap-demo {tag} is released — {url}",
         "blocks": [
+            # Carbonite-style mrkdwn headline: real inline-code chip
+            # around the tag. (Slack header blocks are plain text and
+            # would show literal backticks instead.)
             {
-                "type": "header",
+                "type": "section",
                 "text": {
-                    "type": "plain_text",
-                    "text": f"aap-demo {tag} is out",
+                    "type": "mrkdwn",
+                    "text": f":ansible-product-icon: *aap-demo `{tag}` is released!*",
                 },
             },
+            # Changelog first, in one code block — same shape as the
+            # carbonite announce message (headline, code block, links).
+            # Handles stay plain text in here so Slack cannot resolve
+            # them into mentions; the contributors line below links
+            # them to their GitHub profiles instead.
+            *(
+                [
+                    {
+                        "type": "section",
+                        "text": {
+                            "type": "mrkdwn",
+                            "text": f"```{trim_body(body)}```",
+                        },
+                    }
+                ]
+                if trim_body(body)
+                else []
+            ),
+            *(
+                [
+                    {
+                        "type": "section",
+                        "text": {
+                            "type": "mrkdwn",
+                            "text": "*Contributors:* "
+                            + " · ".join(contributor_links(body)),
+                        },
+                    }
+                ]
+                if contributor_links(body)
+                else []
+            ),
             {
                 "type": "section",
                 "text": {
@@ -79,22 +148,22 @@ def main() -> None:
                     "text": (
                         f"*To upgrade:*\n"
                         f"```aap-demo update```\n"
-                        f"```pipx upgrade aap-demo```\n\n"
-                        f"<{url}|Release notes> | "
+                        f"```pipx upgrade aap-demo```"
+                    ),
+                },
+            },
+            # One link line at the bottom, carbonite-style; unfurling is
+            # disabled above so it stays a single compact line.
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": (
+                        f":ansible-product-icon: *<{url}|aap-demo {tag}>* — "
                         f"<https://pypi.org/project/aap-demo/{tag.lstrip('v')}/|PyPI>"
                     ),
                 },
             },
-            *(
-                [
-                    {
-                        "type": "section",
-                        "text": {"type": "mrkdwn", "text": trim_body(body)},
-                    }
-                ]
-                if trim_body(body)
-                else []
-            ),
             {
                 "type": "context",
                 "elements": [
