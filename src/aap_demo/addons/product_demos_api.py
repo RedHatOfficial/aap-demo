@@ -27,7 +27,11 @@ class ProductDemosClient:
         return self._call_url(method, f"https://{self.route}{root}{path}", body)
 
     def _call_url(
-        self, method: str, url: str, body: Optional[Any] = None
+        self,
+        method: str,
+        url: str,
+        body: Optional[Any] = None,
+        error_endpoint: Optional[str] = None,
     ) -> Response:
         basic = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
         response = self.http.call(
@@ -37,7 +41,7 @@ class ProductDemosClient:
             headers={"Authorization": f"Basic {basic}"},
         )
         if not response.ok:
-            endpoint = urllib.parse.urlsplit(url).path
+            endpoint = error_endpoint or urllib.parse.urlsplit(url).path
             raise AddonError(
                 f"AAP API request failed: {method} {endpoint} (HTTP {response.status})"
             )
@@ -51,7 +55,7 @@ class ProductDemosClient:
         url = base
         items: List[dict] = []
         for page_number in range(MAX_PAGES):
-            page = self._call_url("GET", url)
+            page = self._call_url("GET", url, error_endpoint=urllib.parse.urlsplit(base).path)
             if not isinstance(page.body, dict):
                 return items
             found = page.body.get("results", page.body.get("resources", []))

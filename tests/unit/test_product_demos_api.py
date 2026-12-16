@@ -76,6 +76,27 @@ def test_list_all_refuses_cross_host_next_link():
     assert len(http.calls) == 1
 
 
+def test_list_all_error_omits_secret_in_same_origin_next_path():
+    secret = "test-secret-token"
+    http = FakeHttp(
+        [
+            Response(
+                200,
+                {"results": [], "next": f"https://aap.example.test/api/controller/v2/{secret}/"},
+            ),
+            Response(500, {"detail": "private error"}),
+        ]
+    )
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    with pytest.raises(AddonError) as exc:
+        client.list_all("controller", "/projects/")
+
+    assert "/api/controller/v2/projects/" in str(exc.value)
+    assert secret not in str(exc.value)
+    assert "private error" not in str(exc.value)
+
+
 def test_call_error_includes_status_and_endpoint_but_not_body():
     http = FakeHttp([Response(500, {"detail": "test-secret"})])
     client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
