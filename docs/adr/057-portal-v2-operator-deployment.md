@@ -52,18 +52,23 @@ The add-on will:
   resources created by this add-on, refuses unowned resources, and keeps local
   credentials until AAP revocation succeeds.
 
+The portal namespace uses `restricted` Pod Security Admission labels and never
+grants `anyuid` or `privileged` to its entire ServiceAccount group. When a
+catalog is copied into that namespace, a namespaced RoleBinding grants
+`nonroot-v2` only to the catalog ServiceAccount; the default ServiceAccount
+receives the same binding only for the OLM bundle-unpack window, and that
+binding is removed on success or failure.
+
 The current upstream operator hard-codes its RHDH Subscription to
 `openshift-operators`. Until that dependency is configurable, v2 creates or
 uses that shared namespace without changing its namespace-wide security policy.
-The add-on creates the RHDH Subscription before submitting the Portal resource.
-It records the UID returned by the create request and refuses an existing
-Subscription, even if one appears during operator installation.
+When the catalog is copied there, the same named ServiceAccount RoleBinding
+pattern is used. The add-on creates the RHDH Subscription before submitting the
+Portal resource, records the UID returned by the create request, and refuses an
+existing Subscription, even if one appears during operator installation.
 
-On MicroShift the local catalog and OLM bundle unpack job run as UID 1001.
-Namespaced RoleBindings allow the catalog service account and, during unpack
-only, the default service account to use `nonroot-v2`. The add-on removes the
-unpack binding on success or failure. Disable leaves the shared namespace,
-its OperatorGroup and OLM-generated resources in place.
+Disable leaves the shared namespace, its OperatorGroup, and OLM-generated
+resources in place.
 
 Before reusing or revoking credentials, the add-on verifies the cluster and
 AAP instance UIDs and checks the IDs in the scoped store against the ownership
@@ -80,6 +85,12 @@ The add-on checks the catalog's architecture label before changing the cluster.
 The Red Hat RHDH 2.1 operator currently requires amd64 on the tested CRC
 catalog. Selecting a community ARM application image alone cannot change the
 operator's scheduling requirements.
+
+The tested v4.22 Red Hat catalog exposes `automation-portal-operator` on the
+`fast` channel, but its current package metadata marks only `amd64` as
+supported. The stock operator bundle is therefore not treated as multi-arch;
+ARM smoke tests require a catalog/operator build that explicitly supports
+`arm64`.
 
 The operator/RHDH combination must be compatible with the selected RHDH image.
 In particular, an operator must not generate route bindings that are absent from

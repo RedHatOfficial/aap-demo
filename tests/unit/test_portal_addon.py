@@ -37,6 +37,48 @@ def test_portal_document_uses_the_arm_image_profile_and_product_route(app_ctx) -
     assert document["spec"]["aap"]["checkSSL"] is True
 
 
+def test_portal_namespace_uses_restricted_psa_without_group_scc_grants(
+    app_ctx, monkeypatch
+) -> None:
+    applied = []
+    monkeypatch.setattr(
+        portal,
+        "_apply_owned_document",
+        lambda _ctx, _state, document, **_kwargs: applied.append(document),
+    )
+    app_ctx.runner.fail("kubectl get clusterrolebinding", stderr="NotFound")
+
+    portal._ensure_namespace(app_ctx, portal.NAMESPACE, {"resources": {}})
+
+    assert applied[0]["metadata"]["labels"] == {
+        portal.OWNER_LABEL: portal.OWNER,
+        "pod-security.kubernetes.io/enforce": "restricted",
+        "pod-security.kubernetes.io/audit": "restricted",
+        "pod-security.kubernetes.io/warn": "restricted",
+    }
+    assert not any(document["kind"] == "ClusterRoleBinding" for document in applied)
+
+
+def test_portal_namespace_removes_owned_legacy_scc_bindings(app_ctx, monkeypatch) -> None:
+    legacy = [
+        {
+            "metadata": {"labels": {portal.OWNER_LABEL: portal.OWNER}},
+            "roleRef": {"name": f"system:openshift:scc:{scc}"},
+            "subjects": [{"kind": "Group", "name": f"system:serviceaccounts:{portal.NAMESPACE}"}],
+        }
+        for scc in portal.LEGACY_SCCS
+    ]
+    monkeypatch.setattr(portal, "_apply_owned_document", Mock())
+    monkeypatch.setattr(portal.kube, "read_object", Mock(side_effect=legacy))
+    app_ctx.runner.ok("kubectl delete clusterrolebinding")
+
+    portal._ensure_namespace(app_ctx, portal.NAMESPACE, {"resources": {}})
+
+    assert [call.argv[3] for call in app_ctx.runner.calls] == [
+        f"aap-demo-portal-scc-{scc}-{portal.NAMESPACE}-group" for scc in portal.LEGACY_SCCS
+    ]
+
+
 def test_route_host_rejects_paths_and_derives_automation_portal_name(app_ctx) -> None:
     assert portal._route_host(app_ctx, "https://aap.apps.example.test") == (
         "automation-portal.apps.example.test"
@@ -474,6 +516,57 @@ def test_olm_unpack_binding_removed_even_if_subscription_changes(app_ctx, monkey
         {"kind": "ServiceAccount", "name": "default", "namespace": portal.RHDH_NAMESPACE}
     ]
     assert app_ctx.runner.called(["kubectl", "delete", "rolebinding", portal.RHDH_UNPACK_BINDING])
+
+
+def test_portal_operator_unpack_binding_is_temporary(app_ctx, monkeypatch):
+    state = {"resources": {}}
+    allowed = Mock()
+    deleted = Mock()
+
+    def record_binding(ctx, current_state, name, account, *, namespace):
+        del ctx, account
+        current_state["resources"][portal._resource_key("rolebinding", name, namespace)] = {
+            "kind": "rolebinding",
+            "name": name,
+            "namespace": namespace,
+            "created": True,
+            "delete": True,
+            "uid": "binding",
+        }
+
+    allowed.side_effect = record_binding
+    monkeypatch.setattr(portal, "_allow_catalog_uid", allowed)
+    monkeypatch.setattr(portal, "_apply_owned_document", Mock())
+    monkeypatch.setattr(portal, "_delete_owned_resource", deleted)
+    monkeypatch.setattr(portal.waiting, "wait_for", Mock(return_value=Mock(ok=True)))
+
+    portal._install_operator(
+        app_ctx,
+        portal.NAMESPACE,
+        portal.NAMESPACE,
+        state,
+        sleep=lambda _seconds: None,
+    )
+
+    allowed.assert_any_call(
+        app_ctx,
+        state,
+        portal.PORTAL_CATALOG_BINDING,
+        portal.OPERATOR_SOURCE,
+        namespace=portal.NAMESPACE,
+    )
+    allowed.assert_any_call(
+        app_ctx,
+        state,
+        portal.PORTAL_UNPACK_BINDING,
+        "default",
+        namespace=portal.NAMESPACE,
+    )
+    deleted.assert_called_once_with(
+        app_ctx,
+        state,
+        portal._resource_key("rolebinding", portal.PORTAL_UNPACK_BINDING, portal.NAMESPACE),
+    )
 
 
 def test_workload_requires_exact_match_and_refuses_ambiguity(app_ctx):

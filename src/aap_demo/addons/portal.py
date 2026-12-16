@@ -42,7 +42,9 @@ STATE_VERSION = 3
 PORTAL_CRD = "automationportals.automationportal.aap.redhat.com"
 RHDH_OPERATOR_GROUP = "global-operators"
 RHDH_UNPACK_BINDING = "aap-demo-portal-unpack"
-SCCS = ("anyuid", "privileged")
+PORTAL_CATALOG_BINDING = "aap-demo-portal-catalog"
+PORTAL_UNPACK_BINDING = "aap-demo-portal-operator-unpack"
+LEGACY_SCCS = ("anyuid", "privileged")
 DEFAULT_TIMEOUT = 600
 PORTAL_MIN_CPU_M = 1600
 PORTAL_ROLLOUT_CPU_M = 2850
@@ -683,38 +685,38 @@ def _ensure_namespace(ctx: AppContext, namespace: str, state: Dict[str, Any]) ->
             "name": namespace,
             "labels": {
                 OWNER_LABEL: OWNER,
-                "pod-security.kubernetes.io/enforce": "privileged",
-                "pod-security.kubernetes.io/audit": "privileged",
-                "pod-security.kubernetes.io/warn": "privileged",
+                "pod-security.kubernetes.io/enforce": "restricted",
+                "pod-security.kubernetes.io/audit": "restricted",
+                "pod-security.kubernetes.io/warn": "restricted",
             },
         },
     }
     _apply_owned_document(ctx, state, document, message="could not configure portal namespace")
-    for scc in SCCS:
-        binding = {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "ClusterRoleBinding",
-            "metadata": {
-                "name": _scc_binding_name(scc, namespace, "group"),
-                "labels": {OWNER_LABEL: OWNER},
-            },
-            "roleRef": {
-                "apiGroup": "rbac.authorization.k8s.io",
-                "kind": "ClusterRole",
-                "name": f"system:openshift:scc:{scc}",
-            },
-            "subjects": [{"kind": "Group", "name": f"system:serviceaccounts:{namespace}"}],
-        }
-        _apply_owned_document(
-            ctx,
-            state,
-            binding,
-            message=f"could not grant {scc} SCC to the portal namespace",
+    _remove_legacy_scc_bindings(ctx, namespace)
+
+
+def _remove_legacy_scc_bindings(ctx: AppContext, namespace: str) -> None:
+    for scc in LEGACY_SCCS:
+        name = f"aap-demo-portal-scc-{scc}-{namespace}-group"
+        current = kube.read_object(ctx, "clusterrolebinding", name)
+        if current is None:
+            continue
+        subjects = current.get("subjects") or []
+        expected_subject = {"kind": "Group", "name": f"system:serviceaccounts:{namespace}"}
+        if (
+            not _is_owned(current)
+            or (current.get("roleRef") or {}).get("name") != f"system:openshift:scc:{scc}"
+            or subjects != [expected_subject]
+        ):
+            raise AddonError(f"refusing to remove an unowned legacy {scc} SCC binding")
+        result = ctx.runner.run(
+            ["kubectl", "delete", "clusterrolebinding", name, "--ignore-not-found"]
         )
-
-
-def _scc_binding_name(scc: str, namespace: str, subject: str) -> str:
-    return f"aap-demo-portal-scc-{scc}-{namespace}-{subject}"
+        if not result.ok:
+            raise AddonError(
+                f"could not remove the legacy {scc} SCC binding",
+                hint=kube.output_of(result) or None,
+            )
 
 
 def _ensure_rhdh_namespace(ctx: AppContext, source_namespace: str, state: Dict[str, Any]) -> None:
@@ -749,26 +751,42 @@ def _ensure_rhdh_namespace(ctx: AppContext, source_namespace: str, state: Dict[s
             delete=False,
         )
     if source_namespace != "openshift-marketplace":
-        _allow_catalog_uid(ctx, state, "aap-demo-portal-catalog", _operator_source(ctx))
+        _allow_catalog_uid(
+            ctx,
+            state,
+            "aap-demo-portal-catalog",
+            _operator_source(ctx),
+            namespace=RHDH_NAMESPACE,
+        )
         _copy_catalog_source(ctx, source_namespace, RHDH_NAMESPACE, state)
 
 
-def _allow_catalog_uid(ctx: AppContext, state: Dict[str, Any], name: str, account: str) -> None:
+def _allow_catalog_uid(
+    ctx: AppContext,
+    state: Dict[str, Any],
+    name: str,
+    account: str,
+    *,
+    namespace: str,
+) -> None:
     # MicroShift's OLM catalog and unpack job run as non-root UID 1001,
     # outside the namespace's allocated UID range.
     binding = {
         "apiVersion": "rbac.authorization.k8s.io/v1",
         "kind": "RoleBinding",
-        "metadata": {"name": name, "namespace": RHDH_NAMESPACE, "labels": {OWNER_LABEL: OWNER}},
+        "metadata": {"name": name, "namespace": namespace, "labels": {OWNER_LABEL: OWNER}},
         "roleRef": {
             "apiGroup": "rbac.authorization.k8s.io",
             "kind": "ClusterRole",
             "name": "system:openshift:scc:nonroot-v2",
         },
-        "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": RHDH_NAMESPACE}],
+        "subjects": [{"kind": "ServiceAccount", "name": account, "namespace": namespace}],
     }
     _apply_owned_document(
-        ctx, state, binding, message=f"could not configure the RHDH {account} service account"
+        ctx,
+        state,
+        binding,
+        message=f"could not configure the {account} service account in {namespace}",
     )
 
 
@@ -784,7 +802,13 @@ def _wait_for_rhdh_bundle(ctx: AppContext, state: Dict[str, Any], *, sleep: Slee
     try:
         if resolved(0):
             return
-        _allow_catalog_uid(ctx, state, RHDH_UNPACK_BINDING, "default")
+        _allow_catalog_uid(
+            ctx,
+            state,
+            RHDH_UNPACK_BINDING,
+            "default",
+            namespace=RHDH_NAMESPACE,
+        )
         if not waiting.wait_for(resolved, timeout=DEFAULT_TIMEOUT, interval=3, sleep=sleep).ok:
             raise AddonError("OLM did not unpack the RHDH operator bundle")
     finally:
@@ -951,49 +975,69 @@ def _install_operator(
             "sourceNamespace": source_namespace,
         },
     }
-    _apply_owned_document(
-        ctx,
-        state,
-        operator_group,
-        message="could not install the Automation Portal Operator",
-    )
-    _apply_owned_document(
-        ctx,
-        state,
-        subscription,
-        message="could not install the Automation Portal Operator",
-    )
+    unpack_key = _resource_key("rolebinding", PORTAL_UNPACK_BINDING, namespace)
+    try:
+        if source_namespace == namespace:
+            _allow_catalog_uid(
+                ctx,
+                state,
+                PORTAL_CATALOG_BINDING,
+                source,
+                namespace=namespace,
+            )
+        _allow_catalog_uid(
+            ctx,
+            state,
+            PORTAL_UNPACK_BINDING,
+            "default",
+            namespace=namespace,
+        )
+        _apply_owned_document(
+            ctx,
+            state,
+            operator_group,
+            message="could not install the Automation Portal Operator",
+        )
+        _apply_owned_document(
+            ctx,
+            state,
+            subscription,
+            message="could not install the Automation Portal Operator",
+        )
 
-    def ready(_attempt: int) -> bool:
-        if not kubectl.exists(ctx.runner, "crd", PORTAL_CRD):
-            return False
-        csv = kubectl.jsonpath(
-            ctx.runner,
-            "subscription",
-            package,
-            "-n",
-            namespace,
-            path="{.status.installedCSV}",
-        )
-        if not csv:
-            return False
-        return (
-            kubectl.jsonpath(ctx.runner, "csv", csv, "-n", namespace, path="{.status.phase}")
-            == "Succeeded"
-        )
+        def ready(_attempt: int) -> bool:
+            if not kubectl.exists(ctx.runner, "crd", PORTAL_CRD):
+                return False
+            csv = kubectl.jsonpath(
+                ctx.runner,
+                "subscription",
+                package,
+                "-n",
+                namespace,
+                path="{.status.installedCSV}",
+            )
+            if not csv:
+                return False
+            return (
+                kubectl.jsonpath(ctx.runner, "csv", csv, "-n", namespace, path="{.status.phase}")
+                == "Succeeded"
+            )
 
-    result = waiting.wait_for(
-        ready,
-        timeout=DEFAULT_TIMEOUT,
-        interval=5,
-        description="Automation Portal Operator",
-        sleep=sleep,
-    )
-    if not result.ok:
-        raise AddonError(
-            "Automation Portal Operator did not become ready",
-            hint=f"kubectl get subscription,csv -n {namespace}",
+        result = waiting.wait_for(
+            ready,
+            timeout=DEFAULT_TIMEOUT,
+            interval=5,
+            description="Automation Portal Operator",
+            sleep=sleep,
         )
+        if not result.ok:
+            raise AddonError(
+                "Automation Portal Operator did not become ready",
+                hint=f"kubectl get subscription,csv -n {namespace}",
+            )
+    finally:
+        if unpack_key in state["resources"]:
+            _delete_owned_resource(ctx, state, unpack_key)
 
 
 def _ensure_organization(ctx: AppContext, url: str, password: str) -> str:
