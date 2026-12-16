@@ -18,9 +18,7 @@ class ProductDemosClient:
         self.username = username
         self.password = password
 
-    def call(
-        self, api: str, method: str, path: str, body: Optional[Any] = None
-    ) -> Response:
+    def call(self, api: str, method: str, path: str, body: Optional[Any] = None) -> Response:
         if api not in ("controller", "gateway"):
             raise AddonError("unknown Product Demos API")
         root = "/api/controller/v2" if api == "controller" else "/api/gateway/v1"
@@ -34,17 +32,20 @@ class ProductDemosClient:
         error_endpoint: Optional[str] = None,
     ) -> Response:
         basic = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
-        response = self.http.call(
-            method,
-            url,
-            body=body,
-            headers={"Authorization": f"Basic {basic}"},
-        )
-        if not response.ok:
-            endpoint = error_endpoint or urllib.parse.urlsplit(url).path
-            raise AddonError(
-                f"AAP API request failed: {method} {endpoint} (HTTP {response.status})"
+        try:
+            response = self.http.call(
+                method,
+                url,
+                body=body,
+                headers={"Authorization": f"Basic {basic}"},
             )
+        except Exception:
+            # Raise outside the handler so the transport hint and chain cannot expose a next URL.
+            response = None
+        if response is None or not response.ok:
+            endpoint = error_endpoint or urllib.parse.urlsplit(url).path
+            status = f" (HTTP {response.status})" if response is not None else ""
+            raise AddonError(f"AAP API request failed: {method} {endpoint}{status}")
         return response
 
     def list_all(self, api: str, path: str) -> List[dict]:
@@ -56,14 +57,7 @@ class ProductDemosClient:
         endpoint = urllib.parse.urlsplit(base).path
         items: List[dict] = []
         for page_number in range(MAX_PAGES):
-            try:
-                page = self._call_url("GET", url, error_endpoint=endpoint)
-            except AddonError:
-                raise
-            except Exception:
-                if page_number == 0:
-                    raise
-                raise AddonError(f"AAP API pagination request failed for {endpoint}") from None
+            page = self._call_url("GET", url, error_endpoint=endpoint)
             if not isinstance(page.body, dict):
                 return items
             found = page.body.get("results", page.body.get("resources", []))

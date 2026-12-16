@@ -1,4 +1,7 @@
 import base64
+import io
+import json
+import urllib.error
 
 import pytest
 
@@ -30,9 +33,7 @@ def test_call_uses_basic_auth_and_json_body():
         "https://aap.example.test/api/controller/v2/projects/",
         {"name": "demo"},
     )
-    assert headers == {
-        "Authorization": "Basic " + base64.b64encode(b"admin:pw").decode()
-    }
+    assert headers == {"Authorization": "Basic " + base64.b64encode(b"admin:pw").decode()}
 
 
 def test_list_all_follows_same_origin_pages_and_find_matches_exact_values():
@@ -93,8 +94,36 @@ def test_list_all_error_omits_secret_in_same_origin_next_path():
         client.list_all("controller", "/projects/")
 
     assert "/api/controller/v2/projects/" in str(exc.value)
+    assert "HTTP 500" in str(exc.value)
     assert secret not in str(exc.value)
     assert "private error" not in str(exc.value)
+
+
+def test_list_all_redacts_transport_errors_on_follow_up_requests():
+    secret = "transport-secret-sentinel"
+    link = f"https://aap.example.test/api/controller/v2/{secret}/"
+    urls = []
+
+    def opener(request, **kwargs):
+        urls.append(request.full_url)
+        if len(urls) == 1:
+            response = io.BytesIO(json.dumps({"results": [], "next": link}).encode())
+            response.status = 200
+            return response
+        raise urllib.error.URLError(f"cannot fetch {request.full_url}")
+
+    http = Http(context=None, opener=opener)
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    with pytest.raises(AddonError) as exc:
+        client.list_all("controller", "/projects/")
+
+    assert urls == ["https://aap.example.test/api/controller/v2/projects/", link]
+    assert exc.value.hint is None
+    assert "/api/controller/v2/projects/" in str(exc.value)
+    assert secret not in str(exc.value)
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None
 
 
 def test_list_all_redacts_malformed_next_link_errors():
