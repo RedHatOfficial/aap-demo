@@ -1,0 +1,389 @@
+from __future__ import annotations
+
+import argparse
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from aap_demo.addons import product_demos_base as base
+from aap_demo.addons.ao.api import Response
+from aap_demo.core.errors import AddonError
+
+
+class FakeProductDemosClient:
+    route = "aap.example.test"
+    username = "admin"
+    password = "private-admin-password"
+
+    def __init__(self):
+        self.calls = []
+        self.resources = {
+            "/organizations/": [{"id": 2, "name": "Default"}],
+            "/instance_groups/": [{"id": 7, "name": "default"}],
+        }
+        self.licensed = True
+        self.ready_after = 0
+        self.update_start_fails = False
+        self.project_status = "running"
+        self.update_status = "successful"
+        self.job_status = ["running", "successful"]
+
+    @property
+    def writes(self):
+        return [call for call in self.calls if call[1] != "GET"]
+
+    def add(self, path, **resource):
+        self.resources.setdefault(path, []).append(resource)
+
+    def list_all(self, api, path):
+        self.calls.append((api, "GET", path, None))
+        parsed = urlsplit(path)
+        params = parse_qs(parsed.query)
+        if parsed.path == "/project_updates/":
+            return [{"id": 98}]
+        if parsed.path == "/organizations/" and self.ready_after:
+            self.ready_after -= 1
+            raise AddonError("AAP API request failed")
+        return [
+            item.copy()
+            for item in self.resources.get(parsed.path, [])
+            if "name" not in params or item["name"] in params["name"]
+        ]
+
+    def find(self, api, path, **match):
+        return next(
+            (
+                item
+                for item in self.list_all(api, path)
+                if all(str(item.get(key)) == value for key, value in match.items())
+            ),
+            None,
+        )
+
+    def call(self, api, method, path, body=None):
+        self.calls.append((api, method, path, body))
+        parts = path.strip("/").split("/")
+        collection = f"/{parts[0]}/"
+        if path == "/config/":
+            result = {"license_info": {"valid_key": self.licensed, "license_type": "trial"}}
+        elif path == "/tokens/":
+            result = {"token": "private-installer-token"}
+        elif path.endswith("/update/"):
+            if self.update_start_fails:
+                raise AddonError("AAP API request failed (HTTP 400)")
+            result = {"id": 98}
+        elif collection == "/project_updates/":
+            result = {"id": 98, "status": self.update_status, "job_explanation": self.password}
+        elif method == "GET" and collection == "/projects/":
+            result = {"id": int(parts[1]), "status": self.project_status, "current_update": 98}
+        elif path.endswith("/credentials/") and len(parts) == 3:
+            result = {}
+        elif path.endswith("/launch/"):
+            result = {"id": 99}
+        elif path == "/jobs/99/":
+            result = {"status": self.job_status.pop(0), "job_explanation": self.password}
+        elif method == "POST":
+            result = {"id": len(self.calls) + 100, **body}
+            self.add(collection, **result)
+        elif method == "PATCH":
+            result = next(
+                item for item in self.resources[collection] if item["id"] == int(parts[1])
+            )
+            result.update(body)
+        elif method == "DELETE":
+            self.resources[collection] = [
+                item for item in self.resources[collection] if item["id"] != int(parts[1])
+            ]
+            result = {}
+        else:
+            raise AssertionError(f"Unexpected request {method} {path}")
+        return Response(200, result)
+
+
+@pytest.fixture
+def fake_apd_api(monkeypatch):
+    client = FakeProductDemosClient()
+    monkeypatch.setattr(base, "client_for_context", lambda _ctx: client)
+    return client
+
+
+@pytest.fixture
+def base_context(app_ctx, fake_runner, monkeypatch):
+    app_ctx.config.set("core.namespace", "demo-ns")
+    fake_runner.ok(
+        "kubectl get ingresses.config/cluster -o jsonpath={.spec.domain} --request-timeout=5s",
+        "apps.example.test",
+    )
+    fake_runner.ok(
+        "kubectl get pods -n demo-ns -l app.kubernetes.io/name=aap-controller-task",
+        "aap-controller-task-1",
+    )
+    fake_runner.ok("kubectl exec -i -n demo-ns aap-controller-task-1 -- awx-manage shell -c")
+    monkeypatch.setattr(base.time, "sleep", lambda _delay: None)
+    return app_ctx
+
+
+def test_base_creates_resources_syncs_overlays_launches_and_waits(base_context, fake_apd_api):
+    api = fake_apd_api
+    assert base.ensure_base(base_context) is api
+    assert not base_context.config.get("addons.enabled")
+
+    cred_type = api.resources["/credential_types/"][0]
+    fields = cred_type["inputs"]["fields"]
+    assert cred_type["name"] == "APD Installer Credentials"
+    assert [field["id"] for field in fields if field.get("secret")] == ["aap_password", "aap_token"]
+    assert cred_type["injectors"]["env"]["AAP_HOSTNAME"] == "{{ aap_hostname }}"
+
+    cred = api.resources["/credentials/"][0]
+    assert cred["name"] == "APD Installer - AAP Admin"
+    assert cred["organization"] == 2
+    assert cred["inputs"] == {
+        "aap_hostname": "https://aap.example.test",
+        "aap_username": "admin",
+        "aap_password": api.password,
+        "aap_token": "private-installer-token",
+    }
+    assert (
+        "gateway",
+        "POST",
+        "/tokens/",
+        {"description": "APD installer (aap-demo)", "scope": "write"},
+    ) in api.writes
+
+    project = api.resources["/projects/"][0]
+    assert project["name"] == "APD Bootstrap Project"
+    assert project["scm_url"] == "https://github.com/ansible/product-demos"
+    assert project["scm_branch"] == "main"
+    assert project["scm_clean"] is True
+    assert project["scm_update_on_launch"] is False
+    assert ("controller", "POST", f"/projects/{project['id']}/update/", None) in api.writes
+
+    ee = api.resources["/execution_environments/"][0]
+    assert ee["name"] == "Product Demos EE"
+    assert ee["image"] == "quay.io/ansible-product-demos/apd-ee-27:latest"
+    assert ee["pull"] == "missing"
+    template = api.resources["/job_templates/"][0]
+    assert template["name"] == "APD | Install Base Resources"
+    assert template["execution_environment"] == ee["id"]
+    assert template["project"] == project["id"]
+    assert template["playbook"] == "install-apd-aap-demo.yml"
+    assert json.loads(template["extra_vars"])["_aap_version"] == "2.7"
+    template_path = f"/job_templates/{template['id']}/"
+    assert ("controller", "POST", template_path + "credentials/", {"id": cred["id"]}) in api.writes
+    assert (
+        "controller",
+        "POST",
+        template_path + "launch/",
+        {
+            "extra_vars": {
+                "_aap_version": "2.7",
+                "apd_ee_image": ee["image"],
+                "aap_validate_certs": False,
+            }
+        },
+    ) in api.writes
+    assert api.calls.count(("controller", "GET", "/jobs/99/", None)) == 2
+
+    overlays = [c for c in base_context.runner.calls if c.argv[:2] == ("kubectl", "exec")]
+    assert len(overlays) == 2
+    payload = json.loads(overlays[0].input)
+    assert payload["project"] == project["id"]
+    assert "pinned for aap-demo" in payload["playbooks"]["install-apd-aap-demo.yml"]
+    assert "when: _aap_version is not defined" in payload["playbooks"]["install-apd.yml"]
+    assert payload["register"] == ["install-apd-aap-demo.yml"]
+    assert overlays[0].argv[7:10] == ("awx-manage", "shell", "-c")
+    assert api.password not in str(base_context.runner.calls)
+    assert "private-installer-token" not in base_context.console.stdout
+
+
+def test_base_adopts_legacy_project_and_cleans_duplicates_only_in_default_org(
+    base_context, fake_apd_api
+):
+    api = fake_apd_api
+    api.add(
+        "/projects/",
+        name="Ansible Product Demos",
+        id=17,
+        summary_fields={"organization": {"id": 2}},
+    )
+    api.add("/projects/", name="APD Bootstrap Project", id=18, organization=3)
+    api.add("/projects/", name="Ansible Product Demos", id=19, organization=2)
+    api.add("/projects/", name="Ansible Product Demos", id=20, organization=3)
+    api.add("/job_templates/", name="APD | Install Domain Demo", id=21, organization=2)
+    api.add("/job_templates/", name="APD | Install Domain Demo", id=22, organization=3)
+    api.add("/job_templates/", name="APD | Install Base Resources", id=23, organization=2)
+    api.add("/job_templates/", name="APD | Install Base Resources", id=24, organization=2)
+    api.add("/job_templates/", name="APD | Install Base Resources", id=25, organization=3)
+
+    base.ensure_base(base_context)
+
+    mutations = {(method, path) for _, method, path, _ in api.writes}
+    assert ("PATCH", "/projects/17/") in mutations
+    assert ("POST", "/projects/") not in mutations
+    assert {path for method, path in mutations if method == "DELETE"} == {
+        "/projects/19/",
+        "/job_templates/21/",
+        "/job_templates/24/",
+    }
+    assert {
+        path for method, path in mutations if method == "PATCH" and path.startswith("/projects/")
+    } == {
+        "/projects/17/",
+    }
+
+
+def test_base_preserves_install_settings_and_microshift_job_networking(base_context, fake_apd_api):
+    fake_apd_api.route = "aap.127.0.0.1.nip.io"
+    base_context.env = {
+        "PRODUCT_DEMOS_REPO": "https://example.test/product-demos",
+        "PRODUCT_DEMOS_BRANCH": "custom-branch",
+        "PRODUCT_DEMOS_EE": "example.test/apd-ee:custom",
+        "PRODUCT_DEMOS_EE_NAME": "Custom Demos EE",
+        "APD_BOOTSTRAP_PROJECT_NAME": "Custom Bootstrap",
+        "APD_INSTALL_PLAYBOOK": "install-apd.yml",
+        "APD_AAP_VERSION": "2.7.1",
+    }
+    base_context.runner.ok(
+        "kubectl get svc aap -n demo-ns -o jsonpath={.spec.clusterIP}", "10.0.0.1"
+    )
+
+    base.ensure_base(base_context)
+
+    api = fake_apd_api
+    override = json.loads(api.resources["/instance_groups/"][0]["pod_spec_override"])
+    assert override["spec"]["hostAliases"] == [{"ip": "10.0.0.1", "hostnames": [api.route]}]
+    assert api.resources["/credentials/"][0]["inputs"]["aap_hostname"] == f"http://{api.route}"
+    project = api.resources["/projects/"][0]
+    assert (project["name"], project["scm_url"], project["scm_branch"]) == (
+        "Custom Bootstrap",
+        "https://example.test/product-demos",
+        "custom-branch",
+    )
+    ee = api.resources["/execution_environments/"][0]
+    assert (ee["name"], ee["image"]) == ("Custom Demos EE", "example.test/apd-ee:custom")
+    template = api.resources["/job_templates/"][0]
+    assert template["playbook"] == "install-apd.yml"
+    assert json.loads(template["extra_vars"])["_aap_version"] == "2.7.1"
+    overlay = next(c for c in base_context.runner.calls if c.argv[:2] == ("kubectl", "exec"))
+    payload = json.loads(overlay.input)
+    assert set(payload["playbooks"]) == {"install-apd.yml"}
+    assert not payload["register"]
+
+
+def test_base_subscription_is_checked_before_mutating_api_or_cluster(base_context, fake_apd_api):
+    fake_apd_api.licensed = False
+
+    with pytest.raises(AddonError, match="subscription") as exc:
+        base.ensure_base(base_context)
+
+    assert "Settings" in exc.value.hint
+    assert not fake_apd_api.writes
+    assert not base_context.runner.calls
+
+
+def test_base_uses_configured_waits_and_reports_safe_sync_diagnostics(
+    base_context, fake_apd_api, monkeypatch
+):
+    base_context.env = {
+        "APD_API_WAIT_ATTEMPTS": "2",
+        "APD_API_WAIT_DELAY": "0.5",
+        "APD_PROJECT_SYNC_ATTEMPTS": "2",
+        "APD_PROJECT_SYNC_DELAY": "1.25",
+    }
+    fake_apd_api.ready_after = 1
+    fake_apd_api.update_status = "running"
+    sleeps = []
+    monkeypatch.setattr(base.time, "sleep", sleeps.append)
+
+    with pytest.raises(AddonError, match="Project sync") as exc:
+        base.ensure_base(base_context)
+
+    assert sleeps == [0.5, 1.25]
+    assert "running" in str(exc.value)
+    assert "98" in exc.value.hint
+    assert fake_apd_api.password not in str(exc.value) + exc.value.hint
+    assert not base_context.runner.called("kubectl exec")
+
+
+def test_base_waits_for_project_update_already_in_progress(base_context, fake_apd_api):
+    fake_apd_api.update_start_fails = True
+
+    base.ensure_base(base_context)
+
+    assert ("controller", "GET", "/project_updates/98/", None) in fake_apd_api.calls
+
+
+def test_base_failed_job_keeps_enable_unrecorded(base_context, fake_apd_api):
+    fake_apd_api.job_status = ["failed"]
+
+    with pytest.raises(AddonError, match="APD base install failed") as exc:
+        base.ProductDemosBaseAddon().enable(base_context, argparse.Namespace())
+
+    assert "/#/jobs/playbook/99/output" in exc.value.hint
+    assert fake_apd_api.password not in str(exc.value) + exc.value.hint
+    assert not base_context.config.get("addons.enabled")
+
+
+def test_base_enable_records_success_once_and_adopts_resources(base_context, fake_apd_api):
+    addon = base.ProductDemosBaseAddon()
+    assert (addon.name, addon.kind, addon.public, addon.needs_cluster) == (
+        "product-demos-base",
+        "native",
+        False,
+        True,
+    )
+
+    assert addon.enable(base_context, argparse.Namespace()) == 0
+    fake_apd_api.job_status = ["successful"]
+    assert addon.enable(base_context, argparse.Namespace()) == 0
+
+    assert base_context.config.get("addons.enabled") == ["product-demos-base"]
+    assert base_context.paths.config_file.exists()
+    for path in (
+        "/credential_types/",
+        "/credentials/",
+        "/projects/",
+        "/execution_environments/",
+        "/job_templates/",
+    ):
+        assert len(fake_apd_api.resources[path]) == 1
+
+
+@pytest.mark.parametrize(
+    "dependent",
+    [
+        "product-demos",
+        "product-demo-linux",
+        "product-demo-windows",
+        "product-demo-network",
+        "product-demo-cloud",
+        "product-demo-openshift",
+        "product-demo-satellite",
+    ],
+)
+def test_base_disable_refuses_while_dependent_is_enabled(base_context, fake_apd_api, dependent):
+    addon = base.ProductDemosBaseAddon()
+    base_context.config.set("addons.enabled", [addon.name, dependent])
+
+    with pytest.raises(AddonError, match=dependent) as exc:
+        addon.disable(base_context, argparse.Namespace())
+
+    assert f"aap-demo disable {dependent}" in exc.value.hint
+    assert base_context.config.get("addons.enabled") == [addon.name, dependent]
+    assert not fake_apd_api.calls
+    assert not base_context.runner.calls
+
+
+def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(base_context, fake_apd_api):
+    addon = base.ProductDemosBaseAddon()
+    base_context.config.set("addons.enabled", ["monitoring", addon.name])
+    base_context.env = {"PRODUCT_DEMOS_EE_NAME": "Custom Demos EE"}
+
+    assert addon.disable(base_context, argparse.Namespace()) == 0
+
+    assert base_context.config.get("addons.enabled") == ["monitoring"]
+    assert "Ansible Product Demos (APD)" in base_context.console.stdout
+    assert "Custom Demos EE" in base_context.console.stdout
+    assert not fake_apd_api.calls
+    assert not base_context.runner.calls

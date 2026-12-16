@@ -189,12 +189,13 @@ def test_call_error_includes_status_and_endpoint_but_not_body():
 
 
 def test_client_for_context_loads_route_password_and_tls(app_ctx, monkeypatch):
-    from aap_demo.addons.ao import instance
     from aap_demo.addons.common import gateway
     from aap_demo.cluster import aap
 
     monkeypatch.setattr(gateway, "aap_namespace", lambda _ctx: "demo-ns")
-    monkeypatch.setattr(instance, "aap_route_host", lambda _ctx, ns: f"{ns}.example.test")
+    monkeypatch.setattr(
+        gateway, "gateway_url", lambda _ctx, *, namespace: f"https://{namespace}.example.test"
+    )
     monkeypatch.setattr(aap, "admin_password", lambda _ctx, ns: f"password-{ns}")
     monkeypatch.setattr(product_demos_api, "tls_context", lambda _ctx: "tls")
     monkeypatch.setattr(product_demos_api, "Http", lambda context: ("http", context))
@@ -207,6 +208,26 @@ def test_client_for_context_loads_route_password_and_tls(app_ctx, monkeypatch):
         "password-demo-ns",
     )
     assert client.http == ("http", "tls")
+
+
+def test_client_for_context_stops_before_loading_password_when_gateway_is_missing(
+    app_ctx, fake_runner, monkeypatch
+):
+    http = FakeHttp([])
+    monkeypatch.setattr(product_demos_api, "Http", lambda _context: http)
+    fake_runner.ok("kubectl get aap -n aap-operator -o json", '{"items":[]}')
+    fake_runner.ok("kubectl get deploy -n aap-operator -o json", '{"items":[]}')
+    fake_runner.fail("kubectl get route aap -n aap-operator")
+    fake_runner.ok("kubectl get route -n aap-operator", "unrelated.example.test")
+
+    with pytest.raises(AddonError, match="gateway deployment not found"):
+        product_demos_api.client_for_context(app_ctx)
+
+    assert fake_runner.commands == [
+        "kubectl get aap -n aap-operator -o json",
+        "kubectl get deploy -n aap-operator -o json",
+    ]
+    assert not http.calls
 
 
 def test_list_all_errors_if_page_limit_is_reached_with_more_results(monkeypatch):

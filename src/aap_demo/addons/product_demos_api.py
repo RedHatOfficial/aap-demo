@@ -93,15 +93,14 @@ class ProductDemosClient:
 
 
 def client_for_context(ctx: AppContext) -> ProductDemosClient:
-    from aap_demo.addons.ao.instance import aap_route_host
     from aap_demo.addons.common import gateway
     from aap_demo.cluster import aap
 
     namespace = gateway.aap_namespace(ctx)
-    route = aap_route_host(ctx, namespace)
+    route = gateway.gateway_url(ctx, namespace=namespace)
     password = aap.admin_password(ctx, namespace)
-    if not route or not password:
-        raise AddonError("could not find the AAP route or admin password")
+    if not password:
+        raise AddonError("could not find the AAP admin password")
     return ProductDemosClient(Http(tls_context(ctx)), route, "admin", password)
 
 

@@ -1,0 +1,588 @@
+"""Native lifecycle for the Product Demos bootstrap and base install job."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import time
+from typing import List, Optional, Tuple
+from urllib.parse import urlencode
+
+from aap_demo.addons.base import AddonKind
+from aap_demo.addons.common.gateway import aap_namespace
+from aap_demo.addons.common.kube import as_dict
+from aap_demo.addons.common.state import enabled_names, set_enabled_names
+from aap_demo.addons.product_demos_api import ProductDemosClient, client_for_context
+from aap_demo.addons.shell import scripts_root
+from aap_demo.core.context import AppContext
+from aap_demo.core.errors import AddonError
+
+BASE_NAME = "product-demos-base"
+BASE_TEMPLATE = "APD | Install Base Resources"
+LEGACY_PROJECT = "Ansible Product Demos"
+DEFAULT_EE = "Product Demos EE"
+ACTIVE = ("new", "pending", "waiting", "running")
+FAILED = ("failed", "error", "canceled")
+
+_OVERLAY = """
+import json
+import sys
+from pathlib import Path
+
+from awx.main.models import Project
+
+payload = json.load(sys.stdin)
+project = Project.objects.get(pk=payload["project"])
+project_root = project.get_project_path()
+if not project_root:
+    raise RuntimeError("Bootstrap project path is unavailable")
+root = Path(project_root).resolve(strict=True)
+for name, source in payload["playbooks"].items():
+    destination = root / name
+    try:
+        if destination.is_symlink() or not destination.parent.resolve().is_relative_to(root):
+            raise OSError("Overlay destination is outside the project or is a symlink")
+        destination.write_text(source, encoding="utf-8")
+        if destination.read_text(encoding="utf-8") != source:
+            raise OSError("Overlay could not be verified")
+    except OSError:
+        if name == payload["required"]:
+            raise
+files = list(project.playbook_files or [])
+added = [name for name in payload["register"] if name not in files]
+if added:
+    project.playbook_files = files + added
+    project.save(update_fields=["playbook_files"])
+"""
+
+
+def _id(resource: dict) -> int:
+    value = resource.get("id")
+    if type(value) is not int or value <= 0:
+        raise AddonError("AAP returned a resource without a valid ID")
+    return value
+
+
+def _named_path(path: str, name: str) -> str:
+    return f"{path}?{urlencode({'name': name})}"
+
+
+def _org_resources(client: ProductDemosClient, path: str, name: str, org: int) -> List[dict]:
+    matches = []
+    for item in client.list_all("controller", _named_path(path, name)):
+        summary_org = as_dict(as_dict(item.get("summary_fields")).get("organization")).get("id")
+        item_org = item.get("organization")
+        if item_org is None:
+            item_org = summary_org
+        if item.get("name") == name and type(item_org) is int and item_org == org:
+            matches.append(item)
+    return matches
+
+
+def _upsert(
+    client: ProductDemosClient,
+    path: str,
+    existing: Optional[dict],
+    create: dict,
+    update: dict,
+) -> int:
+    if existing is None:
+        return _id(as_dict(client.call("controller", "POST", path, create).body))
+    identifier = _id(existing)
+    client.call("controller", "PATCH", f"{path}{identifier}/", update)
+    return identifier
+
+
+def _cleanup(
+    ctx: AppContext, client: ProductDemosClient, path: str, matches: List[dict], *, keep: int = 0
+) -> None:
+    for item in matches:
+        identifier = _id(item)
+        if identifier != keep:
+            try:
+                client.call("controller", "DELETE", f"{path}{identifier}/")
+            except AddonError:
+                ctx.console.warn(f"Could not remove obsolete AAP resource {path}{identifier}/")
+
+
+def _wait_settings(ctx: AppContext, key: str) -> Tuple[int, float]:
+    attempts_name = f"{key}_ATTEMPTS"
+    delay_name = f"{key}_DELAY"
+    try:
+        attempts = int(ctx.env.get(attempts_name) or "60")
+        delay = float(ctx.env.get(delay_name) or "5")
+    except ValueError:
+        raise AddonError(f"{attempts_name} and {delay_name} must be numbers") from None
+    if attempts < 1 or not math.isfinite(delay) or delay < 0:
+        raise AddonError(f"{attempts_name} must be positive and {delay_name} must be nonnegative")
+    return attempts, delay
+
+
+def _wait_for_default_org(ctx: AppContext, client: ProductDemosClient) -> int:
+    attempts, delay = _wait_settings(ctx, "APD_API_WAIT")
+    ctx.console.note("Waiting for the AAP Controller API")
+    for attempt in range(1, attempts + 1):
+        try:
+            organization = client.find(
+                "controller", _named_path("/organizations/", "Default"), name="Default"
+            )
+            if organization is not None:
+                return _id(organization)
+        except AddonError:
+            pass
+        if attempt < attempts:
+            time.sleep(delay)
+    raise AddonError("AAP Controller API is not ready", hint="Check aap-demo status and retry.")
+
+
+def _require_subscription(client: ProductDemosClient) -> None:
+    config = as_dict(client.call("controller", "GET", "/config/").body)
+    license_info = as_dict(config.get("license_info"))
+    if (
+        license_info.get("valid_key") is not True
+        or license_info.get("license_type") == "UNLICENSED"
+    ):
+        raise AddonError(
+            "AAP does not have a registered subscription",
+            hint="Register a subscription in AAP under Settings → Subscription, then retry.",
+        )
+
+
+def _job_hostname(ctx: AppContext, client: ProductDemosClient, namespace: str) -> str:
+    result = ctx.runner.run(
+        [
+            "kubectl",
+            "get",
+            "ingresses.config/cluster",
+            "-o",
+            "jsonpath={.spec.domain}",
+            "--request-timeout=5s",
+        ]
+    )
+    if (
+        result.ok
+        and result.stdout.strip()
+        and ".nip.io" not in client.route
+        and "127.0.0.1" not in client.route
+    ):
+        return f"https://{client.route}"
+
+    # The local job pod reaches the MicroShift route hostname through the service IP.
+    service = ctx.runner.run(
+        ["kubectl", "get", "svc", "aap", "-n", namespace, "-o", "jsonpath={.spec.clusterIP}"]
+    )
+    group = client.find("controller", "/instance_groups/?name=default", name="default")
+    if not service.ok or not service.stdout.strip() or group is None:
+        raise AddonError("Could not configure MicroShift job networking for Product Demos")
+    override = {
+        "spec": {"hostAliases": [{"ip": service.stdout.strip(), "hostnames": [client.route]}]}
+    }
+    client.call(
+        "controller",
+        "PATCH",
+        f"/instance_groups/{_id(group)}/",
+        {"pod_spec_override": json.dumps(override)},
+    )
+    return f"http://{client.route}"
+
+
+def _installer_credential(client: ProductDemosClient, org: int, hostname: str) -> int:
+    path = "/credential_types/"
+    name = "APD Installer Credentials"
+    injectors = {
+        "env": {
+            "AAP_HOSTNAME": "{{ aap_hostname }}",
+            "AAP_USERNAME": "{{ aap_username }}",
+            "AAP_PASSWORD": "{{ aap_password }}",
+            "AAP_TOKEN": '{{ aap_token | default("", true) }}',
+        }
+    }
+    credential_type = _upsert(
+        client,
+        path,
+        client.find("controller", _named_path(path, name), name=name),
+        {
+            "name": name,
+            "description": "Injects AAP credentials for product-demos installer",
+            "kind": "cloud",
+            "inputs": {
+                "fields": [
+                    {"id": "aap_hostname", "label": "AAP Hostname", "type": "string"},
+                    {"id": "aap_username", "label": "AAP Username", "type": "string"},
+                    {
+                        "id": "aap_password",
+                        "label": "AAP Password",
+                        "type": "string",
+                        "secret": True,
+                    },
+                    {
+                        "id": "aap_token",
+                        "label": "AAP OAuth Token",
+                        "type": "string",
+                        "secret": True,
+                    },
+                ]
+            },
+            "injectors": injectors,
+        },
+        {"injectors": injectors},
+    )
+    response = client.call(
+        "gateway", "POST", "/tokens/", {"description": "APD installer (aap-demo)", "scope": "write"}
+    )
+    token = as_dict(response.body).get("token")
+    if not isinstance(token, str) or not token.strip():
+        raise AddonError("AAP did not return an OAuth token for the APD installer")
+    path = "/credentials/"
+    name = "APD Installer - AAP Admin"
+    settings = {
+        "credential_type": credential_type,
+        "inputs": {
+            "aap_hostname": hostname,
+            "aap_username": client.username,
+            "aap_password": client.password,
+            "aap_token": token,
+        },
+    }
+    matches = _org_resources(client, path, name, org)
+    return _upsert(
+        client,
+        path,
+        next(iter(matches), None),
+        {
+            "name": name,
+            "description": "AAP admin credentials for installing product-demos",
+            "organization": org,
+            **settings,
+        },
+        settings,
+    )
+
+
+def _bootstrap_project(
+    ctx: AppContext, client: ProductDemosClient, org: int, name: str, repo: str, branch: str
+) -> int:
+    path = "/projects/"
+    current = _org_resources(client, path, name, org)
+    legacy = _org_resources(client, path, LEGACY_PROJECT, org) if name != LEGACY_PROJECT else []
+    matches = current + legacy
+    settings = {
+        "name": name,
+        "scm_url": repo,
+        "scm_branch": branch,
+        "scm_update_on_launch": False,
+        "scm_clean": True,
+    }
+    identifier = _upsert(
+        client,
+        path,
+        next(iter(matches), None),
+        {
+            "description": "Bootstrap SCM project for APD install-apd.yml (Default org)",
+            "organization": org,
+            "scm_type": "git",
+            **settings,
+        },
+        settings,
+    )
+    _cleanup(ctx, client, path, matches, keep=identifier)
+    template_path = "/job_templates/"
+    _cleanup(
+        ctx,
+        client,
+        template_path,
+        _org_resources(client, template_path, "APD | Install Domain Demo", org),
+    )
+    return identifier
+
+
+def _status(body: dict) -> str:
+    status = body.get("status")
+    return status if status in (*ACTIVE, *FAILED, "successful", "never updated") else "unknown"
+
+
+def _read_status(client: ProductDemosClient, path: str) -> str:
+    try:
+        return _status(as_dict(client.call("controller", "GET", path).body))
+    except AddonError:
+        return "unknown"
+
+
+def _sync_project(
+    ctx: AppContext, client: ProductDemosClient, project: int, attempts: int, delay: float
+) -> None:
+    project_path = f"/projects/{project}/"
+    ctx.console.note("Starting AAP bootstrap project sync")
+    update: Optional[int]
+    try:
+        body = as_dict(client.call("controller", "POST", f"{project_path}update/").body)
+        update = _id(body)
+    except AddonError:
+        if _read_status(client, project_path) not in ACTIVE:
+            raise AddonError(
+                f"Could not start project sync for AAP project {project}",
+                hint=f"Check https://{client.route}/api/controller/v2{project_path}update/.",
+            ) from None
+        updates = client.list_all(
+            "controller", f"/project_updates/?project={project}&order_by=-id&page_size=1"
+        )
+        update = _id(updates[0]) if updates else None
+
+    path = f"/project_updates/{update}/" if update is not None else project_path
+    for attempt in range(1, attempts + 1):
+        status = _read_status(client, path)
+        if status == "successful":
+            return
+        if status in FAILED:
+            break
+        if attempt < attempts:
+            time.sleep(delay)
+    record = f"https://{client.route}/api/controller/v2{path}"
+    hint = f"Check the project record at {record}."
+    if update is not None:
+        hint = f"Check the project update at {record} and its output at {record}stdout/."
+    raise AddonError(
+        f"Project sync for AAP project {project} did not complete successfully ({status})",
+        hint=hint,
+    )
+
+
+def _controller_pod(ctx: AppContext, namespace: str) -> str:
+    argv = ["kubectl", "get", "pods", "-n", namespace]
+    phase = "--field-selector=status.phase=Running"
+    for selector in (
+        "app.kubernetes.io/name=aap-controller-task",
+        "app.kubernetes.io/component=task",
+        "app.kubernetes.io/name=controller-task",
+    ):
+        result = ctx.runner.run(
+            [*argv, "-l", selector, phase, "-o", "jsonpath={.items[0].metadata.name}"]
+        )
+        if result.ok and result.stdout.strip():
+            return result.stdout.strip()
+    result = ctx.runner.run(
+        [
+            *argv,
+            phase,
+            "-o",
+            r'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}',
+        ]
+    )
+    if result.ok:
+        for name in result.stdout.splitlines():
+            if re.search("controller.*task", name):
+                return name
+    raise AddonError("Could not find an AAP Controller task pod for the bootstrap overlay")
+
+
+def _playbook_overlays(playbook: str) -> dict:
+    path_pattern = r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml"
+    if not re.fullmatch(path_pattern, playbook):
+        raise AddonError("APD_INSTALL_PLAYBOOK must name a bundled YAML playbook")
+    addon = scripts_root() / BASE_NAME
+    patched = "install-apd.yml"
+    directory = addon / ("patches" if playbook == patched else "playbooks")
+    source = directory / playbook
+    if not source.resolve().is_relative_to(directory.resolve()):
+        raise AddonError("APD_INSTALL_PLAYBOOK must name a bundled YAML playbook")
+    try:
+        overlays = {playbook: source.read_text(encoding="utf-8")}
+    except (OSError, UnicodeError):
+        raise AddonError("Could not read the configured Product Demos bootstrap playbook") from None
+    if playbook != patched:
+        try:
+            overlays[patched] = (addon / "patches" / patched).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            pass
+    return {
+        "playbooks": overlays,
+        "required": playbook,
+        "register": [] if playbook == patched else [playbook],
+    }
+
+
+def _apply_overlays(
+    ctx: AppContext, namespace: str, pod: str, project: int, overlays: dict
+) -> None:
+    result = ctx.runner.run(
+        [
+            "kubectl",
+            "exec",
+            "-i",
+            "-n",
+            namespace,
+            pod,
+            "--",
+            "awx-manage",
+            "shell",
+            "-c",
+            _OVERLAY,
+        ],
+        input=json.dumps({"project": project, **overlays}),
+    )
+    if not result.ok:
+        raise AddonError(
+            "Could not apply the Product Demos bootstrap playbook overlays",
+            hint="Check the Controller task pod and retry product-demos-base.",
+        )
+
+
+def monitor_job(
+    ctx: AppContext, client: ProductDemosClient, job: int, label: str, *, attempts: int = 60
+) -> None:
+    output = f"https://{client.route}/#/jobs/playbook/{job}/output"
+    ctx.console.note(f"{label} started (job {job}). View progress at {output}")
+    previous = status = "unknown"
+    for attempt in range(1, attempts + 1):
+        status = _read_status(client, f"/jobs/{job}/")
+        if status == "successful":
+            ctx.console.success(f"{label} completed (job {job})")
+            return
+        if status in FAILED:
+            raise AddonError(
+                f"{label} failed (job {job}, {status})", hint=f"View job output at {output}."
+            )
+        if status != previous:
+            ctx.console.note(f"{label} status: {status}")
+            previous = status
+        if attempt < attempts:
+            time.sleep(3)
+    raise AddonError(
+        f"{label} did not finish before the timeout (job {job}, {status})",
+        hint=f"View job progress at {output}.",
+    )
+
+
+def ensure_base(ctx: AppContext) -> ProductDemosClient:
+    """Reconcile the Default org bootstrap resources and run the base install."""
+    client = client_for_context(ctx)
+    org = _wait_for_default_org(ctx, client)
+    _require_subscription(client)
+
+    attempts, delay = _wait_settings(ctx, "APD_PROJECT_SYNC")
+    namespace = aap_namespace(ctx)
+    version = ctx.env.get("APD_AAP_VERSION") or "2.7"
+    repo = ctx.env.get("PRODUCT_DEMOS_REPO") or "https://github.com/ansible/product-demos"
+    branch = ctx.env.get("PRODUCT_DEMOS_BRANCH") or "main"
+    image = ctx.env.get("PRODUCT_DEMOS_EE") or "quay.io/ansible-product-demos/apd-ee-27:latest"
+    project_name = ctx.env.get("APD_BOOTSTRAP_PROJECT_NAME") or "APD Bootstrap Project"
+    ee_name = ctx.env.get("PRODUCT_DEMOS_EE_NAME") or DEFAULT_EE
+    playbook = ctx.env.get("APD_INSTALL_PLAYBOOK") or "install-apd-aap-demo.yml"
+    overlays = _playbook_overlays(playbook)
+
+    hostname = _job_hostname(ctx, client, namespace)
+    credential = _installer_credential(client, org, hostname)
+    project = _bootstrap_project(ctx, client, org, project_name, repo, branch)
+    _sync_project(ctx, client, project, attempts, delay)
+    pod = _controller_pod(ctx, namespace)
+    _apply_overlays(ctx, namespace, pod, project, overlays)
+    client.call(
+        "controller",
+        "PATCH",
+        f"/projects/{project}/",
+        {"scm_update_on_launch": False, "scm_clean": True},
+    )
+
+    path = "/execution_environments/"
+    ee_settings = {"image": image, "pull": "missing"}
+    matches = _org_resources(client, path, ee_name, org)
+    ee = _upsert(
+        client,
+        path,
+        next(iter(matches), None),
+        {
+            "name": ee_name,
+            "description": "Official Ansible Product Demos execution environment",
+            "organization": org,
+            **ee_settings,
+        },
+        ee_settings,
+    )
+
+    path = "/job_templates/"
+    extra = {"_aap_version": version, "apd_ee_image": image, "aap_validate_certs": False}
+    settings = {
+        "project": project,
+        "playbook": playbook,
+        "execution_environment": ee,
+        "extra_vars": json.dumps({"apd_git_repo": repo, "apd_git_repo_branch": branch, **extra}),
+    }
+    matches = _org_resources(client, path, BASE_TEMPLATE, org)
+    template = _upsert(
+        client,
+        path,
+        next(iter(matches), None),
+        {
+            "name": BASE_TEMPLATE,
+            "description": (
+                "Install Ansible Product Demos foundation (organization, project, EE, credentials)"
+            ),
+            "organization": org,
+            "job_type": "run",
+            "inventory": 1,
+            "ask_variables_on_launch": False,
+            **settings,
+        },
+        settings,
+    )
+    _cleanup(ctx, client, path, matches, keep=template)
+    client.call("controller", "POST", f"{path}{template}/credentials/", {"id": credential})
+    _apply_overlays(ctx, namespace, pod, project, overlays)
+    launch = client.call("controller", "POST", f"{path}{template}/launch/", {"extra_vars": extra})
+    job = _id(as_dict(launch.body))
+    monitor_job(ctx, client, job, "APD base install")
+    return client
+
+
+class ProductDemosBaseAddon:
+    name = BASE_NAME
+    kind: AddonKind = "native"
+    public = False
+    needs_cluster = True
+
+    def enable(self, ctx: AppContext, args: object) -> int:
+        client = ensure_base(ctx)
+        enabled = enabled_names(ctx)
+        if self.name not in enabled:
+            enabled.append(self.name)
+        set_enabled_names(ctx, enabled, save=True)
+        ctx.console.success("Product Demos base enabled")
+        ctx.console.note(
+            "Install all domains with aap-demo enable product-demos, or install one domain "
+            "with aap-demo enable product-demo-linux."
+        )
+        ctx.console.note(f"Open AAP at https://{client.route}.")
+        return 0
+
+    def disable(self, ctx: AppContext, args: object) -> int:
+        enabled = enabled_names(ctx)
+        dependents = [
+            name
+            for name in enabled
+            if name == "product-demos"
+            or name
+            in {
+                "product-demo-linux",
+                "product-demo-windows",
+                "product-demo-network",
+                "product-demo-cloud",
+                "product-demo-openshift",
+                "product-demo-satellite",
+            }
+        ]
+        if dependents:
+            raise AddonError(
+                f"Cannot disable {self.name} while {', '.join(dependents)} are enabled",
+                hint="Disable them first: "
+                + "; ".join(f"aap-demo disable {name}" for name in dependents),
+            )
+        ee_name = ctx.env.get("PRODUCT_DEMOS_EE_NAME") or DEFAULT_EE
+        ctx.console.note(
+            "To remove APD resources, open Organizations in the AAP UI and delete "
+            "'Ansible Product Demos (APD)'. "
+            f"Optionally remove '{ee_name}' from Execution Environments."
+        )
+        set_enabled_names(ctx, [name for name in enabled if name != self.name], save=True)
+        ctx.console.success("Product Demos base disabled")
+        return 0
