@@ -53,9 +53,17 @@ class ProductDemosClient:
             raise AddonError("unknown Product Demos API")
         base = f"https://{self.route}{root}{path}"
         url = base
+        endpoint = urllib.parse.urlsplit(base).path
         items: List[dict] = []
         for page_number in range(MAX_PAGES):
-            page = self._call_url("GET", url, error_endpoint=urllib.parse.urlsplit(base).path)
+            try:
+                page = self._call_url("GET", url, error_endpoint=endpoint)
+            except AddonError:
+                raise
+            except Exception:
+                if page_number == 0:
+                    raise
+                raise AddonError(f"AAP API pagination request failed for {endpoint}") from None
             if not isinstance(page.body, dict):
                 return items
             found = page.body.get("results", page.body.get("resources", []))
@@ -64,9 +72,12 @@ class ProductDemosClient:
             next_link = page.body.get("next")
             if not next_link:
                 break
-            candidate = urllib.parse.urljoin(url, str(next_link))
-            candidate_origin = urllib.parse.urlsplit(candidate)
-            base_origin = urllib.parse.urlsplit(base)
+            try:
+                candidate = urllib.parse.urljoin(url, str(next_link))
+                candidate_origin = urllib.parse.urlsplit(candidate)
+                base_origin = urllib.parse.urlsplit(base)
+            except Exception:
+                raise AddonError(f"AAP API pagination link is invalid for {endpoint}") from None
             if (candidate_origin.scheme.lower(), candidate_origin.netloc.lower()) != (
                 base_origin.scheme.lower(),
                 base_origin.netloc.lower(),

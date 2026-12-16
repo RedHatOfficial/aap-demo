@@ -97,6 +97,21 @@ def test_list_all_error_omits_secret_in_same_origin_next_path():
     assert "private error" not in str(exc.value)
 
 
+def test_list_all_redacts_malformed_next_link_errors():
+    secret = "ipv6-secret-sentinel"
+    link = f"https://[{secret}/path"
+    http = FakeHttp([Response(200, {"results": [], "next": link})])
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    with pytest.raises(AddonError, match="pagination link is invalid") as exc:
+        client.list_all("controller", "/projects/")
+
+    assert "/api/controller/v2/projects/" in str(exc.value)
+    assert secret not in str(exc.value)
+    assert link not in str(exc.value)
+    assert len(http.calls) == 1
+
+
 def test_call_error_includes_status_and_endpoint_but_not_body():
     http = FakeHttp([Response(500, {"detail": "test-secret"})])
     client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
