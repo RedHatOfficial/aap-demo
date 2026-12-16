@@ -354,8 +354,7 @@
             force_basic_auth: true
             validate_certs: false
             body_format: json
-            body:
-              id: "{{ credential_id }}"
+            body: "{{ {'associate': true, 'id': credential_id | int} | to_json }}"
             status_code: [200, 201, 204]
           vars:
             demo_template: "{{ (survey_templates.json.results | selectattr('name', 'equalto', 'OPA | Demo Policy') | list | first) | default({}) }}"

@@ -46,6 +46,18 @@ def test_bootstrap_uses_uri_and_has_both_states() -> None:
     assert "survey_enabled: true" in text
     assert "Attach AAP credential to demo policy template" in text
     assert "Read demo policy template credentials" in text
+    attach_task = next(
+        task
+        for play in documents[0]
+        for parent in play["tasks"]
+        for task in parent.get("block", [])
+        if task.get("name") == "Attach AAP credential to demo policy template"
+    )
+    attach_request = attach_task["ansible.builtin.uri"]
+    assert attach_request["body_format"] == "json"
+    assert (
+        attach_request["body"] == "{{ {'associate': true, 'id': credential_id | int} | to_json }}"
+    )
     assert "status_code: [200, 201, 204, 400]" not in text
     assert "Delete OPA credentials" in text
     assert "lookup('ansible.builtin.url'" not in text
