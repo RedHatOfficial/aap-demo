@@ -15,6 +15,7 @@ from aap_demo.addons.mcp_server import McpServerAddon
 from aap_demo.addons.monitoring import MonitoringAddon
 from aap_demo.addons.ollama import OllamaCleanup
 from aap_demo.addons.opa import OpaAddon
+from aap_demo.addons.portal import PortalAddon
 from aap_demo.addons.product_demos import ProductDemosAddon
 from aap_demo.addons.product_demos_base import ProductDemosBaseAddon
 from aap_demo.addons.product_demos_domains import DOMAINS, ProductDemoDomainAddon
@@ -47,6 +48,7 @@ _PRODUCT_DEMOS_BASE = ProductDemosBaseAddon()
 _PRODUCT_DEMO_DOMAINS = {
     domain.addon_name: ProductDemoDomainAddon(domain) for domain in DOMAINS.values()
 }
+_PORTAL = PortalAddon()
 _EDA_PLAYGROUND = ShellAddon(
     "eda-playground",
     required_tools=("bash", "curl", "jq", "kubectl", "base64"),
@@ -68,6 +70,7 @@ _REGISTRY: Dict[str, Addon] = {
     _OPA.name: _OPA,
     _LOCAL_CACHE.name: _LOCAL_CACHE,
     _KEYCLOAK.name: _KEYCLOAK,
+    _PORTAL.name: _PORTAL,
     _OLLAMA.name: _OLLAMA,
     _PRODUCT_DEMOS.name: _PRODUCT_DEMOS,
     _PRODUCT_DEMOS_BASE.name: _PRODUCT_DEMOS_BASE,
@@ -81,11 +84,15 @@ _REGISTRY: Dict[str, Addon] = {
     _PR_TESTING.name: _PR_TESTING,
 }
 
-_ALIASES = {"prometheus": _MONITORING.name, "ao-eap": _AO.name}
+_ALIASES = {
+    "prometheus": _MONITORING.name,
+    "ao-eap": _AO.name,
+    "portal-operator": _PORTAL.name,
+}
 AddonAction = Literal["enable", "disable", "status"]
 
 # These add-ons still require the v1 CLI.
-_LEGACY_CLI = ("portal", "portal-operator", "setup-pah")
+_LEGACY_CLI = ("setup-pah",)
 # These directories have deploy.sh, but the v1 CLI does not accept their names.
 _OTHER_ROUTES = {
     "registry": (

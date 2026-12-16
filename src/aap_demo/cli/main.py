@@ -337,8 +337,7 @@ def build_parser(
     # -- addons -------------------------------------------------------------
     p = add(
         "enable",
-        "Enable an add-on, e.g. aap-demo enable ao. "
-        "For the legacy portal, use aap-demo-v1 enable portal. See aap-demo addon list.",
+        "Enable an add-on, e.g. aap-demo enable ao. See aap-demo addon list.",
     )
     p.add_argument("addon", nargs="?", help="Addon name; omit to list available addons")
     p.add_argument("addon_args", nargs="*", metavar="ARGS", help="Addon-specific arguments")
@@ -763,8 +762,7 @@ def _preflight(ctx: AppContext, command: str, args: argparse.Namespace) -> None:
 def _addon_needs_cluster(command: str, args: argparse.Namespace) -> bool:
     """Kubeconfig preflight for addons this command can install.
 
-    ``enable portal`` and ``enable ollama`` stay addon errors and do not touch
-    the cluster.
+    ``enable ollama`` stays a host-side action and does not touch the cluster.
     """
     from aap_demo.addons import needs_cluster
 

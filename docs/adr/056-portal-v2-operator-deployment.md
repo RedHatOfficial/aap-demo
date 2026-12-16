@@ -1,0 +1,112 @@
+# ADR-056: Native V2 Automation Portal Operator Deployment
+
+**Status**: Proposed
+
+**Date**: 2026-12-16
+
+**Authors**: aap-demo maintainers
+
+## Context
+
+The Automation Portal add-on was originally deployed by the v1 shell command and
+Helm charts. That path split the x86 and ARM deployments, depended on local
+workarounds for MicroShift route resolution, and could retain an outdated ingress
+CA. It also made the portal deployment different from the operator-managed
+resources used elsewhere in the demo.
+
+The v2 add-on must support the Python CLI on both amd64 and arm64 while keeping
+credentials out of the repository and preserving the existing `enable`,
+`disable`, and `status` lifecycle. The public product name is Automation Portal;
+new user-facing routes should not use Backstage as the product name.
+
+## Decision
+
+For v2, `aap-demo enable portal` is a native Python add-on that deploys the
+Automation Portal exclusively through the Automation Portal Operator and its
+`AutomationPortal` custom resource. It does not invoke the v1 shell installer or
+Helm.
+
+The add-on will:
+
+- install the operator through OLM and wait for its CRD and CSV to become ready;
+- run the CPU headroom preflight from ADR-025 before changing cluster state,
+  warn when scheduling headroom is low, and continue so the operator can settle
+  after capacity is freed;
+- select the RHDH image by cluster architecture, using the community ARM image
+  profile on arm64 and the Red Hat image profile on amd64, with explicit
+  environment overrides for testing;
+- use the public route `automation-portal.<apps-domain>` and configure the AAP
+  OAuth callback for that exact host;
+- fetch the live OpenShift ingress CA when SSL verification is enabled and
+  provide it to the portal through `portal-ingress-ca`;
+- apply the MicroShift router host alias required for portal-to-AAP traffic;
+- store generated OAuth credentials in the existing scoped secret store and
+  apply only Kubernetes Secret references to the portal resource; and
+- record ownership so `disable` removes only resources created by this add-on.
+
+The v1 shell and Helm implementation remains historical reference material and
+is feature-frozen under ADR-054. Existing Helm ADRs are not rewritten; this ADR
+defines the v2 replacement path.
+
+The operator/RHDH combination must be compatible with the selected RHDH image.
+In particular, an operator must not generate route bindings that are absent from
+community RHDH. That compatibility work belongs in the operator fork/upstream
+issue or pull request and is a prerequisite for accepting the ARM live smoke
+test; it is not reintroduced as a Helm or shell workaround in aap-demo.
+
+## Consequences
+
+### Positive
+
+- One Python lifecycle owns the portal deployment on amd64 and arm64.
+- OLM and the operator own portal reconciliation instead of a second Helm
+  deployment model.
+- CPU pressure is reported before installation, which makes single-node
+  MicroShift scheduling failures diagnosable.
+- A refreshed ingress CA avoids the stale local-CA failure during AAP token
+  exchange.
+- The route and OAuth callback use the Automation Portal product name.
+- Native unit tests can exercise rendering, ownership, and lifecycle behavior
+  without starting a shell.
+
+### Negative
+
+- The operator and RHDH image must be available and compatible for each target
+  architecture.
+- The MicroShift host-alias patch remains a platform-specific post-reconcile
+  step until the operator exposes an equivalent supported configuration.
+- The v1 path remains in the repository for existing users, so documentation
+  must distinguish historical v1 behavior from the v2 command.
+
+### Neutral
+
+- AAP OAuth application and catalog-token provisioning remain part of portal
+  enablement.
+- The add-on continues to use the repository's shared `AppContext`, Kubernetes,
+  TLS, output, and state-store seams.
+
+## Alternatives Considered
+
+### Keep Helm as the v2 deployment path
+
+Rejected. It preserves the architecture split and the ARM-specific deployment
+logic that motivated this migration.
+
+### Continue extending the v1 shell installer
+
+Rejected. New portal behavior belongs in the native Python CLI; v1 is
+feature-frozen by ADR-054.
+
+### Deploy a standalone portal Deployment from aap-demo
+
+Rejected. It would duplicate operator reconciliation and bypass the supported
+Automation Portal custom resource.
+
+## References
+
+- [ADR-002: Portal Helm Deployment Architecture](002-portal-helm-deployment.md)
+- [ADR-004: Portal Helm Addon Architecture](004-portal-helm-addon.md)
+- [ADR-025: Portal Operator CPU Preflight](025-portal-operator-cpu-preflight.md)
+- [ADR-046: Native V2 Migration of Non-AO Bash Addons](046-native-v2-addon-migrations.md)
+- [ADR-054: v1 Bash Addon Feature Freeze](054-v1-bash-feature-freeze.md)
+- Issue #479: Port the portal add-on installer to native Python (`feature/portal-v2`)

@@ -45,7 +45,7 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
         assert rows[name]["installer"] == ("Host Ollama" if name == "ollama" else installer)
         assert rows[name]["disable"] == f"aap-demo disable {name}"
 
-    assert rows["portal"]["installer"] == "Legacy CLI"
+    assert rows["portal"]["installer"] == "Python"
     product_demos = [row for name, row in rows.items() if name.startswith("product-demo")]
     assert len(product_demos) == 8
     for row in product_demos:
@@ -53,7 +53,7 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
         assert "note" not in row
     assert rows["eda-playground"]["installer"] == "Bundled Bash"
     assert "macOS/Linux only" in rows["eda-playground"]["note"]
-    assert rows["portal"]["disable"] == "aap-demo-v1 disable portal"
+    assert rows["portal"]["disable"] == "aap-demo disable portal"
     assert rows["registry"]["disable"] == "bash ./addons/registry/deploy.sh --delete"
     assert rows["apme-eap"]["status"] == "aap-demo status apme-eap"
     assert "WSL2" in rows["apme-eap"]["note"]
@@ -68,7 +68,7 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
     [
         (["addon"], "aap-demo enable ao"),
         (["addon", "list"], "Bundled Bash: macOS/Linux only"),
-        (["addon", "info", "portal"], "aap-demo-v1 disable portal"),
+        (["addon", "info", "portal"], "aap-demo disable portal"),
     ],
 )
 def test_catalog_text(catalog_cli, args, expected):
@@ -80,9 +80,6 @@ def test_catalog_text(catalog_cli, args, expected):
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        (["enable", "portal"], "aap-demo-v1 enable portal"),
-        (["disable", "portal"], "aap-demo-v1 disable portal"),
-        (["status", "portal"], "aap-demo-v1 status"),
         (["status", "ao"], "Run aap-demo status."),
         (["disable", "setup-pah"], "Automation Hub"),
         (["enable", "olm"], "aap-demo deploy"),

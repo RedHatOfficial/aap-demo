@@ -283,17 +283,15 @@ for the cache format, catalog pinning, and rewrite behavior.
 
 ## Everything else
 
-Portal and the other extras are not in the new command yet.
-Asking the new command for one of them stops with a short error, and your cluster is left as it was.
-
-Use [the older command](older-command.md) for those. For example, after you have renamed it:
+The Automation Portal is now a native Python/operator add-on:
 
 ```bash
-aap-demo-v1 enable portal
+aap-demo enable portal
 ```
 
-Each of those extras will move to the new command on its own. Until a page says otherwise, the older command
-is the way to install them. Nothing you already run with the older command is being removed in this release candidate.
+The remaining extras still use [the older command](older-command.md) until their
+individual guide says otherwise. Nothing you already run with the older command
+is being removed in this release candidate.
 
 ### EDA Playground (experimental)
 
