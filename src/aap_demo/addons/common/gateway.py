@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, cast
+from typing import Any, Dict, Optional, Tuple, cast
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
@@ -20,24 +20,34 @@ def aap_namespace(ctx: AppContext) -> str:
 
 
 def gateway_url(ctx: AppContext, *, namespace: str = "", platform_name: str = "") -> str:
+    host, _ = gateway_route(ctx, namespace=namespace, platform_name=platform_name)
+    return f"https://{host}"
+
+
+def gateway_route(
+    ctx: AppContext, *, namespace: str = "", platform_name: str = ""
+) -> Tuple[str, str]:
+    """Return the verified gateway host and its target Service ClusterIP, if assigned."""
     namespace = namespace or aap_namespace(ctx)
-    pods = _operator_gateway_pods(ctx, namespace, platform_name)
+    pods, platform = _operator_gateway_pods(ctx, namespace, platform_name)
     if not pods:
         raise AddonError(
             "gateway deployment not found",
             hint=f"kubectl get deploy -n {namespace}",
         )
-    host = _route_for_pods(ctx, namespace, pods)
-    if not host:
+    route = _route_for_pods(ctx, namespace, pods, platform)
+    if route is None:
         raise AddonError(
             "gateway route not found",
             hint=f"kubectl get route -n {namespace}",
         )
-    return f"https://{host}"
+    return route
 
 
-def _operator_gateway_pods(ctx: AppContext, namespace: str, platform_name: str) -> dict:
-    """Ready gateway pods, keyed by name to their API UID.
+def _operator_gateway_pods(
+    ctx: AppContext, namespace: str, platform_name: str
+) -> Tuple[dict, Optional[dict]]:
+    """Return ready pod UIDs and the platform requiring Route and Service checks.
 
     More than one matching deployment fails closed. A second object that
     only claims the platform UID must not become an alternate gateway.
@@ -46,15 +56,35 @@ def _operator_gateway_pods(ctx: AppContext, namespace: str, platform_name: str) 
     if platform_name:
         platforms = {name: item for name, item in platforms.items() if name == platform_name}
     deploy_items = dict(_named(ctx, "deploy", namespace))
-    deployments = {
+    candidates = {
         name: item
         for name, item in deploy_items.items()
-        if _linked(item, platforms, "AnsibleAutomationPlatform")
-        and _match_labels(item).get("app.kubernetes.io/component") == "aap-gateway"
+        if _match_labels(item).get("app.kubernetes.io/component") == "aap-gateway"
         and _match_labels(item).get("app.kubernetes.io/managed-by") == "aap-operator"
     }
+    deployments = {
+        name: item
+        for name, item in candidates.items()
+        if _linked(item, platforms, "AnsibleAutomationPlatform")
+    }
+    platform = None
+    # On CRC the operator can own the Route and Service but omit the Deployment
+    # owner. Never substitute this path for an explicit, conflicting owner.
+    if not deployments and len(platforms) == 1 and len(candidates) == 1:
+        name, candidate = next(iter(candidates.items()))
+        meta = _as_dict(candidate.get("metadata"))
+        instance, platform = next(iter(platforms.items()))
+        if (
+            meta.get("ownerReferences") not in (None, [])
+            or meta.get("deletionTimestamp")
+            or _as_dict(platform.get("metadata")).get("deletionTimestamp")
+            or name != f"{instance}-gateway"
+            or _match_labels(candidate).get("app.kubernetes.io/name") != instance
+        ):
+            return {}, None
+        deployments = candidates
     if len(deployments) != 1:
-        return {}
+        return {}, None
     deploy_name, deploy = next(iter(deployments.items()))
     expected = _match_labels(deploy)
     replica_sets = dict(_named(ctx, "rs", namespace))
@@ -79,11 +109,25 @@ def _operator_gateway_pods(ctx: AppContext, namespace: str, platform_name: str) 
             continue
         if _ready(item):
             pods[name] = uid
-    return pods
+    return pods, platform
 
 
-def _route_for_pods(ctx: AppContext, namespace: str, pods: dict) -> str:
-    services = set()
+def _platform_owns(item: dict, platform: dict) -> bool:
+    meta = _as_dict(item.get("metadata"))
+    refs = meta.get("ownerReferences")
+    name = _as_dict(platform.get("metadata")).get("name")
+    return (
+        not meta.get("deletionTimestamp")
+        and isinstance(refs, list)
+        and len(refs) == 1
+        and _linked(item, {name: platform}, "AnsibleAutomationPlatform")
+    )
+
+
+def _route_for_pods(
+    ctx: AppContext, namespace: str, pods: dict, platform: Optional[dict]
+) -> Optional[Tuple[str, str]]:
+    services = {}
     for name, item in _named(ctx, "svc", namespace):
         selector = _service_selector(item)
         if selector.get("app.kubernetes.io/component") != "aap-gateway":
@@ -95,23 +139,39 @@ def _route_for_pods(ctx: AppContext, namespace: str, pods: dict) -> str:
             continue
         if any(endpoints[pod] != pods[pod] for pod in endpoints):
             continue
-        services.add(name)
+        services[name] = item
     # The operator creates more than one service for the gateway (aap and aap-api).
     # All of them reach only the ready gateway pods, so the single route decides.
     if not services:
-        return ""
-    hosts = []
-    for item in _items(ctx, "route", namespace):
+        return None
+    routes = _items(ctx, "route", namespace)
+    matches = []
+    for item in routes:
         spec = _as_dict(item.get("spec"))
         target = _as_dict(spec.get("to"))
-        if str(target.get("name") or "") not in services:
+        service = services.get(str(target.get("name") or ""))
+        if service is None:
             continue
         host = str(spec.get("host") or "").strip()
         if host:
-            hosts.append(host)
-    if len(hosts) != 1:
-        return ""
-    return hosts[0]
+            matches.append((host, item, service))
+    if len(matches) != 1:
+        return None
+    host, route, service = matches[0]
+    if platform is not None:
+        spec = _as_dict(route.get("spec"))
+        url = _as_dict(platform.get("status")).get("URL")
+        if (
+            not _platform_owns(service, platform)
+            or not _platform_owns(route, platform)
+            or _as_dict(spec.get("to")).get("kind") != "Service"
+            or spec.get("alternateBackends")
+            or spec.get("path")
+            or url not in (f"https://{host}", f"https://{host}/")
+            or sum(_as_dict(r.get("spec")).get("host") == host for r in routes) != 1
+        ):
+            return None
+    return host, str(_as_dict(service.get("spec")).get("clusterIP") or "")
 
 
 def _endpoint_pods(ctx: AppContext, namespace: str, service: str) -> dict:
@@ -138,7 +198,7 @@ def _endpoint_pods(ctx: AppContext, namespace: str, service: str) -> dict:
             target = _as_dict(address.get("targetRef"))
             name = str(target.get("name") or "")
             uid = str(target.get("uid") or "")
-            if target.get("kind") != "Pod" or not name or not uid:
+            if target.get("kind") != "Pod" or not name or not uid or names.get(name, uid) != uid:
                 return {}
             names[name] = uid
     return names
