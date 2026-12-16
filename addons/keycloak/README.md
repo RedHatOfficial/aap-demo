@@ -91,7 +91,19 @@ file available, the add-on merges it into the configured AAP CA bundle (or
 secret through `spec.bundle_cacert_secret`, and waits for the Gateway rollout.
 This makes Gateway trust the local Keycloak route while keeping certificate
 verification enabled. The AAP CA bundle is shared across AAP services, so an
-existing bundle is preserved and extended.
+existing bundle is preserved and extended. The command waits for the Gateway
+Deployment to reference the CA Secret before checking the rollout.
+
+Both consumers must be able to resolve the Keycloak route from inside their
+pods. On local MicroShift, a route that resolves to `127.0.0.1` inside a pod
+points back at that pod. Check the cluster DNS rewrite for the route domain
+if sign-in fails. The AO backend also needs to trust the Keycloak issuer’s
+CA. `KEYCLOAK_CA_FILE` configures the CLI and Gateway. It does not change
+the AO backend’s trust store.
+
+On a repeat `--map-groups --apply`, the command sends the saved
+`ao-client-secret` again because AO omits it when reading the provider.
+Keep the local credential files with the lab they belong to.
 
 The Python command always verifies TLS. The legacy
 `KEYCLOAK_INSECURE_TLS` switch applies only to the Bash workflow.

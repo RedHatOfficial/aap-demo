@@ -96,7 +96,7 @@ def test_gateway_retry_uses_existing_authenticator_and_exact_callback(lab, monke
         if url.endswith("/aap-lab"):
             return Response(200, {"public_key": "public"})
         if "authenticators/?" in url:
-            return Response(200, {"results": saved})
+            return Response(200, {"authenticators": saved})
         if "authenticator_maps/?" in url:
             return Response(200, {"results": maps})
         if "authenticator_maps/" in url:
@@ -104,11 +104,13 @@ def test_gateway_retry_uses_existing_authenticator_and_exact_callback(lab, monke
                 maps.append(dict(body, id=len(maps) + 1))
             return Response(200, body)
         if "authenticators/" in url:
+            if method != "POST":
+                assert url.endswith("/authenticators/lab%2F1%3F/")
             if method == "GET":
                 return Response(200, {"slug": "lab"})
             assert method == ("PATCH" if saved else "POST")
             assert body["configuration"]["ADDITIONAL_UNVERIFIED_ARGS"]["VERIFY_SSL"]
-            saved[:] = [dict(body, id=1)]
+            saved[:] = [dict(body, id="lab/1?")]
             return Response(200, saved[0])
         if url.endswith("/token"):
             assert b"grant_type=password" in body
@@ -156,6 +158,7 @@ def test_gateway_preserves_bundle_and_skips_duplicate_ca(app_ctx):
     runner.ok(
         "kubectl get deployment", stdout=json.dumps({"items": [{"metadata": {"name": "gateway"}}]})
     )
+    runner.ok("kubectl wait deployment/gateway")
     runner.ok("kubectl rollout status")
     runner.ok("kubectl replace")
     secret = {
@@ -164,6 +167,9 @@ def test_gateway_preserves_bundle_and_skips_duplicate_ca(app_ctx):
     }
     runner.ok("kubectl get secret custom", stdout=json.dumps(secret))
     kc._trust_gateway(app_ctx, new)
+    wait, rollout = runner.calls[-2:]
+    assert wait.argv[1] == "wait" and any(arg.endswith("}=custom") for arg in wait.argv)
+    assert rollout.argv[1] == "rollout"
     saved = json.loads(next(c.input for c in runner.calls if c.argv[1] == "replace"))
     assert saved["data"]["other"] == "keep"
     bundle = base64.b64decode(saved["data"]["bundle-ca.crt"]).decode()
@@ -172,7 +178,9 @@ def test_gateway_preserves_bundle_and_skips_duplicate_ca(app_ctx):
     assert sum(c.argv[1] == "replace" for c in runner.calls) == 1
 
 
-def test_ao_maps_keep_provider_settings_and_do_not_echo_secrets(app_ctx, monkeypatch, tmp_path):
+def test_ao_mapping_retries_send_saved_secret_and_keep_provider_settings(
+    app_ctx, monkeypatch, tmp_path
+):
     writes = []
 
     class AO:
@@ -209,7 +217,9 @@ def test_ao_maps_keep_provider_settings_and_do_not_echo_secrets(app_ctx, monkeyp
     method, url, body = writes[0]
     assert (method, url) == ("PATCH", "/identity_providers/idp")
     config = body["configuration"]
-    assert config["custom"] and "client_secret" not in config
+    assert config["custom"] and not body["enabled"]
+    assert config["client_secret"] == (tmp_path / "ao-client-secret").read_text()
+    assert "fixture" not in app_ctx.console.stdout
     assert {m["mapped_group_id"] for m in config["group_mapping_entries"]} == set(kc.GROUPS)
     assert not config["allow_all_authenticated"]
 
@@ -245,3 +255,90 @@ def test_create_ao_only_uses_registered_redirect_and_verified_tls(lab, monkeypat
     assert writes[0]["redirect_uri"] == redirect
     assert writes[0]["disable_tls_verify"] is False
     assert writes[0]["client_id"] == "aap-demo-ao"
+    assert (
+        writes[0]["client_secret"]
+        == (lab.paths.addon_dir("keycloak") / "ao-client-secret").read_text()
+    )
+
+
+@pytest.mark.parametrize("body", [{}, [], {"results": None}, {"results": [{}]}, {"unexpected": []}])
+def test_invalid_gateway_list_stops_before_create(lab, monkeypatch, body):
+    monkeypatch.setattr(kc, "_password", lambda *args: "fixture")
+
+    def read(self, method, url, **kwargs):
+        assert method == "GET"
+        if url.endswith("/aap-lab"):
+            return Response(200, {"public_key": "fixture"})
+        return Response(200, body)
+
+    monkeypatch.setattr(Http, "call", read)
+    with pytest.raises(AddonError, match="Invalid Gateway list response for authenticators"):
+        enable(lab, "aap", "--apply")
+
+
+ECHOED_VALUE = "private-value"
+
+
+def test_checked_bounds_validation_detail_and_redacts_request_data():
+    body = {
+        "redirect_uri": ["Invalid URL"],
+        "detail": [
+            {"input": {"KEY": ECHOED_VALUE}, "client_secret": ECHOED_VALUE},
+            {"SECRET": ECHOED_VALUE, "password": ECHOED_VALUE},
+        ],
+        "more": "x" * 400,
+    }
+    with pytest.raises(AddonError) as exc:
+        kc.checked(Response(400, body), "Saving provider")
+    prefix = "Saving provider failed (HTTP 400). "
+    message = str(exc.value)
+    assert message.startswith(prefix)
+    assert "redirect_uri" in message and "Invalid URL" in message
+    assert ECHOED_VALUE not in message
+    assert len(message) == len(prefix) + 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"raw": f"password={ECHOED_VALUE}"},
+        {"message": f"Bearer {ECHOED_VALUE}"},
+        {"access_token": ECHOED_VALUE},
+    ],
+)
+def test_checked_does_not_print_echoed_credentials(body):
+    with pytest.raises(AddonError, match="HTTP 401") as exc:
+        kc.checked(Response(401, body), "Keycloak login")
+    assert ECHOED_VALUE not in str(exc.value)
+
+
+def test_http_only_marks_json_bodies_as_json():
+    opener = MagicMock()
+    opener.return_value.__enter__.return_value.read.return_value = b"{}"
+    http = Http(None, opener=opener)
+    for body, expected in [(b"field=value", None), ({"field": "value"}, "application/json")]:
+        http.call("POST", "https://kc.test/token", body=body)
+        assert opener.call_args.args[0].get_header("Content-type") == expected
+
+
+@pytest.mark.parametrize("target", ["ao", "aap"])
+def test_pagination_limit_stops_before_creating_duplicates(lab, monkeypatch, target):
+    monkeypatch.setattr(kc, "MAX_PAGES", 2)
+    monkeypatch.setattr(kc, "_password", lambda *args: "fixture")
+    pages = []
+
+    def request(self, method, url, **kwargs):
+        if url.endswith("/aap-lab"):
+            return Response(200, {"public_key": "fixture"})
+        if url.endswith("/auth/login"):
+            return Response(200, {"access_token": "fixture"})
+        assert method == "GET"
+        pages.append(url)
+        if target == "ao":
+            return Response(200, {"resources": [], "next": str(len(pages))})
+        return Response(200, {"results": [], "next": f"?page={len(pages) + 1}"})
+
+    monkeypatch.setattr(Http, "call", request)
+    with pytest.raises(AddonError, match="more than 2 pages"):
+        enable(lab, target, "--apply")
+    assert len(set(pages)) == 2

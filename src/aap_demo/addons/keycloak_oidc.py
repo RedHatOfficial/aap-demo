@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import ssl
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from aap_demo.addons import keycloak
@@ -18,17 +19,45 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.core.output import render
 
+
+class GroupMap(NamedTuple):
+    kind: str
+    role: str | None
+    organization: str | None
+    revoke: bool
+
+
 GROUPS = {
-    "aap-admins": ("is_superuser", None, None, True),
-    "aap-auditors": ("role", "Platform Auditor", None, False),
-    "aap-operators": ("organization", "Organization Admin", "AAP Demo", False),
-    "aap-developers": ("organization", "Organization Member", "AAP Demo", False),
+    "aap-admins": GroupMap("is_superuser", None, None, True),
+    "aap-auditors": GroupMap("role", "Platform Auditor", None, False),
+    "aap-operators": GroupMap("organization", "Organization Admin", "AAP Demo", False),
+    "aap-developers": GroupMap("organization", "Organization Member", "AAP Demo", False),
 }
+
+
+# Validation responses can include the rejected request, including credential fields.
+_SENSITIVE = re.compile(r"secret|password|token|authorization|cookie|^input$", re.I)
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: "[redacted]" if _SENSITIVE.search(k) else _redact(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    if isinstance(value, str) and re.search(
+        r"(?i)\b(?:bearer|basic)\s+\S+|(?:secret|password|token|authorization|cookie)[\"']?\s*[:=]",
+        value,
+    ):
+        return "[redacted]"
+    return value
 
 
 def checked(response: Response, action: str) -> Any:
     if not response.ok:
-        raise AddonError(f"{action} failed (HTTP {response.status}).")
+        message = f"{action} failed (HTTP {response.status})."
+        if response.body:
+            message += " " + json.dumps(_redact(response.body))[:200]
+        raise AddonError(message)
     return response.body
 
 
@@ -137,17 +166,35 @@ def _trust_gateway(ctx: AppContext, ca: str) -> None:
     deployments = items("deployment", "-l", "app.kubernetes.io/component=aap-gateway")
     if not deployments:
         raise AddonError("Gateway Deployment not found for CA rollout.")
+    timeout = "--timeout=" + ctx.env.get("AAP_GATEWAY_ROLLOUT_TIMEOUT", "5m")
     for dep in deployments:
+        target = "deployment/" + dep["metadata"]["name"]
+        # The AAP operator updates the Deployment asynchronously. Rollout status
+        # alone can succeed against the previous revision before the CA is mounted.
+        volume = f'.spec.template.spec.volumes[?(@.secret.secretName=="{name}")].secret.secretName'
+        kube.run_or_raise(
+            ctx,
+            [
+                "kubectl",
+                "wait",
+                target,
+                "-n",
+                ctx.namespace,
+                f"--for=jsonpath={{{volume}}}={name}",
+                timeout,
+            ],
+            message="Gateway did not pick up the CA bundle",
+        )
         kube.run_or_raise(
             ctx,
             [
                 "kubectl",
                 "rollout",
                 "status",
-                "deployment/" + dep["metadata"]["name"],
+                target,
                 "-n",
                 ctx.namespace,
-                "--timeout=" + ctx.env.get("AAP_GATEWAY_ROLLOUT_TIMEOUT", "5m"),
+                timeout,
             ],
             message="Gateway CA rollout failed",
         )
@@ -182,11 +229,14 @@ def _aap(
                 raise AddonError("Invalid Gateway pagination URL.")
             visited.add(page)
             response = checked(http.call("GET", page, headers=auth), "Looking up " + endpoint)
-            matches.extend(
-                x
-                for x in response.get("results", response.get("authenticators", []))
-                if x.get("name") == payload["name"]
-            )
+            if not isinstance(response, dict):
+                raise AddonError(f"Invalid Gateway list response for {endpoint}.")
+            records = response.get("results", response.get(endpoint))
+            if not isinstance(records, list) or any(
+                not isinstance(x, dict) or "name" not in x or "id" not in x for x in records
+            ):
+                raise AddonError(f"Invalid Gateway list response for {endpoint}.")
+            matches.extend(x for x in records if x["name"] == payload["name"])
             if not response.get("next"):
                 break
             page = urljoin(page, response["next"])
@@ -197,7 +247,7 @@ def _aap(
         if matches:
             if endpoint == "authenticators" and matches[0].get("type") != payload["type"]:
                 raise AddonError("A different Gateway authenticator already uses this name.")
-            url += str(matches[0]["id"]) + "/"
+            url += quote(str(matches[0]["id"]), safe="") + "/"
         obj = checked(
             http.call("PATCH" if matches else "POST", url, body=payload, headers=auth),
             "Saving " + endpoint,
@@ -227,7 +277,7 @@ def _aap(
         {},
     )
     detail = checked(
-        http.call("GET", f"{base}authenticators/{obj['id']}/", headers=auth),
+        http.call("GET", f"{base}authenticators/{quote(str(obj['id']), safe='')}/", headers=auth),
         "Reading Gateway callback",
     )
     if not detail.get("slug"):
@@ -319,13 +369,14 @@ def _ao(
 
     endpoint = "/identity_providers"
     provider = find(endpoint, name)
+    secret = _value(state, "ao-client-secret")
     config: dict[str, Any] = {
         "provider_type": "oidc",
         "idp_type": "custom",
         "auto_discovery": True,
         "issuer_url": issuer,
         "client_id": "aap-demo-ao",
-        "client_secret": _value(state, "ao-client-secret"),
+        "client_secret": secret,
         "redirect_uri": redirect,
         "scopes": "openid",
         "claim_mapping": {
@@ -346,12 +397,11 @@ def _ao(
         endpoint += "/" + quote(str(provider["id"]), safe="")
         existing = checked(ao.get(endpoint), "Reading AO identity provider")
         enabled = existing["enabled"]
-        config = dict(existing["configuration"], scopes="openid")
+        config = dict(existing["configuration"], scopes="openid", client_secret=secret)
         if config.get("issuer_url") != issuer or config.get("client_id") != "aap-demo-ao":
             raise AddonError("Existing AO provider belongs to another OIDC client.")
         if not maps:
             return
-        config.pop("client_secret", None)
     if maps:
         entries = [
             entry
