@@ -98,6 +98,7 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [051](051-cli-command-plugins.md) | CLI Command Plugins | Proposed |
 | [052](052-crc-install-needs-admin-prompt.md) | Ask Before a CRC Install That Needs Administrator Rights | Proposed |
 | [053](053-addon-command-catalog.md) | Add-on Command Catalog | Proposed |
+| [054](054-v1-bash-feature-freeze.md) | v1 Bash Addon Feature Freeze | Proposed |
 
 ## Creating a New ADR
 

@@ -66,5 +66,9 @@ mean the new kind.
 
 ## What we are not doing
 
-We are not turning the older command off, and we are not listing features as deprecated. When a feature
-moves, its own page will say the new way to run it.
+We are not turning the older command off. It is feature-frozen, though: new features and new platform
+support land only in the new command. When a platform change needs new installer work — for example
+the Automation Orchestrator 2026.8 execution-plane database — the support ships in the v2
+installers (the Python native path, and the PowerShell native path on Windows), and the affected
+addon's page says the new way to run it. Fixing something the older command itself broke is
+different; report it as an issue. See [ADR-054](../adr/054-v1-bash-feature-freeze.md).
