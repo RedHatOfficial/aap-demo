@@ -130,14 +130,14 @@ def main() -> None:
         "link_names": False,
         "text": fallback,
         "blocks": [
-            # Carbonite-style mrkdwn headline: real inline-code chip
-            # around the tag. (Slack header blocks are plain text and
-            # would show literal backticks instead.)
+            # No leading emoji here: the message avatar already shows
+            # :ansible-product-icon:, so a second one would sit right
+            # next to it.
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f":ansible-product-icon: *aap-demo `{tag}` is released!*",
+                    "text": f"*aap-demo `{tag}` is released!*",
                 },
             },
             # Changelog first, in one code block — same shape as the
