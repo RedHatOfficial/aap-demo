@@ -2,6 +2,7 @@ import base64
 
 import pytest
 
+from aap_demo.addons import product_demos_api
 from aap_demo.addons.ao.api import Http, Response
 from aap_demo.addons.product_demos_api import ProductDemosClient
 from aap_demo.core.errors import AddonError
@@ -85,3 +86,41 @@ def test_call_error_includes_status_and_endpoint_but_not_body():
     assert "HTTP 500" in str(exc.value)
     assert "/users/" in str(exc.value)
     assert "test-secret" not in str(exc.value)
+
+
+def test_client_for_context_loads_route_password_and_tls(app_ctx, monkeypatch):
+    from aap_demo.addons.ao import instance
+    from aap_demo.addons.common import gateway
+    from aap_demo.cluster import aap
+
+    monkeypatch.setattr(gateway, "aap_namespace", lambda _ctx: "demo-ns")
+    monkeypatch.setattr(instance, "aap_route_host", lambda _ctx, ns: f"{ns}.example.test")
+    monkeypatch.setattr(aap, "admin_password", lambda _ctx, ns: f"password-{ns}")
+    monkeypatch.setattr(product_demos_api, "tls_context", lambda _ctx: "tls")
+    monkeypatch.setattr(product_demos_api, "Http", lambda context: ("http", context))
+
+    client = product_demos_api.client_for_context(app_ctx)
+
+    assert (client.route, client.username, client.password) == (
+        "demo-ns.example.test",
+        "admin",
+        "password-demo-ns",
+    )
+    assert client.http == ("http", "tls")
+
+
+def test_list_all_errors_if_page_limit_is_reached_with_more_results(monkeypatch):
+    monkeypatch.setattr(product_demos_api, "MAX_PAGES", 2)
+    http = FakeHttp(
+        [
+            Response(200, {"results": [{"id": 1}], "next": "?page=2"}),
+            Response(200, {"results": [{"id": 2}], "next": "?page=3-secret"}),
+        ]
+    )
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    with pytest.raises(AddonError, match="pagination exceeded the page limit") as exc:
+        client.list_all("controller", "/projects/")
+
+    assert "page=3-secret" not in str(exc.value)
+    assert len(http.calls) == 2

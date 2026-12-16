@@ -24,10 +24,10 @@ class ProductDemosClient:
         if api not in ("controller", "gateway"):
             raise AddonError("unknown Product Demos API")
         root = "/api/controller/v2" if api == "controller" else "/api/gateway/v1"
-        return self._call_url(api, method, f"https://{self.route}{root}{path}", body)
+        return self._call_url(method, f"https://{self.route}{root}{path}", body)
 
     def _call_url(
-        self, api: str, method: str, url: str, body: Optional[Any] = None
+        self, method: str, url: str, body: Optional[Any] = None
     ) -> Response:
         basic = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
         response = self.http.call(
@@ -50,8 +50,8 @@ class ProductDemosClient:
         base = f"https://{self.route}{root}{path}"
         url = base
         items: List[dict] = []
-        for _ in range(MAX_PAGES):
-            page = self._call_url(api, "GET", url)
+        for page_number in range(MAX_PAGES):
+            page = self._call_url("GET", url)
             if not isinstance(page.body, dict):
                 return items
             found = page.body.get("results", page.body.get("resources", []))
@@ -68,6 +68,8 @@ class ProductDemosClient:
                 base_origin.netloc.lower(),
             ):
                 raise AddonError("AAP API pagination link must stay on the same origin")
+            if page_number == MAX_PAGES - 1:
+                raise AddonError("AAP API pagination exceeded the page limit")
             url = candidate
         return items
 
@@ -80,7 +82,8 @@ class ProductDemosClient:
 
 def client_for_context(ctx: AppContext) -> ProductDemosClient:
     from aap_demo.addons.ao.instance import aap_route_host
-    from aap_demo.cluster import aap, gateway
+    from aap_demo.addons.common import gateway
+    from aap_demo.cluster import aap
 
     namespace = gateway.aap_namespace(ctx)
     route = aap_route_host(ctx, namespace)
