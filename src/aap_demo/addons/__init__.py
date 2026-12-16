@@ -15,7 +15,21 @@ from aap_demo.addons.monitoring import MonitoringAddon
 from aap_demo.addons.ollama import OllamaCleanup
 from aap_demo.addons.opa import OpaAddon
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
+from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
+
+# shortcut: no GitHub attestation; upgrade when upstream publishes verifiable provenance.
+_DEFAULT_EDA_PLAYGROUND_IMAGE = (
+    "ghcr.io/bbgrimmett2/eda-playground@sha256:"
+    "7308850254a69088e583b07a1c60234e24aef2360bfe8bac7762c97e3ff873f1"  # pragma: allowlist secret
+)
+
+
+def _eda_playground_environment(ctx: AppContext) -> Dict[str, str]:
+    return {
+        "EDA_PLAYGROUND_IMAGE": ctx.env.get("EDA_PLAYGROUND_IMAGE") or _DEFAULT_EDA_PLAYGROUND_IMAGE
+    }
+
 
 _APME_EAP = ApmeEapAddon()
 _FLEET = FleetAddon()
@@ -31,6 +45,7 @@ _EDA_PLAYGROUND = ShellAddon(
     wire_after_enable=False,
     dependencies=(),
     state_dir_env="EDA_PLAYGROUND_STATE_DIR",
+    prepare=_eda_playground_environment,
 )
 
 _AO = AoAddon()

@@ -12,10 +12,12 @@ The Python addon framework runs the existing legacy Bash deployment backend;
 native Windows support is not included.
 It is experimental and not supported for production use.
 
-The current image is experimental and hosted in the maintainer's personal
-GitHub Container Registry namespace. It is not an official Red Hat image.
-Review the image before use and set `EDA_PLAYGROUND_IMAGE` to a reviewed
-immutable digest before deploying:
+The Python `aap-demo` command supplies an immutable multi-architecture default
+image. The legacy `aap-demo-v1` command and direct `deploy.sh` calls still
+require `EDA_PLAYGROUND_IMAGE` to be set explicitly. The image is experimental,
+hosted in the maintainer's personal GitHub Container Registry namespace, and is
+not an official Red Hat image. Review it before use. To use a different
+reviewed immutable digest, set `EDA_PLAYGROUND_IMAGE` before deploy:
 
 ```bash
   export EDA_PLAYGROUND_IMAGE=ghcr.io/bbgrimmett2/eda-playground@sha256:<reviewed-digest>
@@ -76,7 +78,8 @@ that mode skips the wait and reports OAuth as unverified.
 - Namespace: `EDA_PLAYGROUND_NAMESPACE` (default: `eda-playground`). Existing
   namespaces must carry the addon ownership label before deployment can reuse
   them. The AAP namespace and system namespaces are refused.
-- Image: `EDA_PLAYGROUND_IMAGE`.
+- Image: built-in immutable digest for Python `aap-demo`; `EDA_PLAYGROUND_IMAGE`
+  overrides it. The legacy Bash command requires the variable explicitly.
 - TLS: Gateway certificates are validated by default. Set
   `EDA_PLAYGROUND_INSECURE_TLS=true` only for a disposable cluster with an
   untrusted certificate.

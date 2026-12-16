@@ -30,6 +30,13 @@ the tools needed by both enable and cleanup before invoking Bash.
 The legacy Bash command continues to expose the addon for compatibility. The
 Python and Bash commands share the deployment script but not config files.
 
+The Python adapter supplies a reviewed, immutable multi-architecture GHCR
+digest when `EDA_PLAYGROUND_IMAGE` is unset. The variable remains an override.
+The shared Bash deployment script still requires an explicit image, preserving
+the v1 behavior under the v1 feature freeze. Mutable images remain blocked
+unless `EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true` is explicitly set for
+disposable testing.
+
 ## Consequences
 
 EDA Playground works through `aap-demo enable/disable` without duplicating its
