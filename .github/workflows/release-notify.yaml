@@ -1,0 +1,80 @@
+name: Release Slack notification
+
+# Posts a release announcement to the aap-demo Slack channel when a GitHub
+# release publishes. Runs for full releases and pre-releases alike, never on
+# pull requests, and reads its token from a repository secret that fork PRs
+# cannot see.
+#
+# The workflow_dispatch trigger exists so the message shape can be tested
+# before (or without) a real release: give it an existing tag and an
+# override channel (for example, a direct message) and it renders those
+# release notes instead.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to announce (for testing)"
+        required: true
+        default: "v2.0.0rc4"
+      channel:
+        description: "Slack channel ID override (for testing in a DM)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Announce in Slack
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Read the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_TAG: ${{ inputs.tag }}
+          # Release-event fields go through env: so the Actions expression
+          # engine never interpolates them into the bash script itself
+          # (env values are not re-parsed as shell).
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          EVENT_URL: ${{ github.event.release.html_url }}
+          EVENT_BODY: ${{ github.event.release.body }}
+        run: |
+          if [ -n "$TEST_TAG" ]; then
+            tag="$TEST_TAG"
+            url=$(gh release view "$tag" --json url --jq .url)
+            body=$(gh release view "$tag" --json body --jq .body)
+          else
+            tag="$EVENT_TAG"
+            url="$EVENT_URL"
+            body="$EVENT_BODY"
+          fi
+          delimiter="RELEASE_EOF_$(openssl rand -hex 16)"
+          {
+            echo "tag<<$delimiter"
+            echo "$tag"
+            echo "$delimiter"
+            echo "url<<$delimiter"
+            echo "$url"
+            echo "$delimiter"
+            echo "body<<$delimiter"
+            echo "$body"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Post the announcement
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ inputs.channel || vars.SLACK_CHANNEL }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+          RELEASE_BODY: ${{ steps.release.outputs.body }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: python .github/scripts/release_slack.py
