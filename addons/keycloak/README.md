@@ -4,10 +4,9 @@ Local OIDC provider for testing AAP 2.6 and Automation Orchestrator authenticati
 
 ```bash
 aap-demo enable keycloak
-aap-demo disable keycloak
-aap-demo keycloak configure --target all
-aap-demo keycloak configure --target all --apply
-aap-demo keycloak configure --target all --map-groups --apply
+aap-demo enable keycloak --oidc all
+aap-demo enable keycloak --oidc all --apply
+aap-demo enable keycloak --oidc all --map-groups --apply
 ```
 
 Addon creates namespace `aap-demo-keycloak`, Route `keycloak.<cluster-domain>`, realm
@@ -71,28 +70,43 @@ The addon marks its namespace with
 `app.kubernetes.io/managed-by=aap-demo-keycloak` and refuses to deploy to or delete
 an unowned namespace.
 
-`keycloak configure` discovers local routes and configures both consumers through
-their APIs. It is dry-run by default; `--apply` is required for mutation. Use
-`--target aap` or `--target ao` to configure one consumer. AAP Gateway callback
-URL is derived from the authenticator slug and applied to the Keycloak AAP client
-redirect URI. Set `KEYCLOAK_AAP_REDIRECT_URI` when enabling Keycloak or running
-configure only when you need to override that generated URL.
-AO group claim extraction is configured as `groups[*]`; lab mode allows all
-authenticated users.
+Run `aap-demo enable keycloak` once to deploy the lab. Then use
+`--oidc aap` for Gateway, `--oidc ao` for Automation Orchestrator, or
+`--oidc all` for both. The preview checks the existing realm, routes and
+local credential files. It skips deployment and leaves both consumers unchanged.
+Add `--apply` to write the settings. If one step fails, correct the problem
+and repeat the command. Gateway runs first when you select both.
+
+The add-on derives the Gateway callback URL from the authenticator slug and
+saves it as the Keycloak AAP client redirect URI. To override that URL, set
+`KEYCLOAK_AAP_REDIRECT_URI` during deployment or the OIDC step.
+AO reads groups from `groups[*]`. A new provider allows all authenticated
+users unless you select `--map-groups`, which restricts access to mapped groups.
 AO-to-AAP job execution must continue using a separate AAP API key/PAT.
 
 Configuration verifies TLS by default. Set `KEYCLOAK_CA_FILE` if the ingress CA
 is not at the default aap-demo path. When applying AAP configuration with a CA
-file available, the script merges it into the AAP `bundle-ca-secret`, links that
+file available, the add-on merges it into the configured AAP CA bundle (or
+`bundle-ca-secret` for a new bundle), links that
 secret through `spec.bundle_cacert_secret`, and waits for the Gateway rollout.
 This makes Gateway trust the local Keycloak route while keeping certificate
 verification enabled. The AAP CA bundle is shared across AAP services, so an
-existing bundle is preserved and extended.
+existing bundle is preserved and extended. The command waits for the Gateway
+Deployment to reference the CA Secret before checking the rollout.
 
-On CRC/MicroShift, `KEYCLOAK_INSECURE_TLS=true` remains available as an explicit
-local-lab fallback to disable verification for the configure script and AAP's
-Keycloak token exchange through `ADDITIONAL_UNVERIFIED_ARGS.VERIFY_SSL`. It is
-not needed after Gateway trusts the ingress CA.
+Both consumers must be able to resolve the Keycloak route from inside their
+pods. On local MicroShift, a route that resolves to `127.0.0.1` inside a pod
+points back at that pod. Check the cluster DNS rewrite for the route domain
+if sign-in fails. The AO backend also needs to trust the Keycloak issuer’s
+CA. `KEYCLOAK_CA_FILE` configures the CLI and Gateway. It does not change
+the AO backend’s trust store.
+
+On a repeat `--map-groups --apply`, the command sends the saved
+`ao-client-secret` again because AO omits it when reading the provider.
+Keep the local credential files with the lab they belong to.
+
+The Python command always verifies TLS. The legacy
+`KEYCLOAK_INSECURE_TLS` switch applies only to the Bash workflow.
 The AO redirect URI used by `enable keycloak` is retained under
 `~/.local/state/aap-demo/addons/keycloak/` so a later configure run continues to match the registered
 Keycloak client.
@@ -108,6 +122,5 @@ Organization Admin/Member in `AAP Demo`. This role profile is for local testing.
 remain so a later reinstall can reproduce the same realm data. Remove that directory
 only when its test credentials are no longer needed.
 
-Realm import runs on first startup. Re-enabling the addon also reconciles the
-generated client claims and user profile fields in an existing realm; route and
-consumer configuration is applied by `keycloak configure --apply`.
+Disabling the lab leaves consumer settings and group mappings in place.
+Remove them in Gateway and AO if you no longer need them.
