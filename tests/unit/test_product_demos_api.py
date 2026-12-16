@@ -67,6 +67,41 @@ def test_list_all_follows_same_origin_pages_and_find_matches_exact_values():
     assert len(http.calls) == 2
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        ["private body"],
+        {"raw": "<html>private body</html>"},
+        {"results": "private body"},
+        {"resources": [{"id": 2}, "private body"]},
+    ],
+)
+def test_list_all_rejects_malformed_second_page_without_exposing_contents(body):
+    http = FakeHttp(
+        [
+            Response(200, {"results": [{"id": 1}], "next": "/secret-link/"}),
+            Response(200, body),
+        ]
+    )
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    with pytest.raises(AddonError) as exc:
+        client.list_all("controller", "/projects/")
+
+    assert len(http.calls) == 2
+    assert "/api/controller/v2/projects/" in str(exc.value)
+    assert "HTTP 200" in str(exc.value)
+    assert "private body" not in str(exc.value)
+    assert "secret-link" not in str(exc.value)
+
+
+def test_list_all_accepts_empty_resources():
+    http = FakeHttp([Response(200, {"resources": []})])
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    assert client.list_all("gateway", "/users/") == []
+
+
 def test_list_all_refuses_cross_host_next_link():
     http = FakeHttp([Response(200, {"results": [], "next": "https://other.example.test/leak"})])
     client = ProductDemosClient(http, "aap.example.test", "admin", "pw")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import urllib.parse
+from collections.abc import Mapping
 from typing import Any, List, Optional
 
 from aap_demo.addons.ao.api import MAX_PAGES, Http, Response, tls_context
@@ -58,12 +59,14 @@ class ProductDemosClient:
         items: List[dict] = []
         for page_number in range(MAX_PAGES):
             page = self._call_url("GET", url, error_endpoint=endpoint)
-            if not isinstance(page.body, dict):
-                return items
-            found = page.body.get("results", page.body.get("resources", []))
-            if isinstance(found, list):
-                items.extend(item for item in found if isinstance(item, dict))
-            next_link = page.body.get("next")
+            body = page.body if isinstance(page.body, Mapping) else {}
+            found = body.get("results", body.get("resources"))
+            if not isinstance(found, list) or not all(isinstance(item, dict) for item in found):
+                raise AddonError(
+                    f"Invalid AAP API list response: GET {endpoint} (HTTP {page.status})"
+                )
+            items.extend(found)
+            next_link = body.get("next")
             if not next_link:
                 break
             try:
