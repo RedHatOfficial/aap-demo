@@ -1,0 +1,93 @@
+"""Authenticated client for the AAP Controller and Gateway APIs."""
+
+from __future__ import annotations
+
+import base64
+import urllib.parse
+from typing import Any, List, Optional
+
+from aap_demo.addons.ao.api import MAX_PAGES, Http, Response, tls_context
+from aap_demo.core.context import AppContext
+from aap_demo.core.errors import AddonError
+
+
+class ProductDemosClient:
+    def __init__(self, http: Http, route: str, username: str, password: str) -> None:
+        self.http = http
+        self.route = route.removeprefix("https://").removeprefix("http://").rstrip("/")
+        self.username = username
+        self.password = password
+
+    def call(
+        self, api: str, method: str, path: str, body: Optional[Any] = None
+    ) -> Response:
+        if api not in ("controller", "gateway"):
+            raise AddonError("unknown Product Demos API")
+        root = "/api/controller/v2" if api == "controller" else "/api/gateway/v1"
+        return self._call_url(api, method, f"https://{self.route}{root}{path}", body)
+
+    def _call_url(
+        self, api: str, method: str, url: str, body: Optional[Any] = None
+    ) -> Response:
+        basic = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
+        response = self.http.call(
+            method,
+            url,
+            body=body,
+            headers={"Authorization": f"Basic {basic}"},
+        )
+        if not response.ok:
+            endpoint = urllib.parse.urlsplit(url).path
+            raise AddonError(
+                f"AAP API request failed: {method} {endpoint} (HTTP {response.status})"
+            )
+        return response
+
+    def list_all(self, api: str, path: str) -> List[dict]:
+        root = "/api/controller/v2" if api == "controller" else "/api/gateway/v1"
+        if api not in ("controller", "gateway"):
+            raise AddonError("unknown Product Demos API")
+        base = f"https://{self.route}{root}{path}"
+        url = base
+        items: List[dict] = []
+        for _ in range(MAX_PAGES):
+            page = self._call_url(api, "GET", url)
+            if not isinstance(page.body, dict):
+                return items
+            found = page.body.get("results", page.body.get("resources", []))
+            if isinstance(found, list):
+                items.extend(item for item in found if isinstance(item, dict))
+            next_link = page.body.get("next")
+            if not next_link:
+                break
+            candidate = urllib.parse.urljoin(url, str(next_link))
+            candidate_origin = urllib.parse.urlsplit(candidate)
+            base_origin = urllib.parse.urlsplit(base)
+            if (candidate_origin.scheme.lower(), candidate_origin.netloc.lower()) != (
+                base_origin.scheme.lower(),
+                base_origin.netloc.lower(),
+            ):
+                raise AddonError("AAP API pagination link must stay on the same origin")
+            url = candidate
+        return items
+
+    def find(self, api: str, path: str, **match: str) -> Optional[dict]:
+        for item in self.list_all(api, path):
+            if all(str(item.get(key)) == value for key, value in match.items()):
+                return item
+        return None
+
+
+def client_for_context(ctx: AppContext) -> ProductDemosClient:
+    from aap_demo.addons.ao.instance import aap_route_host
+    from aap_demo.cluster import aap, gateway
+
+    namespace = gateway.aap_namespace(ctx)
+    route = aap_route_host(ctx, namespace)
+    password = aap.admin_password(ctx, namespace)
+    if not route or not password:
+        raise AddonError("could not find the AAP route or admin password")
+    return ProductDemosClient(Http(tls_context(ctx)), route, "admin", password)
+
+
+__all__ = ("ProductDemosClient", "client_for_context")
