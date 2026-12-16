@@ -19,6 +19,7 @@ class FakeProductDemosClient:
 
     def __init__(self):
         self.calls = []
+        self.bootstrap_project_id = None
         self.resources = {
             "/organizations/": [{"id": 2, "name": "Default"}],
             "/instance_groups/": [{"id": 7, "name": "default"}],
@@ -550,7 +551,9 @@ def test_setup_jobs_clean_recreated_default_org_projects(
     base.ensure_base(base_context)
     for domain in ("linux", "windows"):
         assert [p["id"] for p in api.resources["/projects/"]] == [12, 13]
-        api.add("/projects/", id=91, name=base.LEGACY_PROJECT, organization=2)
+        api.resources["/projects/"].insert(
+            0, {"id": 91, "name": base.LEGACY_PROJECT, "organization": 2}
+        )
         install_domain(base_context, api, DOMAINS[domain])
     assert [p["id"] for p in api.resources["/projects/"]] == [12, 13]
     assert [t["project"] for t in api.resources["/job_templates/"]] == [12, 12, 12]

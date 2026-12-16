@@ -169,6 +169,7 @@ def test_fleet_host_enables_ao_without_changing_caller_environment(app_ctx, life
 def test_ao_failure_only_removes_new_aggregate_state(
     app_ctx, lifecycle, already_enabled, error_class
 ):
+    app_ctx.config.set("addons.options", {"ao": {"llm_provider": "ollama"}})
     initial = ["fleet", AGGREGATE] if already_enabled else ["fleet"]
     app_ctx.config.set("addons.enabled", initial)
     lifecycle.discover_fleet_host.side_effect = None
@@ -187,6 +188,7 @@ def test_ao_failure_only_removes_new_aggregate_state(
         ProductDemosAddon().enable(app_ctx, argparse.Namespace())
 
     assert "private" not in str(error.value) + (error.value.hint or "")
+    assert "OLLAMA_MODEL" in (error.value.hint or "")
     assert error.value.__context__ is None
     assert app_ctx.config.get("addons.enabled") == [*initial, BASE, "mcp-server"]
 

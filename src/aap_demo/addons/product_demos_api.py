@@ -22,6 +22,7 @@ class ProductDemosClient:
         self.route = route.removeprefix("https://").removeprefix("http://").rstrip("/")
         self.username = username
         self.password = password
+        self.bootstrap_project_id: Optional[int] = None
 
     def _url(self, api: str, path: str) -> str:
         if api not in ("controller", "gateway"):

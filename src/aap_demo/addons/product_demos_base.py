@@ -601,6 +601,7 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
         monitor_job(ctx, client, job, "APD base install")
     finally:
         cleanup_projects(ctx, client, org, project)
+    client.bootstrap_project_id = project
     return client
 
 

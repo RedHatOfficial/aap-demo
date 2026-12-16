@@ -29,8 +29,10 @@ def _enable_ao(ctx: AppContext, fleet_host: str) -> None:
     args = argparse.Namespace(
         addon="ao", addon_args=[], fleet_host=fleet_host, configure_claude=False
     )
+    provider = ""
     try:
-        if not llm.configured_provider(ctx):
+        provider = llm.configured_provider(ctx)
+        if not provider:
             env["AO_LLM_PROVIDER"] = "none"
         child = replace(ctx, console=Console(quiet=True), output="basic", env=env)
         get("ao").enable(child, args)
@@ -38,9 +40,12 @@ def _enable_ao(ctx: AppContext, fleet_host: str) -> None:
     except Exception as exc:
         # AO credential errors can contain the API response in their message or hint.
         error = UsageError if isinstance(exc, UsageError) else AddonError
+    hint = "Check the AO configuration and run aap-demo enable product-demos again."
+    if provider == "ollama":
+        hint += " If Ollama has several models, set OLLAMA_MODEL=<model> before retrying."
     raise error(
         "Automation Orchestrator setup failed after installing Product Demos.",
-        hint="Check the AO configuration and run aap-demo enable product-demos again.",
+        hint=hint,
     )
 
 

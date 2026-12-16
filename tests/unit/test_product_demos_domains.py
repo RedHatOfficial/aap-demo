@@ -164,6 +164,15 @@ def test_domain_adopts_only_the_default_org_and_honors_overrides(app_ctx, domain
     ]
 
 
+def test_domain_refuses_ambiguous_bootstrap_projects_without_base_selection(app_ctx, domain_api):
+    domain_api.add("/projects/", id=34, name="APD Bootstrap Project", organization=2)
+
+    with pytest.raises(AddonError, match="Multiple bootstrap projects"):
+        domains.install_domain(app_ctx, domain_api, domains.DOMAINS["linux"])
+
+    assert not any(method == "DELETE" for _, method, _, _ in domain_api.writes)
+
+
 @pytest.mark.parametrize("failure", ["launch", "failed", "timeout"])
 def test_failed_install_preserves_state_and_keeps_a_retry_path(
     app_ctx, domain_api, monkeypatch, failure

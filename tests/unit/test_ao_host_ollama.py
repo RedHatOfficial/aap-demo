@@ -10,6 +10,7 @@ import pytest
 
 from aap_demo.addons import get
 from aap_demo.addons.ao import host_ollama
+from aap_demo.core.console import Console
 from aap_demo.core.errors import AddonError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
@@ -164,6 +165,23 @@ def test_several_models_without_a_terminal_list_them(app_ctx) -> None:
         _prepare(app_ctx, FakeOllama(models=["granite:8b", "qwen3:8b"]))
     assert "granite:8b, qwen3:8b" in (exc.value.hint or "")
     assert "OLLAMA_MODEL" in (exc.value.hint or "")
+
+
+def test_quiet_ollama_setup_never_prompts_even_when_interactive(app_ctx, capsys) -> None:
+    app_ctx.console = Console(quiet=True)
+    app_ctx.output = "json"
+    app_ctx.env = {"AAP_DEMO_INTERACTIVE": "1"}
+    app_ctx.runner = _runner()
+
+    def read(prompt: str) -> str:
+        print(prompt, end="")
+        return "2"
+
+    with pytest.raises(AddonError, match="several models") as exc:
+        _prepare(app_ctx, FakeOllama(models=["granite:8b", "qwen3:8b"]), read=read)
+
+    assert "OLLAMA_MODEL" in (exc.value.hint or "")
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("answer", ["2", "qwen3:8b"])

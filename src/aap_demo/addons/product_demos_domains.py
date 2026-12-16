@@ -126,7 +126,20 @@ def _install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain)
             "or installer credential"
         )
 
-    project = _id(projects[0])
+    if client.bootstrap_project_id is None:
+        if len(projects) != 1:
+            raise AddonError(
+                "Multiple bootstrap projects found in the Default organization; "
+                "run aap-demo enable product-demos-base to select one"
+            )
+        project = _id(projects[0])
+    else:
+        project = client.bootstrap_project_id
+        if project not in {_id(item) for item in projects}:
+            raise AddonError(
+                "The selected bootstrap project is missing from the Default organization; "
+                "run aap-demo enable product-demos-base again"
+            )
     cleanup_projects(ctx, client, org, project)
     settings = {
         "project": project,
