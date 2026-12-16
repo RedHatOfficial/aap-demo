@@ -130,14 +130,15 @@ def main() -> None:
         "link_names": False,
         "text": fallback,
         "blocks": [
-            # No leading emoji here: the message avatar already shows
-            # :ansible-product-icon:, so a second one would sit right
-            # next to it.
+            # Header block for the big rendering. The sender name already
+            # shows "aap-demo" directly above this line, so the headline
+            # leads with "Release" instead to avoid doubling it. Header
+            # blocks are plain text, so no inline-code chip here.
             {
-                "type": "section",
+                "type": "header",
                 "text": {
-                    "type": "mrkdwn",
-                    "text": f"*aap-demo `{tag}` is released!*",
+                    "type": "plain_text",
+                    "text": f"Release {tag} is now available!",
                 },
             },
             # Changelog first, in one code block — same shape as the
