@@ -60,9 +60,7 @@
           "post_results": false,
           "review_comment_enabled": false,
           "review_prepare_publication": true,
-          "github_repository": "${trigger.repository}",
-          "github_pull_request_number": "${trigger.pull_request_number}",
-          "review_targets_raw": "https://github.com/${trigger.repository}/pull/${trigger.pull_request_number}"
+          "ao_pr_input": "${trigger}"
         }
       }
     },
@@ -73,8 +71,6 @@
       "parameters": {
         "job_template_id": 0,
         "extra_vars": {
-          "github_repository": "${trigger.repository}",
-          "github_pull_request_number": "${trigger.pull_request_number}",
           "review_publication_payload": "${run_plaibook_review.artifacts.review_publication_payload}"
         }
       }

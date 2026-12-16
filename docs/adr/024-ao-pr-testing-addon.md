@@ -24,10 +24,11 @@ The addon owns:
 
 1. A read-only OpenShift MCP Helm release in the `openshift-mcp-server`
    namespace.
-2. An AO integration for that MCP endpoint with no external management
-   credential; the MCP server uses its bound ServiceAccount. The workflow
-   keeps a separate short-lived AO bearer credential minted from that
-   ServiceAccount for explicit operator-led MCP inspection.
+2. An AO integration for that MCP endpoint. The native installer binds a
+   short-lived bearer credential minted from the read-only ServiceAccount.
+   The route requires a token and passes it through to the Kubernetes API
+   for authentication and authorization. Operators supply their own token
+   for direct inspection.
 3. An AAP Project and two Job Templates: one local plaibook-result bridge and
    one publication-only template, synchronized on launch and executed with the
    upstream `ghcr.io/aknochow/plaibook-ee:<release>` image. The bridge fetches the public
@@ -51,12 +52,19 @@ The addon owns:
    review. The image name and EE name are overrideable through
    `AO_PR_TESTING_EE_IMAGE` and `AO_PR_TESTING_EE_NAME`.
 6. An optional addon-owned AAP custom GitHub token credential. When present,
-   the bridge injects it as `GITHUB_TOKEN` and creates or updates one marked
-   review comment on the target PR. Findings whose files are not in the
+   Controller supplies `github_token` to the playbooks. The publication job
+   creates or updates one marked review comment on the target PR. Findings whose files are not in the
    current PR changed-file list are excluded from that comment and are instead
    created or updated in one marked triage issue. The token is never sent as an
    AO workflow variable. When absent, external posting is skipped and the
    structured AAP result remains authoritative.
+
+The native workflow passes the trigger object to the bridge. Both manual
+input and GitHub pull request events must identify the configured repository,
+a positive PR number and a full head SHA. The bridge checks the live head
+before review and compares Plaibook’s reported commit with that SHA. The
+publisher uses the configured repository and checks the saved SHA against
+GitHub again before posting, including on retries.
 
 The plaibook AAP Job Template deliberately runs sandboxless in this dev
 profile. Each run uses the ephemeral AAP execution environment, and OpenShell
@@ -176,7 +184,7 @@ continues and its structured AAP artifacts remain available.
 flowchart LR
     PR[GitHub pull request]
     WEBHOOK[GitHub webhook<br/>or local helper]
-    MANUAL[AO manual trigger<br/>repository + PR number]
+    MANUAL[AO manual trigger<br/>repository + PR number + head SHA]
 
     AO[Automation Orchestrator<br/>aap-demo PR Validation]
     PLAIBOOK[AAP Job Template<br/>plaibook bridge]

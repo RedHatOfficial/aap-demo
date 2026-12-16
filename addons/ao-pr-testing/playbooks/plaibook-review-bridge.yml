@@ -33,6 +33,41 @@
       review_runtime_from_image: true
 
   tasks:
+    - name: Normalize the AO manual input or GitHub pull request webhook
+      when: ao_pr_repository is defined
+      block:
+        - name: Read the trigger as a single object
+          ansible.builtin.set_fact:
+            pr_input: "{{ ao_pr_input if ao_pr_input is mapping else ao_pr_input | from_json }}"
+
+        - name: Read the base repository, PR number and requested revision
+          ansible.builtin.set_fact:
+            pr_repository: >-
+              {{ pr_input.repository.full_name if pr_input.repository is mapping else pr_input.repository }}
+            pr_number: >-
+              {{ pr_input.number | default(pr_input.pull_request.number)
+                 if pr_input.repository is mapping else pr_input.pull_request_number }}
+            requested_sha: >-
+              {{ (pr_input.pull_request.head.sha if pr_input.repository is mapping else pr_input.head_sha) | lower }}
+
+        - name: Only review a valid PR in the configured repository
+          ansible.builtin.assert:
+            that:
+              - pr_repository | lower == ao_pr_repository | lower
+              - pr_number | string is match('^[1-9][0-9]*$')
+              - pr_input.pull_request.number | default(pr_number) | string == pr_number | string
+              - requested_sha is match('^[a-f0-9]{40}$')
+            fail_msg: Expected the configured repository, a positive PR number and a full head SHA.
+
+        - name: Construct the review target from validated inputs
+          ansible.builtin.set_fact:
+            github_repository: "{{ ao_pr_repository }}"
+            github_pull_request_number: "{{ pr_number }}"
+            review_targets_raw: "https://github.com/{{ ao_pr_repository }}/pull/{{ pr_number }}"
+
+        - name: Verify the head before starting Plaibook
+          ansible.builtin.import_tasks: tasks/check-pr-head.yml
+
     - name: Create the bridge working directory
       ansible.builtin.file:
         path: "{{ bridge_root }}"
@@ -183,6 +218,19 @@
       ansible.builtin.set_fact:
         plaibook_primary_target: >-
           {{ (plaibook_result.targets | default([]) | first) | default({}, true) }}
+
+    # Plaibook 0.1.35 reports the first seven characters of the cloned commit.
+    - name: Verify Plaibook reviewed the requested revision
+      ansible.builtin.assert:
+        that:
+          - reviewed_commit is match('^[a-f0-9]{7,40}$')
+          - requested_sha.startswith(reviewed_commit)
+        fail_msg: The reviewed commit does not match the requested PR head.
+      vars:
+        reviewed_commit: "{{ plaibook_primary_target.commit | default('') | lower }}"
+      when:
+        - ao_pr_repository is defined
+        - plaibook_result.targets | default([]) | length > 0
 
     - name: Build a bounded redacted bridge diagnostic
       ansible.builtin.set_fact:
@@ -589,6 +637,7 @@
           review_publication_payload: >-
             {{ {
                  'repository': github_repository | default(''),
+                 'head_sha': requested_sha | default(''),
                  'pull_request_number': github_pull_request_number | default('') | string,
                  'status': plaibook_result.status | default('failed'),
                  'error': bridge_diagnostic | default(''),

@@ -160,6 +160,8 @@ def test_dev_only():
 
 def test_install_retry_and_remove(lab, services):
     records, links, ao, calls = services
+    lab.env["AO_PR_TESTING_GITHUB_REPOSITORY"] = "example/test"
+    lab.env["AO_PR_TESTING_WORKFLOW_NAME"] = "Custom PR review"
     runner = lab.runner
     runner.ok("kubectl get namespace", json.dumps(OWNED))
     runner.ok("kubectl get ClusterRole", json.dumps(OWNED))
@@ -175,9 +177,8 @@ def test_install_retry_and_remove(lab, services):
     assert (
         json.loads(records["job_templates"][0]["extra_vars"])["plaibook_source_branch"] == "v0.1.35"
     )
-    assert (
-        len(ao["integrations"]) == 2 and ao["integrations"][1]["management_credential_id"] is None
-    )
+    assert len(ao["integrations"]) == 2
+    assert ao["integrations"][1]["management_credential_id"] == ao["credentials"][1]["id"]
     assert len(ao["credentials"]) == 2
     definition = ao["workflows"][0]["workflow_definition"]
     review, publish = [n["parameters"] for n in definition["nodes"]]
@@ -188,12 +189,19 @@ def test_install_retry_and_remove(lab, services):
         n["integration_id"] == "aap" and n["credential_id"] == "login" for n in [review, publish]
     )
     assert not review["extra_vars"]["review_comment_enabled"]
+    assert review["extra_vars"]["ao_pr_input"] == "${trigger}"
+    assert all(
+        json.loads(job["extra_vars"])["ao_pr_repository"] == "example/test"
+        for job in records["job_templates"]
+    )
+    assert set(publish["extra_vars"]) == {"review_publication_payload"}
     assert "run_plaibook_review.artifacts" in publish["extra_vars"]["review_publication_payload"]
     assert [t["type"] for t in definition["triggers"]] == ["webhook_trigger", "manual_trigger"]
     assert sum(p.endswith("/publish") for _, p, _ in calls) == 2
     assert sum(p.endswith("/service_accounts/1/credentials") for _, p, _ in calls) == 1
     state = lab.paths.legacy_dir / STATE
     assert json.loads((state / "state.json").read_text())["workflow_id"] == "1"
+    del lab.env["AO_PR_TESTING_WORKFLOW_NAME"]
     assert get(NAME).disable(lab, argparse.Namespace()) == 0
     assert enabled_names(lab) == [] and not (state / "webhook-client-secret").exists()
     assert not ao["workflows"] and len(ao["credentials"]) == len(ao["integrations"]) == 1
@@ -201,6 +209,39 @@ def test_install_retry_and_remove(lab, services):
     assert runner.called("kubectl delete namespace openshift-mcp-server")
     assert runner.called("kubectl delete clusterrole " + mcp.ROLE)
     assert len(records["job_templates"]) == 2
+
+
+def test_saved_workflow_falls_back_only_when_missing(lab, services, monkeypatch):
+    session = Install(lab)
+    session.state.mkdir(parents=True, exist_ok=True)
+    state = session.state / "state.json"
+    state.write_text(json.dumps({"workflow_id": "old-id"}))
+    fallback = {"id": "new-id", "name": session.workflow}
+    services[2]["workflows"].append(fallback)
+    monkeypatch.setattr(session.ao, "default_project", lambda: "default")
+    monkeypatch.setattr(session.ao, "get", lambda path: Response(404, {}))
+    assert session.installed_workflow() == fallback
+    monkeypatch.setattr(session.ao, "get", lambda path: Response(503, {}))
+    with pytest.raises(AddonError, match="verify"):
+        session.disable()
+    assert state.exists()
+    state.write_text(json.dumps({"workflow_id": "../unrelated"}))
+    with pytest.raises(AddonError, match="Invalid saved"):
+        session.disable()
+    assert state.exists()
+
+
+def test_disable_preserves_unowned_saved_workflow(lab, services):
+    session = Install(lab)
+    session.state.mkdir(parents=True, exist_ok=True)
+    (session.state / "state.json").write_text(json.dumps({"workflow_id": "other"}))
+    workflows = services[2]["workflows"]
+    workflows.append({"id": "other", "name": session.workflow, "labels": {}})
+    lab.runner.ok("kubectl get namespace").ok("kubectl get clusterrole").ok(
+        "kubectl get clusterrolebinding"
+    )
+    session.disable()
+    assert workflows
 
 
 def test_token_removal_and_provider_isolation(lab, services, monkeypatch):
@@ -259,6 +300,8 @@ def test_read_only_chart_and_rbac(lab, services):
     values = json.loads((HERE / "chart-values.json").read_text())
     config = values["config"]
     assert config["read_only"] and config["disable_destructive"]
+    assert config["require_oauth"] is True
+    assert config["cluster_auth_mode"] == "passthrough"
     assert {i["kind"] for i in config["deniedResources"]} == {
         "Secret",
         "ConfigMap",
@@ -326,6 +369,7 @@ def test_recognize_only_the_legacy_mcp_credential(lab, services):
     session = Install(lab)
     session.project = "default"
     assert mcp.register(session, HOST, "fixture") == "cluster"
+    assert ao["integrations"][-1]["management_credential_id"] == "old"
     assert legacy["description"] == mcp.MANAGER
     lab.env["AO_PR_TESTING_OPENSHIFT_CREDENTIAL_NAME"] = wiring.AAP_CREDENTIAL
     with pytest.raises(AddonError, match="unrelated"):

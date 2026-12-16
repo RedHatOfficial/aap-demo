@@ -30,6 +30,7 @@ class Session:
         self.ao = AoClient(self.http, self.routes.ao)
         self.project = ""
         self.workflow = self.option("WORKFLOW_NAME", "aap-demo PR Validation")
+        self.repository = self.option("GITHUB_REPOSITORY", "RedHatOfficial/aap-demo")
 
     def option(self, key: str, default: str) -> str:
         return self.ctx.env.get("AO_PR_TESTING_" + key) or default

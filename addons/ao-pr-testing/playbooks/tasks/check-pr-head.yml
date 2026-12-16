@@ -1,0 +1,14 @@
+---
+- name: Read the current head of the configured GitHub PR
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/{{ ao_pr_repository }}/pulls/{{ pr_number }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ github_token} if github_token | default('') else {} }}"
+    follow_redirects: none
+    status_code: 200
+  register: current_pr
+  no_log: true
+
+- name: Stop if the requested revision is no longer current
+  ansible.builtin.assert:
+    that: current_pr.json.head.sha == requested_sha
+    fail_msg: The pull request head changed. Start a new review for the current commit.

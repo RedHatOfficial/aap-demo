@@ -120,6 +120,13 @@ The AAP Job Template has a 1800-second timeout by default;
 override it with `AO_PR_TESTING_JOB_TIMEOUT` when testing a slower model or
 source revision.
 
+Both job templates accept PRs only from `RedHatOfficial/aap-demo` by default.
+To review another repository, set `AO_PR_TESTING_GITHUB_REPOSITORY=owner/repo`
+when enabling the add-on and scope the token to that repository. The workflow
+checks the requested head against GitHub before review, compares the commit
+Plaibook reports with the requested SHA, and rechecks the full SHA before
+publishing or retrying publication. If the PR advances, start a fresh review.
+
 To publish review findings back to the PR, the addon uses the dedicated
 `~/.aap-demo/ao-pr-testing-github-creds.yml` file. On an interactive enable,
 the addon prompts for a fine-grained PAT when that file and the environment
@@ -173,8 +180,10 @@ to wait for it.
 
 From the local shell—or from an LLM session with access to the workspace—run:
 
-    addons/ao-pr-testing/run-pr.sh owner/repository 123
+    addons/ao-pr-testing/run-pr.sh RedHatOfficial/aap-demo 123
 
+The helper looks up the current PR head with Git. To request a specific
+commit, pass its full 40-character SHA as the third argument.
 The helper exchanges the addon-owned AO service-account client credentials for
 a short-lived access token, then submits repository, pull request number, and
 head SHA to the PR validation workflow. AO launches the deterministic AAP
@@ -182,38 +191,42 @@ bridge, and the publication node posts the structured result to GitHub.
 
 ## Make the OpenShift MCP available to Codex
 
-The addon-owned OpenShift MCP route is local-only and read-only. To register it
-with the local Codex client, run:
+The read-only MCP route requires a bearer token. The server passes the token
+to the Kubernetes API, which authenticates the caller and applies the caller’s
+permissions. AO uses the dedicated service account. Enable requests a 24-hour
+token for AO. Run `aap-demo enable ao-pr-testing` again to renew it.
 
+For Codex, request a separate token. With the default release and namespace,
+run the following in the shell where you start Codex.
+
+    MCP_SA=$(kubectl -n openshift-mcp-server get deployment \
+      -l app.kubernetes.io/instance=ao-pr-testing-openshift-mcp \
+      -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}')
+    export AO_PR_TESTING_MCP_TOKEN="$(kubectl -n openshift-mcp-server create token "$MCP_SA" --duration=1h)"
     addons/ao-pr-testing/register-codex.sh
 
-The helper discovers the current route and updates the `openshift-aap-demo`
-Codex MCP entry. Start a new Codex task/session after registration; an already
-running task does not reload its MCP inventory. Do not expose this route through
-a public tunnel without adding an explicit authentication boundary.
+The helper registers the route and environment variable name with Codex.
+Start a new Codex session to load the entry. When the token expires, request
+another one and restart Codex from the updated shell.
 
 ## Submit a PR
 
-The webhook path is:
+Use the AO manual trigger with `repository` (owner/repo), `pull_request_number`
+and `head_sha` (the full commit SHA). The shell helper sends these same fields
+to `/api/v1/webhooks/aap-demo-pr-validation`.
 
-    /api/v1/webhooks/aap-demo-pr-validation
-
-AO authorizes the webhook to the aap-demo webhook caller service account
-created by the AO addon. The webhook body should contain the GitHub pull
-request payload. For a local manual run, use the AO UI and provide
-repository, pull_request_number, and head_sha; include changed_files and diff
-when available.
-
-This local deployment does not expose the route to GitHub-hosted webhooks by
-itself. A reachable tunnel or a local relay must be added before configuring a
-GitHub repository webhook. If plaibook cannot obtain the PR diff, checkout,
-sandbox, or run-scoped summary, the workflow reports the validation as blocked.
+For a GitHub pull request event, have a relay authenticate to AO as the
+`aap-demo webhook caller` service account and forward the JSON body to that
+endpoint. The workflow reads `repository.full_name`, `number` or
+`pull_request.number`, and `pull_request.head.sha`. The local AO route
+requires a bearer token and is not directly reachable from GitHub.
 
 ## Disable
 
     aap-demo disable ao-pr-testing
 
-Disable removes the add-on’s AO workflow, MCP integration, short-lived
+Disable looks up the workflow by its saved ID even if the workflow name has
+changed. It removes the add-on’s AO workflow, MCP integration, short-lived
 credential and local webhook state. It revokes the saved webhook credential
 and removes the Helm release and the namespace it created. An existing
 namespace from a legacy install stays in place.

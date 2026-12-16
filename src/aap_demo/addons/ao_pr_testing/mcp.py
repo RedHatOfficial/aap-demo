@@ -89,6 +89,8 @@ def install_mcp(session: Session) -> tuple[str, str]:
                 "--force-update",
             ]
         )
+    # Require a bearer token. In passthrough mode the Kubernetes API authenticates
+    # it and authorizes each tool request against the caller's RBAC.
     session.run(
         [
             "helm",
@@ -145,7 +147,7 @@ def install_mcp(session: Session) -> tuple[str, str]:
 
 
 def register(session: Session, route: str, token: str) -> str:
-    """Keep the short-lived operator credential separate from the MCP server (ADR-024)."""
+    """Bind the short-lived bearer credential to AO's MCP discovery requests."""
     credential = session.option("OPENSHIFT_CREDENTIAL_NAME", CREDENTIAL)
     name = session.option("MCP_INTEGRATION_NAME", INTEGRATION)
     current = session.find("/integrations", name)
@@ -173,9 +175,12 @@ def register(session: Session, route: str, token: str) -> str:
             or existing.get("credential_type_id", kind["id"]) != kind["id"]
         ):
             raise AddonError("OpenShift MCP credential type or project does not match.")
-        session.ao_request("PATCH", path + "/" + existing["id"], payload)
+        credential_id = existing["id"]
+        session.ao_request("PATCH", path + "/" + credential_id, payload)
     else:
-        session.ao_request("POST", path, dict(payload, credential_type_id=kind["id"]))
+        credential_id = session.ao_request(
+            "POST", path, dict(payload, credential_type_id=kind["id"])
+        )["id"]
     config = {
         "integration_type": "mcp_server",
         "base_url": f"https://{route}/mcp",
@@ -187,7 +192,7 @@ def register(session: Session, route: str, token: str) -> str:
         "name": name,
         "description": MANAGER,
         "configuration": config,
-        "management_credential_id": None,
+        "management_credential_id": credential_id,
         "enabled": True,
         "scope": "global",
         "labels": {"addon": NAME, "access": "read-only"},

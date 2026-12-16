@@ -91,8 +91,10 @@ def github_token(session: Session) -> str:
                 raise ValueError
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
             raise AddonError("Could not read the dedicated PR testing credential file.") from None
-    repository = session.option("GITHUB_REPOSITORY", "RedHatOfficial/aap-demo")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+    repository = session.repository
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repository) or repository.endswith(
+        ("/.", "/..")
+    ):
         raise AddonError("Invalid AO_PR_TESTING_GITHUB_REPOSITORY.")
     interactive = (
         not session.ctx.assume_yes and not session.ctx.quiet and prompts.can_ask(session.ctx.env)
@@ -363,7 +365,7 @@ def provision_jobs(session: Session) -> tuple[int, int]:
                 "ask_variables_on_launch": True,
                 "playbook": path,
                 "timeout": int(timeout),
-                "extra_vars": json.dumps(extra),
+                "extra_vars": json.dumps(dict(extra, ao_pr_repository=session.repository)),
             },
         )
         target = f"/job_templates/{tmpl['id']}/credentials/"

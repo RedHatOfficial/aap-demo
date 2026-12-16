@@ -26,9 +26,9 @@ MCP_ROUTE=$(kubectl get route -n "$MCP_NAMESPACE" \
 
 MCP_URL="https://$MCP_ROUTE/mcp"
 codex mcp remove "$CODEX_MCP_NAME" >/dev/null 2>&1 || true
-codex mcp add "$CODEX_MCP_NAME" --url "$MCP_URL"
+codex mcp add "$CODEX_MCP_NAME" --url "$MCP_URL" --bearer-token-env-var AO_PR_TESTING_MCP_TOKEN
 
 printf 'Registered Codex MCP server: %s\n' "$CODEX_MCP_NAME"
 printf '  URL: %s\n' "$MCP_URL"
-printf '  Access: read-only, local route\n'
+printf '  Access: read-only, set AO_PR_TESTING_MCP_TOKEN before starting Codex\n'
 printf '  Start a new Codex task/session for the server to appear in its tool list.\n'

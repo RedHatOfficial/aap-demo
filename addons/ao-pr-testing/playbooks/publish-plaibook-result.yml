@@ -10,12 +10,33 @@
       {{ publication_payload_raw
          if (publication_payload_raw is mapping)
          else (publication_payload_raw | from_json) }}
-    publication_repository: "{{ github_repository | default(publication_payload.repository | default('')) }}"
+    publication_repository: >-
+      {{ ao_pr_repository | default(github_repository | default(publication_payload.repository | default(''))) }}
     publication_number: >-
       {{ github_pull_request_number | default(publication_payload.pull_request_number | default('')) }}
     publication_token: "{{ github_token | default('', true) }}"
 
   tasks:
+    - name: Check the saved target against the repository configured at enable
+      ansible.builtin.assert:
+        that:
+          - publication_payload.repository | lower == ao_pr_repository | lower
+          - github_repository | default(ao_pr_repository) | lower == ao_pr_repository | lower
+          - publication_number | string is match('^[1-9][0-9]*$')
+          - publication_payload.pull_request_number | string == publication_number | string
+          - publication_payload.head_sha is match('^[a-f0-9]{40}$')
+        fail_msg: Refusing publication outside the configured repository or saved PR.
+      when: ao_pr_repository is defined
+
+    - name: Recheck the PR head before publication or a publication retry
+      ansible.builtin.import_tasks: tasks/check-pr-head.yml
+      vars:
+        pr_number: "{{ publication_number }}"
+        requested_sha: "{{ publication_payload.head_sha }}"
+      when:
+        - ao_pr_repository is defined
+        - publication_token | length > 0
+
     - name: Validate the saved publication payload
       ansible.builtin.assert:
         that:

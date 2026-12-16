@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from urllib.parse import urlencode
 
 from aap_demo.addons.ao import wiring
@@ -18,6 +19,29 @@ from aap_demo.core.errors import AddonError
 
 
 class Install(Session):
+    def installed_workflow(self) -> dict | None:
+        state = self.state / "state.json"
+        if state.is_file():
+            try:
+                saved = json.loads(state.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise AddonError("Cannot read the saved PR testing state.") from exc
+            if not isinstance(saved, dict):
+                raise AddonError("Invalid PR testing state.")
+            wid = saved.get("workflow_id")
+            if wid is not None:
+                if not isinstance(wid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", wid):
+                    raise AddonError("Invalid saved workflow ID.")
+                response = self.ao.get(f"/workflows/{wid}")
+                if response.status != 404:
+                    obj = response.body
+                    if not response.ok or not isinstance(obj, dict) or obj.get("id") != wid:
+                        raise AddonError("Could not verify the saved PR testing workflow.")
+                    if obj.get("project_id", self.project) != self.project:
+                        raise AddonError("Saved workflow belongs to another AO project.")
+                    return obj
+        return self.find("/workflows", name=self.workflow)
+
     def webhook(self) -> str:
         account = self.find("/service_accounts", name="aap-demo webhook caller") or self.ao_request(
             "POST",
@@ -89,7 +113,7 @@ class Install(Session):
             or cred.get("project_id", self.project) != self.project
         ):
             raise AddonError("AO's AAP connection is missing.", hint="Run aap-demo enable ao.")
-        existing = self.find("/workflows", name=self.workflow) or self.find(
+        existing = self.installed_workflow() or self.find(
             "/workflows", name="aap-demo Feature Smoke Test"
         )
         if existing and (existing.get("labels") or {}).get("addon") != NAME:
@@ -115,6 +139,7 @@ class Install(Session):
         )
         if (
             validation.get("valid") is False
+            or validation.get("is_valid") is False
             or validation.get("errors")
             or validation.get("has_errors")
         ):
@@ -167,7 +192,7 @@ class Install(Session):
             self.project = self.ao.default_project()
             if not self.project:
                 raise AddonError("No AO project for PR validation.")
-            workflow = self.find("/workflows", name=self.workflow)
+            workflow = self.installed_workflow()
             if workflow and (workflow.get("labels") or {}).get("addon") == NAME:
                 self.ao_request("DELETE", "/workflows/" + workflow["id"])
             for path, name in [

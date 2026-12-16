@@ -13,8 +13,18 @@ fi
 
 REPO=$1
 PR_NUMBER=$2
-HEAD_SHA=unknown
-[ "$#" -ge 3 ] && HEAD_SHA=$3
+if [[ ! "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ || ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Expected owner/repository and a positive pull request number" >&2
+  exit 2
+fi
+HEAD_SHA=${3:-}
+if [ -z "$HEAD_SHA" ]; then
+  HEAD_SHA=$(git ls-remote --exit-code "https://github.com/$REPO.git" "refs/pull/$PR_NUMBER/head" | cut -f1)
+fi
+if [[ ! "$HEAD_SHA" =~ ^[[:xdigit:]]{40}$ ]]; then
+  echo "Expected the full pull request head SHA" >&2
+  exit 2
+fi
 WEBHOOK_PATH=${AO_PR_TESTING_WEBHOOK_PATH:-aap-demo-pr-validation}
 [ "$#" -ge 4 ] && WEBHOOK_PATH=$4
 STATE_DIR=$(printenv AO_PR_TESTING_STATE_DIR 2>/dev/null || true)

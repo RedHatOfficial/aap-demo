@@ -35,6 +35,9 @@
         "kind": "ClusterRoleBinding"
       }
     ],
+    "require_oauth": true,
+    "cluster_auth_mode": "passthrough",
+    "skip_jwt_verification": true,
     "read_only": true,
     "disable_destructive": true
   },
