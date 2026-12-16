@@ -42,7 +42,18 @@ The add-on will:
 - apply the MicroShift router host alias required for portal-to-AAP traffic;
 - store generated OAuth credentials in the existing scoped secret store and
   apply only Kubernetes Secret references to the portal resource; and
-- record ownership so `disable` removes only resources created by this add-on.
+- record exact resource identities, labels, and UIDs so `disable` removes only
+  resources created by this add-on, refuses unowned resources, and keeps local
+  credentials until AAP revocation succeeds.
+
+The current upstream operator hard-codes its RHDH Subscription to
+`openshift-operators`. Until that dependency is configurable, v2 creates or
+uses that shared namespace without changing its namespace-wide security policy.
+It grants `anyuid` and `privileged` only to the named RHDH/catalog service
+accounts, using add-on-owned ClusterRoleBindings; it never grants those SCCs to
+the namespace's entire ServiceAccount group. The shared namespace, its
+OperatorGroup, and OLM-generated cluster-scoped artifacts are not removed by
+`disable`.
 
 The v1 shell and Helm implementation remains historical reference material and
 is feature-frozen under ADR-054. Existing Helm ADRs are not rewritten; this ADR
@@ -73,6 +84,9 @@ test; it is not reintroduced as a Helm or shell workaround in aap-demo.
 
 - The operator and RHDH image must be available and compatible for each target
   architecture.
+- Existing Kubernetes resources and AAP OAuth objects without the v2 ownership
+  record are refused rather than adopted or deleted; an operator upgrade may
+  leave its cluster-scoped CRDs and roles for later reuse.
 - The MicroShift host-alias patch remains a platform-specific post-reconcile
   step until the operator exposes an equivalent supported configuration.
 - The v1 path remains in the repository for existing users, so documentation
