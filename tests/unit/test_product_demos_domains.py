@@ -139,6 +139,10 @@ def test_domain_adopts_only_the_default_org_and_honors_overrides(app_ctx, domain
     assert extra_vars["apd_ee_image"] == "registry.example.test/apd-ee:v1"
     assert ("controller", "POST", "/job_templates/51/credentials/", {"id": 33}) in domain_api.writes
     assert ("controller", "POST", "/job_templates/51/launch/", None) in domain_api.writes
+    assert domain_api.calls[-2:] == [
+        ("controller", "GET", "/jobs/99/", None),
+        ("controller", "DELETE", "/job_templates/52/", None),
+    ]
     assert app_ctx.config.get("addons.enabled") == [
         "unrelated",
         "product-demos-base",
@@ -152,6 +156,9 @@ def test_failed_install_preserves_state_and_keeps_a_retry_path(
 ):
     call = domain_api.call
     app_ctx.config.set("addons.enabled", ["unrelated"])
+    name = "APD | Install Windows Demos"
+    domain_api.add("/job_templates/", id=50, name=name, organization=2)
+    domain_api.add("/job_templates/", id=51, name=name, organization=2)
 
     def fail_launch(api, method, path, body=None):
         if path.endswith("/launch/") and failure == "launch":
@@ -166,6 +173,7 @@ def test_failed_install_preserves_state_and_keeps_a_retry_path(
         addon.enable(app_ctx, argparse.Namespace())
 
     assert app_ctx.config.get("addons.enabled") == ["unrelated"]
+    assert [template["id"] for template in domain_api.resources["/job_templates/"]] == [50, 51]
     assert "aap-demo enable product-demo-windows" in ex.value.hint
     assert domain_api.password not in str(ex.value) + app_ctx.console.stdout
     assert "Add Windows hosts" not in app_ctx.console.stdout

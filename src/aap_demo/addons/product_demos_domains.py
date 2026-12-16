@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.kube import as_dict
@@ -104,7 +104,9 @@ DOMAINS = {
 }
 
 
-def _ensure_domain_template(ctx: AppContext, client: ProductDemosClient, domain: Domain) -> int:
+def _ensure_domain_template(
+    ctx: AppContext, client: ProductDemosClient, domain: Domain
+) -> Tuple[int, List[dict]]:
     organization = client.find(
         "controller", _named_path("/organizations/", "Default"), name="Default"
     )
@@ -159,16 +161,16 @@ def _ensure_domain_template(ctx: AppContext, client: ProductDemosClient, domain:
         settings,
     )
     client.call("controller", "POST", f"{path}{template}/credentials/", {"id": _id(credentials[0])})
-    _cleanup(ctx, client, path, matches, keep=template)
-    return template
+    return template, matches
 
 
 def install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain) -> None:
     try:
-        template = _ensure_domain_template(ctx, client, domain)
+        template, matches = _ensure_domain_template(ctx, client, domain)
         launch = client.call("controller", "POST", f"/job_templates/{template}/launch/")
         job = _id(as_dict(launch.body))
         monitor_job(ctx, client, job, domain.template_name, attempts=160)
+        _cleanup(ctx, client, "/job_templates/", matches, keep=template)
     except AddonError as exc:
         retry = (
             f"Run aap-demo enable {domain.addon_name} to retry. "
