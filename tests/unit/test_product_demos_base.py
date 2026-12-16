@@ -413,6 +413,8 @@ def test_base_enable_records_success_once_and_adopts_resources(base_context, fak
     fake_apd_api.job_status = ["successful"]
     assert addon.enable(base_context, argparse.Namespace()) == 0
 
+    assert "five default domains" in base_context.console.stdout
+    assert "Include satellite in PRODUCT_DEMOS_DOMAINS" in base_context.console.stdout
     assert base_context.config.get("addons.enabled") == ["product-demos-base"]
     assert base_context.paths.config_file.exists()
     for path in (

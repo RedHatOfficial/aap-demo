@@ -14,6 +14,9 @@ from aap_demo.addons.mcp_server import McpServerAddon
 from aap_demo.addons.monitoring import MonitoringAddon
 from aap_demo.addons.ollama import OllamaCleanup
 from aap_demo.addons.opa import OpaAddon
+from aap_demo.addons.product_demos import ProductDemosAddon
+from aap_demo.addons.product_demos_base import ProductDemosBaseAddon
+from aap_demo.addons.product_demos_domains import DOMAINS, ProductDemoDomainAddon
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, ShellAddon
 from aap_demo.core.errors import AddonError
 
@@ -24,12 +27,15 @@ _MONITORING = MonitoringAddon()
 _OPA = OpaAddon()
 _LOCAL_CACHE = LocalCacheAddon()
 _KEYCLOAK = KeycloakAddon()
+_PRODUCT_DEMOS = ProductDemosAddon()
+_PRODUCT_DEMOS_BASE = ProductDemosBaseAddon()
+_PRODUCT_DEMO_DOMAINS = {
+    domain.addon_name: ProductDemoDomainAddon(domain) for domain in DOMAINS.values()
+}
 _EDA_PLAYGROUND = ShellAddon(
     "eda-playground",
     required_tools=("bash", "curl", "jq", "kubectl", "base64"),
     delete_tools=("bash", "curl", "jq", "kubectl", "base64"),
-    wire_after_enable=False,
-    dependencies=(),
     state_dir_env="EDA_PLAYGROUND_STATE_DIR",
 )
 
@@ -46,6 +52,9 @@ _REGISTRY: Dict[str, Addon] = {
     _LOCAL_CACHE.name: _LOCAL_CACHE,
     _KEYCLOAK.name: _KEYCLOAK,
     _OLLAMA.name: _OLLAMA,
+    _PRODUCT_DEMOS.name: _PRODUCT_DEMOS,
+    _PRODUCT_DEMOS_BASE.name: _PRODUCT_DEMOS_BASE,
+    **_PRODUCT_DEMO_DOMAINS,
     **{
         name: _CUSTOM_SHELL.get(name) or ShellAddon(name)
         for name in BUNDLED_ADDON_DIRS

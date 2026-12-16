@@ -46,7 +46,12 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
         assert rows[name]["disable"] == f"aap-demo disable {name}"
 
     assert rows["portal"]["installer"] == "Legacy CLI"
-    assert "macOS/Linux only" in rows["product-demos"]["note"]
+    product_demos = [row for name, row in rows.items() if name.startswith("product-demo")]
+    assert len(product_demos) == 8
+    for row in product_demos:
+        assert row["installer"] == "Python"
+        assert "note" not in row
+    assert rows["eda-playground"]["installer"] == "Bundled Bash"
     assert "macOS/Linux only" in rows["eda-playground"]["note"]
     assert rows["portal"]["disable"] == "aap-demo-v1 disable portal"
     assert rows["registry"]["disable"] == "bash ./addons/registry/deploy.sh --delete"

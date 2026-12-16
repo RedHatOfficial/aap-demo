@@ -555,8 +555,9 @@ class ProductDemosBaseAddon:
         wire_credentials(ctx, client)
         ctx.console.success("Product Demos base enabled")
         ctx.console.note(
-            "Install all domains with aap-demo enable product-demos, or install one domain "
-            "with aap-demo enable product-demo-linux."
+            "Run aap-demo enable product-demos to install the five default domains. "
+            "Include satellite in PRODUCT_DEMOS_DOMAINS to opt in during that install. "
+            "Run aap-demo enable product-demo-linux to install just Linux."
         )
         ctx.console.note(f"Open AAP at https://{client.route}.")
         return 0

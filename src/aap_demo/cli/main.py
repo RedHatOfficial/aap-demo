@@ -51,7 +51,8 @@ EXAMPLES:
     aap-demo status                  # Show cluster and AAP status
     aap-demo addon list              # Find the installer and command for every add-on
     aap-demo enable ao               # Install Automation Orchestrator with Python
-    aap-demo enable product-demos    # Run the bundled Bash installer (macOS/Linux only)
+    aap-demo enable product-demos    # Install five Product Demos domains with Python
+    aap-demo enable product-demo-satellite  # Opt in to Satellite demos
     aap-demo stop                    # Stop cluster
     aap-demo start                   # Start stopped cluster
     aap-demo ssh                     # SSH into cluster node

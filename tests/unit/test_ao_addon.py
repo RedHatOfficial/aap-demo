@@ -10,7 +10,6 @@ import pytest
 
 from aap_demo.addons import get, names
 from aap_demo.addons.ao import AoAddon, deps
-from aap_demo.addons.shell import scripts_root
 from aap_demo.core.errors import AddonError, UsageError
 from aap_demo.exec.runner import CompletedCommand
 
@@ -26,17 +25,9 @@ def _tools(monkeypatch, fake_runner) -> None:
     fake_runner.ok("kubectl get deployment aap-mcp-server")
 
 
-def _deploy(name: str) -> str:
-    return str(scripts_root() / name / "deploy.sh")
-
-
 def _ran(app_ctx) -> list:
     calls = app_ctx.runner.calls
     return [Path(call.argv[1]).parent.name for call in calls if call.argv[0] == "bash"]
-
-
-def _call(app_ctx, name: str):
-    return next(call for call in app_ctx.runner.calls if call.argv[1] == _deploy(name))
 
 
 def _stub_mcp_install(monkeypatch, *, error=None):
@@ -155,13 +146,6 @@ def test_a_failed_dependency_stops_before_ao(app_ctx, monkeypatch) -> None:
         ao.enable(app_ctx, argparse.Namespace(addon="ao", addon_args=[]))
     assert installed == ["mcp-server"]
     assert not any(c.argv[:2] == ("kubectl", "create") for c in app_ctx.runner.calls)
-
-
-def test_product_demos_still_leave_wiring_to_the_command(app_ctx) -> None:
-    app_ctx.runner.ok(["bash", _deploy("product-demo-linux")])
-    app_ctx.runner.ok(["bash"])
-    get("product-demo-linux").enable(app_ctx, argparse.Namespace(addon_args=[]))
-    assert _call(app_ctx, "product-demo-linux").env["AAP_DEMO_WIRE_AFTER_DEPLOY"] == "0"
 
 
 # --- The wheel carries what the bundled scripts load ------------------------

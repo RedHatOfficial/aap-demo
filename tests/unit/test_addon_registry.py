@@ -12,6 +12,7 @@ import yaml
 from aap_demo.addons import get, names, needs_cluster, registry
 from aap_demo.addons.base import Addon
 from aap_demo.addons.common import playbook_job
+from aap_demo.addons.shell import ShellAddon
 from aap_demo.core.errors import AddonError
 from aap_demo.exec.runner import FakeRunner
 
@@ -32,7 +33,8 @@ def test_kinds_and_listed_names() -> None:
     assert get("monitoring").kind == "native"
     assert get("prometheus") is get("monitoring")
     assert get("ao-eap") is get("ao")
-    assert get("product-demos").kind == "legacy"
+    assert isinstance(get("eda-playground"), ShellAddon)
+    assert get("eda-playground").kind == "legacy"
     assert get("ollama").kind == "native"
     assert get("ollama").public is False
     assert names() == [
@@ -48,8 +50,28 @@ def test_kinds_and_listed_names() -> None:
         "product-demo-satellite",
         "product-demos",
     ]
-    # A domain installer is enabled by name but not listed.
-    assert get("product-demo-linux").public is False
+
+
+@pytest.mark.parametrize(
+    ("name", "public"),
+    [
+        ("product-demos", True),
+        ("product-demos-base", False),
+        ("product-demo-linux", False),
+        ("product-demo-windows", False),
+        ("product-demo-network", False),
+        ("product-demo-cloud", False),
+        ("product-demo-openshift", False),
+        ("product-demo-satellite", True),
+    ],
+)
+def test_product_demo_handlers_are_native_and_callable(name, public) -> None:
+    addon = get(name)
+    assert addon.kind == "native"
+    assert addon.public is public
+    assert needs_cluster(name)
+    assert callable(addon.enable)
+    assert callable(addon.disable)
 
 
 def test_get_returns_the_registered_instance() -> None:

@@ -44,8 +44,9 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
 | `disable fleet` | Turn those machines off. Leaves their AAP registration. |
-| `enable product-demos` | Install the Ansible product demos into AAP from macOS or Linux. Needs `bash`, `curl`, and `jq`. |
-| `disable product-demos` | Drop that addon from settings. The templates stay in AAP. |
+| `enable product-demos` | Install Linux, Windows, Network, Cloud, and OpenShift demos in AAP with native Python and `kubectl`. Use `PRODUCT_DEMOS_DOMAINS` to select domains or opt in to Satellite. |
+| `enable product-demo-satellite` | Install Satellite demos separately. All six domains have native Python handlers. See [Product demos](../guides/addons.md#product-demos). |
+| `disable product-demos` | Remove the add-on from local settings and show how to clean up templates in AAP. |
 | `fleet list` | Show the practice machines. |
 | `fleet add --os ubi9` | Add one machine. `--name` picks the name. `ubi10` is the other choice. |
 | `fleet remove NAME` | Remove that one machine. |

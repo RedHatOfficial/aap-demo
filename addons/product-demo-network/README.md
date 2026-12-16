@@ -13,17 +13,20 @@ Job templates for network automation scenarios:
 
 ## Usage
 
+This native Python add-on can be enabled on its own. It also runs by default when you enable
+[Product Demos](../product-demos/README.md).
+
 ```bash
 # Install Network demos (also installs base if needed)
 aap-demo enable product-demo-network
 
-# Remove Network demos
+# Disable the Network add-on
 aap-demo disable product-demo-network
 ```
 
 ## Prerequisites
 
-- AAP deployed via `aap-demo deploy`
+- A licensed AAP deployment and `kubectl` with access to the cluster
 - Product demos base addon (automatically installed)
 - Network devices to manage
 

@@ -20,29 +20,25 @@ point credentials at a real server.
 
 ## Usage
 
+This native Python add-on is opt-in. Enable it directly when you have a reachable Satellite server.
+
 ```bash
 # Install Satellite demos (also installs base if needed)
 aap-demo enable product-demo-satellite
 
-# Remove Satellite demos
+# Disable the Satellite add-on
 aap-demo disable product-demo-satellite
 ```
 
-When installing all domains at once, Satellite is excluded by default. Add it when you have a server:
+To install Satellite alongside the five default domains, include it in `PRODUCT_DEMOS_DOMAINS`.
 
 ```bash
 PRODUCT_DEMOS_DOMAINS="linux windows network cloud openshift satellite" aap-demo enable product-demos
 ```
 
-Or install Satellite separately:
-
-```bash
-aap-demo enable product-demo-satellite
-```
-
 ## Prerequisites
 
-- AAP deployed via `aap-demo deploy`
+- A licensed AAP deployment and `kubectl` with access to the cluster
 - Product demos base addon (installed automatically)
 - A reachable **Red Hat Satellite** (or Foreman) server with API access
 - Subscription manifest imported on Satellite (required for `SETUP | Satellite`)

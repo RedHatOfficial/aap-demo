@@ -17,17 +17,20 @@ Job templates for Windows automation scenarios:
 
 ## Usage
 
+This native Python add-on can be enabled on its own. It also runs by default when you enable
+[Product Demos](../product-demos/README.md).
+
 ```bash
 # Install Windows demos (also installs base if needed)
 aap-demo enable product-demo-windows
 
-# Remove Windows demos
+# Disable the Windows add-on
 aap-demo disable product-demo-windows
 ```
 
 ## Prerequisites
 
-- AAP deployed via `aap-demo deploy`
+- A licensed AAP deployment and `kubectl` with access to the cluster
 - Product demos base addon (automatically installed)
 - Windows Server hosts to manage
 
