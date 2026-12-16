@@ -593,7 +593,7 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
         settings,
     )
     _cleanup(ctx, client, path, matches, keep=template)
-    client.call("controller", "POST", f"{path}{template}/credentials/", {"id": credential})
+    client.attach_credential(template, credential)
     _apply_overlays(ctx, namespace, pod, project, overlays)
     launch = client.call("controller", "POST", f"{path}{template}/launch/", {"extra_vars": extra})
     job = _id(as_dict(launch.body))

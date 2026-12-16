@@ -33,6 +33,11 @@ class ProductDemosClient:
     def call(self, api: str, method: str, path: str, body: Optional[Any] = None) -> Response:
         return self._call_url(method, self._url(api, path), body)
 
+    def attach_credential(self, template_id: int, credential_id: int) -> None:
+        path = f"/job_templates/{template_id}/credentials/"
+        if not any(item.get("id") == credential_id for item in self.list_all("controller", path)):
+            self.call("controller", "POST", path, {"id": credential_id})
+
     def _call_url(
         self,
         method: str,

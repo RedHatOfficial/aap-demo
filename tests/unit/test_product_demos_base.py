@@ -63,6 +63,12 @@ class FakeProductDemosClient:
             None,
         )
 
+    def attach_credential(self, template_id, credential_id):
+        path = f"/job_templates/{template_id}/credentials/"
+        if not any(item.get("id") == credential_id for item in self.list_all("controller", path)):
+            self.call("controller", "POST", path, {"id": credential_id})
+            self.resources.setdefault(path, []).append({"id": credential_id})
+
     def call(self, api, method, path, body=None):
         self.calls.append((api, method, path, body))
         parts = path.strip("/").split("/")

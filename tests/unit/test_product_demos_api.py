@@ -36,6 +36,33 @@ def test_call_uses_basic_auth_and_json_body():
     assert headers == {"Authorization": "Basic " + base64.b64encode(b"admin:pw").decode()}
 
 
+def test_attach_credential_skips_an_existing_association():
+    http = FakeHttp([Response(200, {"results": [{"id": 17}, {"id": 18}]})])
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    client.attach_credential(50, 18)
+
+    assert [(method, url, body) for method, url, body, _ in http.calls] == [
+        ("GET", "https://aap.example.test/api/controller/v2/job_templates/50/credentials/", None)
+    ]
+
+
+def test_attach_credential_posts_when_the_association_is_missing():
+    http = FakeHttp([Response(200, {"results": [{"id": 17}]}), Response(201, {})])
+    client = ProductDemosClient(http, "aap.example.test", "admin", "pw")
+
+    client.attach_credential(50, 18)
+
+    assert [(method, url, body) for method, url, body, _ in http.calls] == [
+        ("GET", "https://aap.example.test/api/controller/v2/job_templates/50/credentials/", None),
+        (
+            "POST",
+            "https://aap.example.test/api/controller/v2/job_templates/50/credentials/",
+            {"id": 18},
+        ),
+    ]
+
+
 def test_list_all_follows_same_origin_pages_and_find_matches_exact_values():
     http = FakeHttp(
         [

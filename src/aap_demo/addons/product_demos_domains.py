@@ -175,7 +175,7 @@ def _install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain)
         },
         settings,
     )
-    client.call("controller", "POST", f"{path}{template}/credentials/", {"id": _id(credentials[0])})
+    client.attach_credential(template, _id(credentials[0]))
     launch = client.call("controller", "POST", f"/job_templates/{template}/launch/")
     job = _id(as_dict(launch.body))
     try:
