@@ -120,10 +120,13 @@
               | map(attribute='number') | list | first) | default(0) | int }}
       when: github_open_issues.json is defined
 
-    - name: Update the stale-findings issue
+    - name: Create or update the stale-findings issue
+      vars:
+        updating: "{{ github_stale_issue_id | default(0) | int > 0 }}"
       ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues/{{ github_stale_issue_id }}"
-        method: PATCH
+        url: >-
+          https://api.github.com/repos/{{ publication_repository }}/issues{{ '/' ~ github_stale_issue_id if updating else '' }}
+        method: "{{ 'PATCH' if updating else 'POST' }}"
         headers:
           Accept: application/vnd.github+json
           Authorization: "Bearer {{ publication_token }}"
@@ -132,8 +135,7 @@
         body:
           title: "[aap-demo] Stale plaibook findings for PR #{{ publication_number }}"
           body: "{{ stale_findings_issue_body }}"
-          state: open
-        status_code: 200
+        status_code: "{{ 200 if updating else 201 }}"
         validate_certs: true
         follow_redirects: none
       register: github_stale_issue_write
@@ -141,30 +143,6 @@
       failed_when: false
       no_log: true
       when:
-        - github_stale_issue_id | default(0) | int > 0
-        - stale_findings_issue_body is defined
-
-    - name: Create the stale-findings issue
-      ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues"
-        method: POST
-        headers:
-          Accept: application/vnd.github+json
-          Authorization: "Bearer {{ publication_token }}"
-          X-GitHub-Api-Version: "2022-11-28"
-        body_format: json
-        body:
-          title: "[aap-demo] Stale plaibook findings for PR #{{ publication_number }}"
-          body: "{{ stale_findings_issue_body }}"
-        status_code: 201
-        validate_certs: true
-        follow_redirects: none
-      register: github_stale_issue_write
-      changed_when: true
-      failed_when: false
-      no_log: true
-      when:
-        - github_stale_issue_id | default(0) | int == 0
         - stale_findings_issue_body is defined
 
     - name: Capture stale-findings issue URL
@@ -255,10 +233,13 @@
               | map(attribute='id') | list | first) | default(0) | int }}
       when: github_review_comments.json is defined
 
-    - name: Update the marked PR review comment
+    - name: Create or update the marked PR review comment
+      vars:
+        updating: "{{ github_review_comment_id | default(0) | int > 0 }}"
       ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues/comments/{{ github_review_comment_id }}"
-        method: PATCH
+        url: >-
+          https://api.github.com/repos/{{ publication_repository }}/issues/{{ 'comments/' ~ github_review_comment_id if updating else publication_number ~ '/comments' }}
+        method: "{{ 'PATCH' if updating else 'POST' }}"
         headers:
           Accept: application/vnd.github+json
           Authorization: "Bearer {{ publication_token }}"
@@ -266,7 +247,7 @@
         body_format: json
         body:
           body: "{{ review_comment_body }}"
-        status_code: 200
+        status_code: "{{ 200 if updating else 201 }}"
         validate_certs: true
         follow_redirects: none
       register: github_review_comment_write
@@ -274,29 +255,6 @@
       failed_when: false
       no_log: true
       when:
-        - github_review_comment_id | default(0) | int > 0
-        - review_comment_body is defined
-
-    - name: Create the marked PR review comment
-      ansible.builtin.uri:
-        url: "https://api.github.com/repos/{{ publication_repository }}/issues/{{ publication_number }}/comments"
-        method: POST
-        headers:
-          Accept: application/vnd.github+json
-          Authorization: "Bearer {{ publication_token }}"
-          X-GitHub-Api-Version: "2022-11-28"
-        body_format: json
-        body:
-          body: "{{ review_comment_body }}"
-        status_code: 201
-        validate_certs: true
-        follow_redirects: none
-      register: github_review_comment_write
-      changed_when: true
-      failed_when: false
-      no_log: true
-      when:
-        - github_review_comment_id | default(0) | int == 0
         - review_comment_body is defined
 
     - name: Publish publication status to AAP artifacts
@@ -309,8 +267,9 @@
                               and github_review_comment_write.status | default(0) | int in [200, 201])
                  else 'skipped' }}
             operation: >-
-              {{ 'updated' if github_review_comment_id | default(0) | int > 0
-                 else ('created' if github_review_comment_write is defined else 'skipped') }}
+              {{ 'skipped' if github_review_comment_write is skipped
+                 else 'updated' if github_review_comment_id | default(0) | int > 0
+                 else 'created' }}
             repository: "{{ publication_repository }}"
             pull_request_number: "{{ publication_number }}"
             http_status: "{{ github_review_comment_write.status | default(0) | int }}"
@@ -326,15 +285,13 @@
       ansible.builtin.assert:
         that:
           - >-
-              {{ github_review_comment_write is not defined or
-                 github_review_comment_write.skipped | default(false) | bool or
-                 github_review_comment_write.status | default(0) | int in [200, 201] }}
+              github_review_comment_write is skipped or
+              github_review_comment_write.status | default(0) | int in [200, 201]
           - >-
-              {{ github_stale_issue_write is not defined or
-                 github_stale_issue_write.skipped | default(false) | bool or
-                 github_stale_issue_write.status | default(0) | int in [200, 201] }}
+              github_stale_issue_write is skipped or
+              github_stale_issue_write.status | default(0) | int in [200, 201]
         fail_msg: >-
-          GitHub publication failed; retry this publication-only node after
+          GitHub publication failed. Retry the publication node after
           correcting the credential or repository permissions.
       when:
         - publication_token | length > 0

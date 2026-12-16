@@ -223,3 +223,59 @@ def test_only_edit_publisher_records_and_do_not_publish_process_output(tmp_path)
         }
     )
     run_tasks(tmp_path, tasks, variables)
+
+
+@pytest.mark.skipif(not shutil.which("ansible-playbook"), reason="requires Ansible")
+@pytest.mark.parametrize("record,failed", [(0, ""), (5, ""), (5, "issue"), (5, "comment")])
+def test_publication_preserves_write_results_for_retry(tmp_path, record, failed):
+    """Exercise the write branches without making network requests."""
+    play = yaml.safe_load(
+        (BRIDGE_PLAYBOOK.parent / "publish-plaibook-result.yml").read_text(encoding="utf-8")
+    )[0]
+    tasks = []
+    for task in play["tasks"]:
+        if task.get("register", "").endswith("_write"):
+            # A skipped task also sets its register. Preserve Ansible's real
+            # register semantics so a skipped POST cannot hide a failed PATCH.
+            request = task.pop("ansible.builtin.uri")
+            kind = "issue" if "issue" in task["register"] else "comment"
+            task["mock_write"] = {
+                "method": request["method"],
+                "url": request["url"],
+                "status": 403 if failed == kind else request["status_code"],
+            }
+            tasks.append(task)
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "mock_write.py").write_text(
+        """#!/usr/bin/python
+from ansible.module_utils.basic import AnsibleModule
+module = AnsibleModule(argument_spec=dict(method={}, url={}, status=dict(type="int")))
+module.exit_json(**module.params)
+""",
+        encoding="utf-8",
+    )
+    tasks.append(play["tasks"][-1])
+    method = "PATCH" if record else "POST"
+    base = f"https://api.github.com/repos/{REPO}/issues"
+    expected = {
+        "github_stale_issue_write": base + ("/5" if record else ""),
+        "github_review_comment_write": base + ("/comments/5" if record else "/481/comments"),
+    }
+    assertions = []
+    for name, url in expected.items():
+        assertions.extend([f"{name}.method == '{method}'", f"{name}.url == '{url}'"])
+    tasks.append({"ansible.builtin.assert": {"that": assertions}})
+    variables = dict(
+        publication_repository=REPO,
+        publication_number=481,
+        publication_token="fixture",
+        publication_payload={"verdict": "BLOCKED"},
+        review_comment_body="review",
+        stale_findings_issue_body="issue",
+        github_review_comment_id=record,
+        github_stale_issue_id=record,
+    )
+    out = run_tasks(tmp_path, tasks, variables, success=not failed)
+    if failed:
+        assert "GitHub publication failed" in out
