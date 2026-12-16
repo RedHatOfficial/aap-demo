@@ -465,7 +465,10 @@ function Save-AapAoState {
 }
 
 function Ensure-AapAoDatabaseSecrets {
-  param([Parameter(Mandatory)][string]$Namespace)
+  param(
+    [Parameter(Mandatory)][string]$Namespace,
+    [switch]$Reset
+  )
 
   $state = Get-AapAoState
   $postgresPassword = Get-AapAoSecretValue -Namespace $Namespace -Name 'orchestrator-postgres-secret' -Key 'password'
@@ -473,7 +476,7 @@ function Ensure-AapAoDatabaseSecrets {
     $postgresPassword = $state.PostgresPassword
   }
   if (-not $postgresPassword) {
-    if (-not (Test-AapAoResourceAbsent -Namespace $Namespace -Resource 'pvc/data-orchestrator-postgres-0')) {
+    if (-not $Reset -and -not (Test-AapAoResourceAbsent -Namespace $Namespace -Resource 'pvc/data-orchestrator-postgres-0')) {
       throw "AO's PostgreSQL data was kept but its password Secret is missing. Restore orchestrator-postgres-secret, or run aap-demo enable ao --force to reset AO's data."
     }
     $postgresPassword = [guid]::NewGuid().ToString('N')
@@ -654,7 +657,7 @@ function Invoke-AapAoAddonNative {
   Ensure-AapAoNamespace -Namespace $Namespace
   Copy-AapAoPullSecret -Namespace $Namespace
   Ensure-AapAoCatalogSource -Namespace $Namespace
-  Ensure-AapAoDatabaseSecrets -Namespace $Namespace
+  Ensure-AapAoDatabaseSecrets -Namespace $Namespace -Reset:$force
 
   $channel = Get-AapAoSetting -Name 'AO_OPERATOR_CHANNEL' -Default 'stable'
   $operatorSub = New-AapAoManifestFile -Name 'operator-subscription.yaml' -Replacements @{
