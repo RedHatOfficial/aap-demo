@@ -43,10 +43,10 @@ The add-on will:
   catalog remains pinned to RHDH 1.10 and `fast-1.10`; custom operator catalogs
   can select a compatible channel with `PORTAL_RHDH_CHANNEL` and an image with
   the existing `PORTAL_RHDH_*` overrides;
-- select `quay.io/aap` for the built-in plugin bundle on arm64 and
-  `registry.redhat.io` on amd64. The ARM/community profile therefore requires
-  Quay read credentials in the AAP pull secret; `PORTAL_PLUGIN_REGISTRY` remains
-  available for an explicitly mirrored bundle;
+- select `registry.redhat.io` for the built-in plugin bundle on both architectures.
+  The ARM/community profile therefore requires Red Hat registry pull credentials
+  in the AAP pull secret; `PORTAL_PLUGIN_REGISTRY` remains available for an
+  explicitly mirrored bundle;
 - use the public route `automation-portal.<apps-domain>` and configure the AAP
   OAuth callback for that exact host;
 - fetch the live OpenShift ingress CA when SSL verification is enabled and
@@ -143,7 +143,7 @@ PORTAL_RHDH_CHANNEL=fast-2.1
 PORTAL_RHDH_REGISTRY=quay.io
 PORTAL_RHDH_REPOSITORY=rhdh-community/rhdh
 PORTAL_RHDH_TAG=next-2.1-arm64
-PORTAL_PLUGIN_REGISTRY=quay.io/aap
+PORTAL_PLUGIN_REGISTRY=registry.redhat.io
 PORTAL_PLUGIN_CATALOG_INDEX_IMAGE=quay.io/rhdh/plugin-catalog-index:2.1
 ```
 

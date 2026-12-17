@@ -200,8 +200,8 @@ aap-demo disable portal
 aap-demo status portal       # Portal route URL
 ```
 
-**Requirements:** AAP deployed and registry pull credentials for the selected portal
-operator and plugin images.
+**Requirements:** AAP deployed and `registry.redhat.io` pull credentials for the
+Portal operator and AAP plugin images.
 
 **Profiles:** amd64 clusters use the stock Red Hat RHDH operator catalog and images;
 arm64 clusters (e.g. CRC on Apple Silicon) require the temporary community RHDH image

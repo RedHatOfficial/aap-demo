@@ -1364,10 +1364,7 @@ def _portal_document(
         },
         "deployment": deployment,
         "plugins": {
-            "registry": str(
-                ctx.env.get("PORTAL_PLUGIN_REGISTRY")
-                or ("quay.io/aap" if _cluster_arch(ctx) == "arm64" else "registry.redhat.io")
-            ),
+            "registry": str(ctx.env.get("PORTAL_PLUGIN_REGISTRY") or "registry.redhat.io"),
             "catalog": catalog,
         },
         "devtools": {"enabled": _bool_env(ctx, "PORTAL_DEVTOOLS_ENABLED", True)},

@@ -34,7 +34,7 @@ def test_portal_document_uses_the_arm_image_profile_and_product_route(app_ctx) -
     assert deployment["caCertificates"] == {
         "secretRef": "portal-ingress-ca"  # pragma: allowlist secret
     }
-    assert document["spec"]["plugins"]["registry"] == "quay.io/aap"
+    assert document["spec"]["plugins"]["registry"] == "registry.redhat.io"
     assert document["spec"]["aap"]["checkSSL"] is True
 
 
