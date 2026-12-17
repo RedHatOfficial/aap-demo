@@ -148,6 +148,29 @@ def _create_openshift_token(ctx: AppContext) -> str:
     )
 
 
+def revoke_openshift_demo_access(ctx: AppContext) -> None:
+    """Revoke the OpenShift access Product Demos granted on enable.
+
+    Deleting the service account invalidates every token minted for it,
+    including the year-long tokens releases before the 8-hour default left
+    outstanding. Warn instead of raising so the rest of disable still
+    completes.
+    """
+    namespace = aap_namespace(ctx)
+    failed = False
+    for args in (
+        ("delete", "serviceaccount", SERVICE_ACCOUNT, "-n", namespace, "--ignore-not-found"),
+        ("delete", "clusterrolebinding", BINDING, "--ignore-not-found"),
+    ):
+        if not kubectl.run(ctx.runner, *args).ok:
+            failed = True
+    if failed:
+        ctx.console.warn(
+            "Could not revoke Product Demos OpenShift access; previously issued "
+            "tokens may remain valid until they expire."
+        )
+
+
 def _update_openshift(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
     credential = _credential(client, org, "OpenShift Credential")
     if credential is not None:

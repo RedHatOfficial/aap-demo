@@ -135,6 +135,8 @@ def base_context(app_ctx, fake_runner, monkeypatch):
         "aap-controller-task-1",
     )
     fake_runner.ok("kubectl exec -i -n demo-ns aap-controller-task-1 -- awx-manage shell -c")
+    fake_runner.ok("kubectl delete serviceaccount apd-openshift-demo -n demo-ns --ignore-not-found")
+    fake_runner.ok("kubectl delete clusterrolebinding apd-openshift-demo-admin --ignore-not-found")
     monkeypatch.setattr(base.time, "sleep", lambda _delay: None)
     return app_ctx
 
@@ -523,10 +525,14 @@ def test_base_disable_refuses_while_dependent_is_enabled(base_context, fake_apd_
     assert not base_context.runner.calls
 
 
-def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(base_context, fake_apd_api):
+def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(
+    base_context, fake_runner, fake_apd_api
+):
     addon = base.ProductDemosBaseAddon()
     base_context.config.set("addons.enabled", ["monitoring", addon.name])
     base_context.env = {"PRODUCT_DEMOS_EE_NAME": "Custom Demos EE"}
+    fake_runner.ok("kubectl delete serviceaccount apd-openshift-demo -n demo-ns --ignore-not-found")
+    fake_runner.ok("kubectl delete clusterrolebinding apd-openshift-demo-admin --ignore-not-found")
 
     assert addon.disable(base_context, argparse.Namespace()) == 0
 
@@ -534,7 +540,51 @@ def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(base_con
     assert "Ansible Product Demos (APD)" in base_context.console.stdout
     assert "Custom Demos EE" in base_context.console.stdout
     assert not fake_apd_api.calls
+    # Disabling revokes the demo OpenShift access so no issued token survives.
+    assert [tuple(call.argv) for call in base_context.runner.calls] == [
+        (
+            "kubectl",
+            "delete",
+            "serviceaccount",
+            "apd-openshift-demo",
+            "-n",
+            "demo-ns",
+            "--ignore-not-found",
+        ),
+        (
+            "kubectl",
+            "delete",
+            "clusterrolebinding",
+            "apd-openshift-demo-admin",
+            "--ignore-not-found",
+        ),
+    ]
+
+
+def test_base_disable_warns_when_revoking_openshift_access_fails(base_context, fake_apd_api):
+    from aap_demo.exec.runner import FakeRunner
+
+    addon = base.ProductDemosBaseAddon()
+    base_context.config.set("addons.enabled", [addon.name])
+    # A fresh runner: the fixture's ok rules would otherwise match first.
+    runner = FakeRunner()
+    runner.fail("kubectl delete serviceaccount apd-openshift-demo")
+    runner.fail("kubectl delete clusterrolebinding apd-openshift-demo-admin")
+    base_context.runner = runner
+
+    assert addon.disable(base_context, argparse.Namespace()) == 0
+
+    assert base_context.config.get("addons.enabled") == []
+    assert "may remain valid until they expire" in base_context.console.stderr
+
+
+def test_base_disable_skips_revocation_when_base_was_not_enabled(base_context, fake_apd_api):
+    base_context.config.set("addons.enabled", ["monitoring"])
+
+    assert base.ProductDemosBaseAddon().disable(base_context, argparse.Namespace()) == 0
+
     assert not base_context.runner.calls
+    assert not fake_apd_api.calls
 
 
 def test_microshift_merges_gateway_alias_once(base_context, fake_apd_api):
