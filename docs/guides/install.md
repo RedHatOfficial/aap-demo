@@ -59,7 +59,7 @@ brew install kubernetes-cli@1.35 &&
 On Windows with WinGet:
 
 ```powershell
-winget install --id Kubernetes.kubectl --exact --version 1.36.4
+winget install --id Kubernetes.kubectl --exact
 ```
 
 Open a new terminal after using WinGet so it picks up the updated `PATH`.

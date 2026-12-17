@@ -23,6 +23,7 @@ from aap_demo.cluster import preflight
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.exec.runner import FakeRunner
+from aap_demo.infra import ocp_version
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def test_windows_accepts_the_openshift_cli_as_kubectl() -> None:
     [
         ("Darwin", "brew install kubernetes-cli@1.35"),
         ("Linux", "install -Dm755"),
-        ("Windows", "winget install --id Kubernetes.kubectl --exact --version 1.36.4"),
+        ("Windows", "winget install --id Kubernetes.kubectl --exact"),
     ],
 )
 def test_missing_kubectl_hint_has_platform_install_instructions(
@@ -75,6 +76,33 @@ def test_linux_kubectl_hint_matches_install_guide() -> None:
     documented_commands = linux_section.split("```bash\n", 1)[1].split("\n```", 1)[0]
 
     assert preflight.kubectl_install_hint("Linux").split("\n\n")[1] == documented_commands
+
+
+def test_kubectl_hint_pins_track_the_ocp_version_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    profiles = ocp_version.load_profiles()
+    profiles[4] = replace(profiles[4], stable="4.30.1", kubernetes="9.8.7")
+    monkeypatch.setattr(preflight.ocp_version, "load_profiles", lambda: profiles)
+
+    darwin = preflight.kubectl_install_hint("Darwin")
+    assert "MicroShift 4.30" in darwin
+    assert "kubernetes-cli@9.8" in darwin
+    assert "v9.8.7" in preflight.kubectl_install_hint("Linux")
+
+
+def test_kubectl_hint_falls_back_to_docs_without_a_profile_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(preflight.ocp_version, "load_profiles", lambda: {})
+
+    hint = preflight.kubectl_install_hint("Darwin")
+
+    assert "kubernetes-cli" not in hint
+    assert "kubernetes.io/docs/tasks/tools" in hint
+    assert "one minor version" in hint
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Exercises the Linux Bash instructions")

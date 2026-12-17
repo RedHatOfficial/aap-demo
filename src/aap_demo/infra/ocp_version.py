@@ -32,6 +32,9 @@ class Profile:
     crc_bundle: Optional[str]
     aap_channels: Tuple[str, ...]
     operators: Tuple[str, ...]
+    #: Kubernetes version of this profile's default cluster; the kubectl
+    #: install hints pin to it (#515). Bump together with ``stable``.
+    kubernetes: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,7 @@ def _profile(document: Dict[str, Any]) -> Profile:
         crc_bundle=str(document["crc_bundle"]) if document.get("crc_bundle") else None,
         aap_channels=tuple(str(c) for c in document.get("aap_channels") or ()),
         operators=tuple(str(o) for o in document.get("operators") or ()),
+        kubernetes=str(document["kubernetes"]) if document.get("kubernetes") else None,
     )
 
 

@@ -27,7 +27,10 @@ def test_profiles_load_for_4_and_5() -> None:
     profiles = ocp.load_profiles()
     assert sorted(profiles) == [4, 5]
     assert profiles[4].crc_bundle == profiles[4].stable
+    # The kubectl install hints pin to this (#515).
+    assert profiles[4].kubernetes == "1.35.12"
     assert profiles[5].crc_bundle is None
+    assert profiles[5].kubernetes is None
     assert "stable-2.6" not in profiles[5].aap_channels
     assert profiles[5].operators == ()
 
