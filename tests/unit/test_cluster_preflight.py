@@ -38,12 +38,15 @@ def test_missing_kubectl_is_a_prerequisite_error(app_ctx: AppContext) -> None:
         preflight.setup_kubeconfig(app_ctx, which=lambda name: None)
 
 
-def test_windows_accepts_the_openshift_cli_as_kubectl() -> None:
+def test_accepts_the_openshift_cli_as_kubectl() -> None:
     def which(name: str) -> str | None:
         return "C:/OpenShift/oc.exe" if name == "oc" else None
 
-    assert preflight.has_kubectl(which, windows=True)
-    assert not preflight.has_kubectl(which, windows=False)
+    assert preflight.has_kubectl(which)
+
+
+def test_reports_missing_when_neither_kubectl_nor_oc_exists() -> None:
+    assert not preflight.has_kubectl(lambda name: None)
 
 
 @pytest.mark.parametrize(

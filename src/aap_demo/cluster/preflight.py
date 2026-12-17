@@ -22,7 +22,6 @@ script.
 from __future__ import annotations
 
 import ipaddress
-import os
 import platform
 import shlex
 import shutil
@@ -103,7 +102,8 @@ fi"""
         "Install kubectl for the default MicroShift 4.22 cluster:\n"
         f"{shell_note}\n"
         f"{commands}\n\n"
-        f"{terminal_note}Verify that kubectl is on PATH: kubectl version --client\n"
+        "The OpenShift CLI (oc) is an acceptable substitute for kubectl.\n"
+        f"{terminal_note}Verify the client is on PATH: kubectl version --client\n"
         "For another cluster, choose a client within one minor version of its API server.\n"
         f"Other installation options: {install_docs}\n"
         "Once kubectl is available, run aap-demo again."
@@ -119,13 +119,10 @@ def _export(ctx: AppContext) -> None:
 
 def has_kubectl(
     which: Optional[Callable[[str], Optional[str]]] = None,
-    *,
-    windows: Optional[bool] = None,
 ) -> bool:
     """OpenShift's ``oc`` client also supplies the kubectl commands used here."""
     finder = shutil.which if which is None else which
-    is_windows = os.name == "nt" if windows is None else windows
-    return finder("kubectl") is not None or (is_windows and finder("oc") is not None)
+    return finder("kubectl") is not None or finder("oc") is not None
 
 
 def _refresh_from_vm(ctx: AppContext, path: Path) -> bool:

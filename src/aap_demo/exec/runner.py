@@ -35,13 +35,17 @@ from aap_demo.core.errors import AapDemoError, PrerequisiteError
 def command_argv_for_platform(
     argv: Sequence[str],
     *,
-    windows: Optional[bool] = None,
     which: Callable[[str], Optional[str]] = shutil.which,
 ) -> List[str]:
-    """Run kubectl through ``oc`` on Windows when only the OpenShift CLI exists."""
+    """Run kubectl through ``oc`` when only the OpenShift CLI is installed.
+
+    ``oc`` is built on the kubectl client and supplies every kubectl verb this
+    demo needs, so a CRC host with only the OpenShift CLI still works. The
+    fallback is not limited to Windows: bash's ``check_kubectl`` has always
+    offered it on every platform.
+    """
     command = [str(arg) for arg in argv]
-    is_windows = os.name == "nt" if windows is None else windows
-    if command and is_windows and command[0].lower() == "kubectl" and which("kubectl") is None:
+    if command and command[0].lower() == "kubectl" and which("kubectl") is None:
         oc = which("oc")
         if oc:
             command[0] = oc

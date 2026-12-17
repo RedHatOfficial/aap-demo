@@ -46,20 +46,33 @@ def test_regex_token_matches() -> None:
     assert runner.run(["kubectl", "get", "pvc"]).ok
 
 
-def test_windows_kubectl_uses_oc_when_kubectl_is_missing() -> None:
+def test_kubectl_uses_oc_when_kubectl_is_missing() -> None:
     def which(name: str) -> str | None:
-        return r"C:\Program Files\OpenShift\oc.exe" if name == "oc" else None
+        return "C:/OpenShift/oc.exe" if name == "oc" else None
 
-    assert command_argv_for_platform(["kubectl", "get", "pods"], windows=True, which=which) == [
-        r"C:\Program Files\OpenShift\oc.exe",
+    assert command_argv_for_platform(["kubectl", "get", "pods"], which=which) == [
+        "C:/OpenShift/oc.exe",
         "get",
         "pods",
     ]
-    assert command_argv_for_platform(["kubectl", "get", "pods"], windows=False, which=which) == [
+
+
+def test_kubectl_is_preferred_over_oc_when_both_are_installed() -> None:
+    def which(name: str) -> str | None:
+        return {"kubectl": "/usr/local/bin/kubectl", "oc": "/usr/local/bin/oc"}[name]
+
+    assert command_argv_for_platform(["kubectl", "get", "pods"], which=which) == [
         "kubectl",
         "get",
         "pods",
     ]
+
+
+def test_non_kubectl_commands_are_left_alone() -> None:
+    def which(name: str) -> str | None:
+        return "/usr/local/bin/oc" if name == "oc" else None
+
+    assert command_argv_for_platform(["crc", "start"], which=which) == ["crc", "start"]
 
 
 def test_callable_result_sees_the_argv() -> None:

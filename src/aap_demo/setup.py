@@ -187,7 +187,7 @@ class SetupManager:
         return f"{PACKAGE}=={match.group(1)}"
 
     def _has_kubectl_client(self) -> bool:
-        return bool(self.which("kubectl")) or (os.name == "nt" and bool(self.which("oc")))
+        return bool(self.which("kubectl")) or bool(self.which("oc"))
 
     def _refresh_path(self) -> None:
         """Expose PATH entries added by winget to this Python process."""
