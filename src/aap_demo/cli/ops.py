@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
-from aap_demo.cluster import developer_subscription
+from aap_demo.cluster import developer_subscription, preflight
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import runtime as runtime_mod
 from aap_demo.core import config as config_mod
@@ -68,6 +70,133 @@ def version(ctx: AppContext, args: argparse.Namespace) -> int:
 
     output.render(ctx.console, data, output=ctx.output, text=text)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# doctor: host prerequisites for create, reported in one read-only pass (#513).
+# ---------------------------------------------------------------------------
+
+
+def _tool_version(ctx: AppContext, argv: List[str]) -> str:
+    """The first line of a version command's output, or "" when it will not run.
+
+    The caller has already established the tool is present; doctor must not
+    fail because a tool's version flag misbehaves.
+    """
+    try:
+        result = ctx.runner.run(argv, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0:
+        return ""
+    lines = (result.stdout or "").strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def _prerequisite_checks(
+    ctx: AppContext,
+    *,
+    which: Optional[Callable[[str], Optional[str]]] = None,
+    windows: Optional[bool] = None,
+) -> List[Dict[str, Any]]:
+    """Every tool ``create`` needs, present or missing, without a cluster call.
+
+    Blocking mirrors what ``create`` raises on: the kubeconfig preflight
+    requires kubectl (or oc, per ``has_kubectl``) and bootstrap requires crc.
+    podman drives CRC's VMs, so a missing one blocks too. The ``crc oc-env``
+    PATH hand-off is informational: aap-demo resolves CRC's bundled oc itself.
+    """
+    finder = which or shutil.which
+    checks: List[Dict[str, Any]] = []
+
+    client = None
+    if preflight.has_kubectl(finder, windows=windows):
+        client = finder("kubectl") or finder("oc")
+    checks.append(
+        {
+            "name": "kubectl or oc",
+            "present": client is not None,
+            "path": client,
+            "version": _tool_version(ctx, [client, "version", "--client"]) if client else "",
+            "blocking": True,
+            "hint": "" if client else preflight.kubectl_install_hint(),
+            "detail": "",
+        }
+    )
+    tools = (
+        (
+            "crc",
+            ["crc", "version"],
+            "Download from: https://console.redhat.com/openshift/create/local",
+        ),
+        (
+            "podman",
+            ["podman", "--version"],
+            "Install podman: https://podman.io/getting-started/installation",
+        ),
+    )
+    for name, argv, hint in tools:
+        path = finder(name)
+        checks.append(
+            {
+                "name": name,
+                "present": path is not None,
+                "path": path,
+                "version": _tool_version(ctx, argv) if path else "",
+                "blocking": True,
+                "hint": "" if path else hint,
+                "detail": "",
+            }
+        )
+
+    resolved = oc_mod.resolve_oc(ctx.env)
+    checks.append(
+        {
+            "name": "oc PATH hand-off (crc oc-env)",
+            "present": resolved is not None,
+            "path": resolved,
+            "version": "",
+            "blocking": False,
+            "hint": "",
+            "detail": (
+                "aap-demo resolves CRC's bundled oc directly; 'eval $(crc oc-env)' is not required."
+                if resolved and resolved == oc_mod.bundled_oc(ctx.env)
+                else ""
+            ),
+        }
+    )
+    return checks
+
+
+def doctor(ctx: AppContext, args: argparse.Namespace) -> int:
+    """Report the host prerequisites ``create`` needs; safe to run anywhere."""
+    checks = _prerequisite_checks(ctx)
+    ok = all(check["present"] or not check["blocking"] for check in checks)
+
+    if is_structured(ctx.output):
+        output.render(ctx.console, {"ok": ok, "checks": checks}, output=ctx.output)
+        return 0 if ok else 1
+
+    for check in checks:
+        if check["present"]:
+            location = check["version"] or check["path"] or ""
+            ctx.console.report(f"{check['name']}: present ({location})", status="ok")
+        else:
+            ctx.console.report(
+                f"{check['name']}: missing",
+                status="fail" if check["blocking"] else "warn",
+            )
+        if check["hint"]:
+            for line in check["hint"].splitlines():
+                ctx.console.report(line, indent=2)
+        elif check["detail"]:
+            ctx.console.report(check["detail"], status="info", indent=2)
+    if not ok:
+        ctx.console.report(
+            "Install the missing prerequisites, then run aap-demo create again.",
+            status="info",
+        )
+    return 0 if ok else 1
 
 
 def ocp_version_list(ctx: AppContext, args: argparse.Namespace) -> int:

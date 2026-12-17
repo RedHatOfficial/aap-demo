@@ -39,6 +39,22 @@ Until 2.0.0 is out, every published version is a release candidate, and these co
 newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.
 To try a release candidate after that, name it, as in `pipx install 'aap-demo==2.1.0rc1'`.
 
+## Check host prerequisites
+
+`aap-demo doctor` reports, in one read-only pass, every tool `create` needs on this host:
+`kubectl` (or `oc`), `crc`, `podman`, and the `oc` PATH hand-off from `crc oc-env`. Each
+prerequisite is shown as present (with its version) or missing, with copy-pasteable install
+commands for your OS, and the command exits non-zero when a blocking prerequisite is missing.
+It never contacts a cluster, so it is safe to run on any machine.
+
+```text
+$ aap-demo doctor
+✓ kubectl or oc: present (Client Version: v1.35.12)
+✓ crc: present (crc version 2.64.0)
+✓ podman: present (podman version 4.9.4)
+✓ oc PATH hand-off (crc oc-env): present (/home/you/.crc/bin/oc/oc)
+```
+
 ## Install kubectl if it is missing
 
 Install `kubectl` separately before running a cluster command. The v2 CLI requires `kubectl` on
