@@ -104,13 +104,7 @@ def test_portal_waits_for_initial_rollout_before_patching_host_aliases(
         "_wait_for_rhdh_bundle": lambda *_args, **_kwargs: None,
         "_route_host": lambda *_args: "automation-portal.apps.example.test",
         "_ensure_organization": lambda *_args: "1",
-        "_ensure_credentials": lambda *_args, **_kwargs: {
-            "oauth_app_id": "1",
-            "client_id": "client",
-            "client_secret": "secret",
-            "api_token": "token",
-            "api_token_id": "2",
-        },
+        "_ensure_credentials": lambda *_args, **_kwargs: {"oauth_app_id": "1"},
         "_apply_portal_secrets": lambda *_args, **_kwargs: None,
         "_portal_document": lambda *_args, **_kwargs: {"kind": "AutomationPortal"},
         "_apply_owned_document": lambda *_args, **_kwargs: None,
@@ -153,12 +147,21 @@ def test_portal_namespace_uses_restricted_psa_without_group_scc_grants(
     assert not any(document["kind"] == "ClusterRoleBinding" for document in applied)
 
 
-def test_portal_namespace_removes_owned_legacy_scc_bindings(app_ctx, monkeypatch) -> None:
+@pytest.mark.parametrize("subject_fields", [{}, {"apiGroup": "rbac.authorization.k8s.io"}])
+def test_portal_namespace_removes_owned_legacy_scc_bindings(
+    app_ctx, monkeypatch, subject_fields
+) -> None:
     legacy = [
         {
             "metadata": {"labels": {portal.OWNER_LABEL: portal.OWNER}},
             "roleRef": {"name": f"system:openshift:scc:{scc}"},
-            "subjects": [{"kind": "Group", "name": f"system:serviceaccounts:{portal.NAMESPACE}"}],
+            "subjects": [
+                {
+                    "kind": "Group",
+                    "name": f"system:serviceaccounts:{portal.NAMESPACE}",
+                    **subject_fields,
+                }
+            ],
         }
         for scc in portal.LEGACY_SCCS
     ]
@@ -171,6 +174,37 @@ def test_portal_namespace_removes_owned_legacy_scc_bindings(app_ctx, monkeypatch
     assert [call.argv[3] for call in app_ctx.runner.calls] == [
         f"aap-demo-portal-scc-{scc}-{portal.NAMESPACE}-group" for scc in portal.LEGACY_SCCS
     ]
+
+
+@pytest.mark.parametrize("change", ["group", "extra_subject", "owner", "uid"])
+def test_portal_rejects_foreign_legacy_scc_binding(app_ctx, monkeypatch, change):
+    namespace = portal.NAMESPACE
+    name = f"aap-demo-portal-scc-anyuid-{namespace}-group"
+    subject = {
+        "kind": "Group",
+        "name": f"system:serviceaccounts:{namespace}",
+        "apiGroup": "rbac.authorization.k8s.io",
+    }
+    binding = {
+        "metadata": {"uid": "original", "labels": {portal.OWNER_LABEL: portal.OWNER}},
+        "roleRef": {"name": "system:openshift:scc:anyuid"},
+        "subjects": [subject],
+    }
+    if change == "group":
+        subject["apiGroup"] = "other.example.test"
+    elif change == "extra_subject":
+        binding["subjects"].append({"kind": "Group", "name": "other"})
+    elif change == "owner":
+        binding["metadata"]["labels"].clear()
+    else:
+        binding["metadata"]["uid"] = "replacement"
+    key = portal._resource_key("clusterrolebinding", name)
+    state = {"resources": {key: {"uid": "original"}}}
+    monkeypatch.setattr(portal, "_apply_owned_document", Mock())
+    monkeypatch.setattr(portal.kube, "read_object", Mock(return_value=binding))
+    with pytest.raises(AddonError, match="refusing to remove"):
+        portal._ensure_namespace(app_ctx, namespace, state)
+    assert not app_ctx.runner.calls
 
 
 def test_route_host_rejects_paths_and_derives_automation_portal_name(app_ctx) -> None:

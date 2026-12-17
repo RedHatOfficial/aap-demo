@@ -694,21 +694,26 @@ def _ensure_namespace(ctx: AppContext, namespace: str, state: Dict[str, Any]) ->
         },
     }
     _apply_owned_document(ctx, state, document, message="could not configure portal namespace")
-    _remove_legacy_scc_bindings(ctx, namespace)
+    _remove_legacy_scc_bindings(ctx, namespace, state)
 
 
-def _remove_legacy_scc_bindings(ctx: AppContext, namespace: str) -> None:
+def _remove_legacy_scc_bindings(ctx: AppContext, namespace: str, state: Mapping[str, Any]) -> None:
     for scc in LEGACY_SCCS:
         name = f"aap-demo-portal-scc-{scc}-{namespace}-group"
         current = kube.read_object(ctx, "clusterrolebinding", name)
         if current is None:
             continue
+        key = _resource_key("clusterrolebinding", name)
+        recorded_uid = state["resources"].get(key, {}).get("uid")
         subjects = current.get("subjects") or []
         expected_subject = {"kind": "Group", "name": f"system:serviceaccounts:{namespace}"}
+        # The API server defaults apiGroup for Group subjects on readback.
+        stored_subject = {**expected_subject, "apiGroup": "rbac.authorization.k8s.io"}
         if (
             not _is_owned(current)
+            or (recorded_uid and recorded_uid != _uid(current))
             or (current.get("roleRef") or {}).get("name") != f"system:openshift:scc:{scc}"
-            or subjects != [expected_subject]
+            or subjects not in ([expected_subject], [stored_subject])
         ):
             raise AddonError(f"refusing to remove an unowned legacy {scc} SCC binding")
         result = ctx.runner.run(
