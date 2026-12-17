@@ -147,6 +147,18 @@ PORTAL_PLUGIN_REGISTRY=registry.redhat.io
 PORTAL_PLUGIN_CATALOG_INDEX_IMAGE=quay.io/rhdh/plugin-catalog-index:2.1
 ```
 
+## Validation
+
+The ARM profile has been exercised on MicroShift with the custom catalog and
+the RHDH operator CSV reaching `Succeeded`. The community RHDH runtime and
+temporary operator catalog are fetched from Quay, while the AAP plugin bundle
+is requested from `registry.redhat.io` using the cluster pull secret.
+
+The latest live reconciliation reached the Red Hat registry but returned HTTP
+403 for the AAP plugin bundle. Browser sign-in remains blocked until the pull
+secret has Red Hat entitlement for that bundle; this is a credential/access
+condition, not a reason to use the Quay AAP namespace as the default source.
+
 This is a temporary ARM test profile. When an upstream ARM-capable
 Automation Portal/RHDH operator combination supports the community runtime,
 remove the custom catalog and CSV image overrides and return the profile to the
