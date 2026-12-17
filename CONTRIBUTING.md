@@ -66,6 +66,13 @@ it yet. `make lint-markdown` checks every tracked Markdown file.
 Keep secrets out of the commit. `detect-secrets` compares the tree with
 `.secrets.baseline`.
 
+## Workflow changes
+
+Every `actions/checkout` step in `.github/workflows/` sets
+`persist-credentials: false`. Keep it when you add or edit a workflow. A
+unit test (`tests/unit/test_workflow_checkouts.py`) checks the tree and
+fails the pull request workflow otherwise.
+
 ## Commit
 
 Use [Conventional Commits](https://www.conventionalcommits.org/). The subject
