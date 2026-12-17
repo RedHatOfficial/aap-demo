@@ -33,6 +33,7 @@ OPERATOR_CHANNEL = "fast"
 OPERATOR_SOURCE = "redhat-operators"
 RHDH_NAMESPACE = "openshift-operators"
 RHDH_SUBSCRIPTION = "rhdh"
+RHDH_CHANNEL = "fast-1.10"
 OAUTH_APP_NAME = "automation-portal"
 STATE_FILE = "ownership.json"
 SECRET_KEY = "oauth"  # pragma: allowlist secret
@@ -117,6 +118,7 @@ class PortalAddon:
         )
 
         deployment = _wait_for_deployment(ctx, namespace, sleep=self.sleep)
+        _wait_for_rollout(ctx, deployment, namespace)
         _patch_router_host_alias(ctx, deployment, aap_url, namespace)
         _wait_for_rollout(ctx, deployment, namespace)
         _wait_for_portal(ctx, namespace, sleep=self.sleep)
@@ -821,7 +823,7 @@ def _rhdh_channel(ctx: AppContext, aap_namespace: str) -> str:
     package = kube.read_object(ctx, "packagemanifest", RHDH_SUBSCRIPTION, namespace=namespace)
     status = (package or {}).get("status") or {}
     if not package or status.get("catalogSource") != _operator_source(ctx):
-        return "fast-2.1"
+        return RHDH_CHANNEL
     arch = _cluster_arch(ctx)
     labels = package.get("metadata", {}).get("labels") or {}
     if labels.get(f"operatorframework.io/arch.{arch}") == "unsupported":
@@ -829,7 +831,13 @@ def _rhdh_channel(ctx: AppContext, aap_namespace: str) -> str:
             f"the RHDH operator catalog marks {arch} as unsupported",
             hint="Use a compatible operator catalog or a supported cluster architecture.",
         )
-    return str(status.get("defaultChannel") or "fast-2.1")
+    channels = {str(channel.get("name")) for channel in status.get("channels") or []}
+    if channels and RHDH_CHANNEL not in channels:
+        raise AddonError(
+            f"the RHDH operator catalog does not provide the compatible {RHDH_CHANNEL} channel",
+            hint="Use a Red Hat Operators catalog that includes the RHDH 1.10 channel.",
+        )
+    return RHDH_CHANNEL
 
 
 def _prepare_catalog_source(
@@ -1395,9 +1403,9 @@ def _cluster_arch(ctx: AppContext) -> str:
 def _image_config(ctx: AppContext) -> Dict[str, str]:
     arm = _cluster_arch(ctx) == "arm64"
     defaults = (
-        ("quay.io", "rhdh-community/rhdh", "next-2.1")
+        ("quay.io", "rhdh-community/rhdh", "1.10")
         if arm
-        else ("registry.redhat.io", "rhdh/rhdh-hub-rhel10", "2.1")
+        else ("registry.redhat.io", "rhdh/rhdh-hub-rhel9", "1.10")
     )
     return {
         "registry": str(ctx.env.get("PORTAL_RHDH_REGISTRY") or defaults[0]),
@@ -1473,6 +1481,15 @@ def _matches_deployment(ctx: AppContext, item: Mapping[str, Any]) -> bool:
     }
 
 
+def _matches_backstage(ctx: AppContext, item: Mapping[str, Any]) -> bool:
+    metadata = item.get("metadata") or {}
+    expected = _portal_name(ctx)
+    owners = metadata.get("ownerReferences") or []
+    return metadata.get("name") == expected and any(
+        ref.get("kind") == "AutomationPortal" and ref.get("name") == expected for ref in owners
+    )
+
+
 def _patch_router_host_alias(
     ctx: AppContext, deployment: str, aap_url: str, namespace: str
 ) -> None:
@@ -1494,39 +1511,47 @@ def _patch_router_host_alias(
     if not router_ip:
         ctx.console.warn("OpenShift router Service IP not found; skipping the AAP route host alias")
         return
-    current = kube.read_object(ctx, "deployment", deployment, namespace=namespace)
+    backstage_name = _portal_name(ctx)
+    current = kube.read_object(ctx, "backstage", backstage_name, namespace=namespace)
     if (
         current is None
-        or not _matches_deployment(ctx, current)
+        or not _matches_backstage(ctx, current)
         or not current["metadata"].get("resourceVersion")
     ):
-        raise AddonError("could not inspect the portal deployment before patching host aliases")
-    aliases = (((current.get("spec") or {}).get("template") or {}).get("spec") or {}).get(
-        "hostAliases"
-    )
+        raise AddonError(
+            "could not inspect the portal Backstage resource before patching host aliases"
+        )
+    deployment_patch = (
+        ((current.get("spec") or {}).get("deployment") or {}).get("patch") or {}
+    ).get("spec") or {}
+    pod_template = deployment_patch.get("template") or {}
+    aliases = (pod_template.get("spec") or {}).get("hostAliases")
     aliases = aliases if isinstance(aliases, list) else []
-    for alias in aliases:
-        if (
-            isinstance(alias, dict)
-            and alias.get("ip") == router_ip
-            and route_host in alias.get("hostnames", [])
-        ):
-            return
-    desired = copy.deepcopy(aliases)
-    match = next(
-        (item for item in desired if isinstance(item, dict) and item.get("ip") == router_ip),
-        None,
+    strategy = deployment_patch.get("strategy") or {}
+    route_alias_present = any(
+        isinstance(alias, dict)
+        and alias.get("ip") == router_ip
+        and route_host in alias.get("hostnames", [])
+        for alias in aliases
     )
-    if match is None:
-        desired.append({"ip": router_ip, "hostnames": [route_host]})
-    else:
-        match.setdefault("hostnames", []).append(route_host)
+    if route_alias_present and strategy.get("type") == "Recreate":
+        return
+    desired = copy.deepcopy(aliases)
+    if not route_alias_present:
+        match = next(
+            (item for item in desired if isinstance(item, dict) and item.get("ip") == router_ip),
+            None,
+        )
+        if match is None:
+            desired.append({"ip": router_ip, "hostnames": [route_host]})
+        else:
+            match.setdefault("hostnames", []).append(route_host)
     patched = ctx.runner.run(
         [
             "kubectl",
             "patch",
-            "deployment",
-            deployment,
+            "backstage",
+            backstage_name,
             "-n",
             namespace,
             "--type=merge",
@@ -1534,14 +1559,23 @@ def _patch_router_host_alias(
             json.dumps(
                 {
                     "metadata": {"resourceVersion": current["metadata"]["resourceVersion"]},
-                    "spec": {"template": {"spec": {"hostAliases": desired}}},
+                    "spec": {
+                        "deployment": {
+                            "patch": {
+                                "spec": {
+                                    "strategy": {"$patch": "replace", "type": "Recreate"},
+                                    "template": {"spec": {"hostAliases": desired}},
+                                }
+                            }
+                        }
+                    },
                 }
             ),
         ]
     )
     if not patched.ok:
         raise AddonError(
-            "could not route portal AAP traffic through the OpenShift router",
+            "could not patch the portal Backstage route settings",
             hint=kube.output_of(patched),
         )
 

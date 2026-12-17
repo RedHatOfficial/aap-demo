@@ -39,13 +39,18 @@ The add-on will:
   warn when scheduling headroom is low, and continue so the operator can settle
   after capacity is freed;
 - select the RHDH image by cluster architecture, using the community ARM image
-  profile on arm64 and the Red Hat image profile on amd64, with explicit
-  environment overrides for testing;
+  profile on arm64 and the Red Hat image profile on amd64, using RHDH 1.10 and
+  the matching `fast-1.10` operator channel, with explicit image overrides for
+  testing;
 - use the public route `automation-portal.<apps-domain>` and configure the AAP
   OAuth callback for that exact host;
 - fetch the live OpenShift ingress CA when SSL verification is enabled and
   provide it to the portal through `portal-ingress-ca`;
 - apply the MicroShift router host alias required for portal-to-AAP traffic;
+- wait for the initial RHDH rollout before adding the router host alias to the
+  generated Backstage resource, set its deployment patch strategy to
+  `Recreate`, then wait for the next rollout so two pods do not migrate the same
+  PostgreSQL database concurrently;
 - store generated OAuth credentials in the existing scoped secret store and
   apply only Kubernetes Secret references to the portal resource; and
 - record exact resource identities, labels, and UIDs so `disable` removes only
@@ -82,9 +87,9 @@ is feature-frozen under ADR-054. Existing Helm ADRs are not rewritten; this ADR
 defines the v2 replacement path.
 
 The add-on checks the catalog's architecture label before changing the cluster.
-The Red Hat RHDH 2.1 operator currently requires amd64 on the tested CRC
-catalog. Selecting a community ARM application image alone cannot change the
-operator's scheduling requirements.
+The tested Red Hat catalog marks the RHDH operator as amd64-only. Selecting a
+community ARM application image alone cannot change the operator's scheduling
+requirements.
 
 The tested v4.22 Red Hat catalog exposes `automation-portal-operator` on the
 `fast` channel, but its current package metadata marks only `amd64` as
@@ -92,11 +97,12 @@ supported. The stock operator bundle is therefore not treated as multi-arch;
 ARM smoke tests require a catalog/operator build that explicitly supports
 `arm64`.
 
-The operator/RHDH combination must be compatible with the selected RHDH image.
-In particular, an operator must not generate route bindings that are absent from
-community RHDH. That compatibility work belongs in the operator fork/upstream
-issue or pull request and is a prerequisite for accepting the ARM live smoke
-test; it is not reintroduced as a Helm or shell workaround in aap-demo.
+The Portal Operator currently generates a Backstage flavor entry named
+`lightspeed`, including when that entry is disabled. RHDH 2.1 no longer provides
+that flavor name and rejects the generated Backstage resource. The add-on
+therefore pairs the Portal Operator with RHDH 1.10, the documented default image
+version, and the matching `fast-1.10` operator channel. Revisit this pin when the
+Portal Operator generates a flavor supported by RHDH 2.1.
 
 ## Consequences
 
@@ -157,3 +163,4 @@ Automation Portal custom resource.
 - [ADR-046: Native V2 Migration of Non-AO Bash Addons](046-native-v2-addon-migrations.md)
 - [ADR-054: v1 Bash Addon Feature Freeze](054-v1-bash-feature-freeze.md)
 - Issue #479: Port the portal add-on installer to native Python (`feature/portal-v2`)
+- [Automation Portal Operator configuration reference](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.7/install-automation_portal_operator_configuration_reference)

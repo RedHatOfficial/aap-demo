@@ -291,9 +291,10 @@ aap-demo status portal
 aap-demo disable portal
 ```
 
-Check that your catalog provides an RHDH operator for your cluster architecture.
-The RHDH 2.1 operator in the tested Red Hat catalog requires amd64. On ARM,
-choosing a different Portal image alone cannot make that operator run.
+The portal add-on uses RHDH 1.10 to match the Automation Portal Operator's
+generated Backstage configuration. The tested Red Hat catalog marks its RHDH
+operator as amd64-only. On ARM, choosing a different Portal image alone cannot
+make that operator run.
 See [the Portal deployment decision](../adr/057-portal-v2-operator-deployment.md)
 for shared resource ownership and cleanup.
 

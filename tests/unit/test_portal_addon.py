@@ -28,13 +28,107 @@ def test_portal_document_uses_the_arm_image_profile_and_product_route(app_ctx) -
     assert deployment["image"] == {
         "registry": "quay.io",
         "repository": "rhdh-community/rhdh",
-        "tag": "next-2.1",
+        "tag": "1.10",
     }
     assert deployment["route"]["host"] == "automation-portal.apps.example.test"
     assert deployment["caCertificates"] == {
         "secretRef": "portal-ingress-ca"  # pragma: allowlist secret
     }
     assert document["spec"]["aap"]["checkSSL"] is True
+
+
+def test_portal_document_uses_the_supported_rhdh_image_on_amd64(app_ctx) -> None:
+    app_ctx.env = {"PORTAL_ARCH": "amd64"}
+
+    document = portal._portal_document(
+        app_ctx,
+        namespace="automation-portal",
+        route_host="automation-portal.apps.example.test",
+        check_ssl=True,
+    )
+
+    assert document["spec"]["deployment"]["image"] == {
+        "registry": "registry.redhat.io",
+        "repository": "rhdh/rhdh-hub-rhel9",
+        "tag": "1.10",
+    }
+
+
+def test_portal_uses_the_rhdh_channel_compatible_with_automation_portal(app_ctx) -> None:
+    app_ctx.env = {"PORTAL_ARCH": "amd64"}
+    app_ctx.runner.ok(
+        "kubectl get packagemanifest",
+        json.dumps(
+            {
+                "metadata": {"labels": {}},
+                "status": {
+                    "catalogSource": "redhat-operators",
+                    "defaultChannel": "fast-2.1",
+                    "channels": [
+                        {"name": "fast-1.10"},
+                        {"name": "fast-2.1"},
+                    ],
+                },
+            }
+        ),
+    )
+
+    assert portal._rhdh_channel(app_ctx, "aap-operator") == "fast-1.10"
+
+
+def test_portal_waits_for_initial_rollout_before_patching_host_aliases(
+    app_ctx, monkeypatch
+) -> None:
+    app_ctx.env = {"PORTAL_ARCH": "amd64"}
+    state = {
+        "aap_namespace": "aap-operator",
+        "aap_name": "aap",
+        "portal_name": "portal",
+        "resources": {},
+        "credentials": {},
+    }
+    events = []
+
+    for name, value in {
+        "_cpu_preflight": lambda *_args: None,
+        "_namespace": lambda *_args: "automation-portal",
+        "_load_state": lambda *_args: state,
+        "_validate_state": lambda *_args, **_kwargs: None,
+        "_rhdh_channel": lambda *_args: "fast-1.10",
+        "_save_state": lambda *_args: None,
+        "_ensure_namespace": lambda *_args: None,
+        "_prepare_catalog_source": lambda *_args: "automation-portal",
+        "_ensure_rhdh_namespace": lambda *_args: None,
+        "_install_operator": lambda *_args, **_kwargs: None,
+        "_configure_rhdh_subscription": lambda *_args, **_kwargs: None,
+        "_wait_for_rhdh_bundle": lambda *_args, **_kwargs: None,
+        "_route_host": lambda *_args: "automation-portal.apps.example.test",
+        "_ensure_organization": lambda *_args: "1",
+        "_ensure_credentials": lambda *_args, **_kwargs: {
+            "oauth_app_id": "1",
+            "client_id": "client",
+            "client_secret": "secret",
+            "api_token": "token",
+            "api_token_id": "2",
+        },
+        "_apply_portal_secrets": lambda *_args, **_kwargs: None,
+        "_portal_document": lambda *_args, **_kwargs: {"kind": "AutomationPortal"},
+        "_apply_owned_document": lambda *_args, **_kwargs: None,
+        "_wait_for_deployment": lambda *_args, **_kwargs: "backstage-portal",
+        "_patch_router_host_alias": lambda *_args, **_kwargs: events.append("host-alias"),
+        "_wait_for_rollout": lambda *_args, **_kwargs: events.append("rollout"),
+        "_wait_for_portal": lambda *_args, **_kwargs: None,
+        "_patch_oauth_redirect": lambda *_args, **_kwargs: None,
+        "_remember": lambda *_args: None,
+        "_say": lambda *_args, **_kwargs: None,
+    }.items():
+        monkeypatch.setattr(portal, name, value)
+    monkeypatch.setattr(portal.gateway, "aap_namespace", lambda *_args: "aap-operator")
+    monkeypatch.setattr(portal.gateway, "gateway_url", lambda *_args, **_kwargs: "https://aap")
+    monkeypatch.setattr(portal.aap_mod, "admin_password", lambda *_args: "password")
+
+    assert portal.PortalAddon().enable(app_ctx, None) == 0
+    assert events == ["rollout", "host-alias", "rollout"]
 
 
 def test_portal_namespace_uses_restricted_psa_without_group_scc_grants(
@@ -127,15 +221,22 @@ def test_router_alias_patch_points_aap_route_at_the_ingress_router(app_ctx) -> N
         stdout=json.dumps({"spec": {"clusterIP": "10.0.0.42"}}),
     )
     app_ctx.runner.ok(
-        ["kubectl", "get", "deployment"],
+        ["kubectl", "get", "backstage"],
         stdout=json.dumps(
             {
-                "metadata": {"name": "backstage-portal", "resourceVersion": "7"},
-                "spec": {"template": {"spec": {"hostAliases": []}}},
+                "metadata": {
+                    "name": "portal",
+                    "namespace": "automation-portal",
+                    "resourceVersion": "7",
+                    "ownerReferences": [{"kind": "AutomationPortal", "name": "portal"}],
+                },
+                "spec": {
+                    "deployment": {"patch": {"spec": {"strategy": {"type": "RollingUpdate"}}}}
+                },
             }
         ),
     )
-    app_ctx.runner.ok(["kubectl", "patch", "deployment"])
+    app_ctx.runner.ok(["kubectl", "patch", "backstage"])
 
     portal._patch_router_host_alias(
         app_ctx,
@@ -145,11 +246,74 @@ def test_router_alias_patch_points_aap_route_at_the_ingress_router(app_ctx) -> N
     )
 
     patch = next(
-        call for call in app_ctx.runner.calls if call.argv[:3] == ("kubectl", "patch", "deployment")
+        call for call in app_ctx.runner.calls if call.argv[:3] == ("kubectl", "patch", "backstage")
     )
     payload = json.loads(patch.argv[-1])
     assert payload["metadata"]["resourceVersion"] == "7"
-    assert payload["spec"]["template"]["spec"]["hostAliases"] == [
+    assert payload["spec"]["deployment"]["patch"]["spec"]["strategy"] == {
+        "$patch": "replace",
+        "type": "Recreate",
+    }
+    assert payload["spec"]["deployment"]["patch"]["spec"]["template"]["spec"]["hostAliases"] == [
+        {"ip": "10.0.0.42", "hostnames": ["aap.apps.example.test"]}
+    ]
+
+
+def test_router_alias_patch_keeps_existing_alias_without_duplicate_hosts(app_ctx) -> None:
+    app_ctx.runner.ok(
+        ["kubectl", "get", "service", "router-internal-default"],
+        stdout=json.dumps({"spec": {"clusterIP": "10.0.0.42"}}),
+    )
+    app_ctx.runner.ok(
+        ["kubectl", "get", "backstage"],
+        stdout=json.dumps(
+            {
+                "metadata": {
+                    "name": "portal",
+                    "namespace": "automation-portal",
+                    "resourceVersion": "7",
+                    "ownerReferences": [{"kind": "AutomationPortal", "name": "portal"}],
+                },
+                "spec": {
+                    "deployment": {
+                        "patch": {
+                            "spec": {
+                                "strategy": {"type": "RollingUpdate"},
+                                "template": {
+                                    "spec": {
+                                        "hostAliases": [
+                                            {
+                                                "ip": "10.0.0.42",
+                                                "hostnames": ["aap.apps.example.test"],
+                                            }
+                                        ]
+                                    }
+                                },
+                            }
+                        }
+                    },
+                },
+            }
+        ),
+    )
+    app_ctx.runner.ok(["kubectl", "patch", "backstage"])
+
+    portal._patch_router_host_alias(
+        app_ctx,
+        "backstage-portal",
+        "https://aap.apps.example.test",
+        "automation-portal",
+    )
+
+    patch = next(
+        call for call in app_ctx.runner.calls if call.argv[:3] == ("kubectl", "patch", "backstage")
+    )
+    payload = json.loads(patch.argv[-1])
+    assert payload["spec"]["deployment"]["patch"]["spec"]["strategy"] == {
+        "$patch": "replace",
+        "type": "Recreate",
+    }
+    assert payload["spec"]["deployment"]["patch"]["spec"]["template"]["spec"]["hostAliases"] == [
         {"ip": "10.0.0.42", "hostnames": ["aap.apps.example.test"]}
     ]
 
