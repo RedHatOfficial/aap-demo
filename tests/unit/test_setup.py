@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,6 +45,12 @@ def _manager(
     repo = tmp_path / "repo"
     home.mkdir()
     repo.mkdir()
+    # Simulate the pipx venv the installer creates, so _write_python_shim finds it.
+    venv_python = (
+        home / ".local" / "share" / "pipx" / "venvs" / "aap-demo" / "Scripts" / "python.exe"
+    )
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text("", encoding="utf-8")
     (repo / "aap-demo.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     package_dir = repo / "src" / "aap_demo"
     package_dir.mkdir(parents=True)
@@ -101,8 +108,10 @@ def test_install_uses_pipx_for_aap_demo_and_registers_v1(tmp_path: Path) -> None
             "python.exe",
             "aap-demo==2.0.0rc3",
         ],
+        ["python.exe", "-m", "pipx", "environment", "--value", "PIPX_HOME"],
     ]
     assert (manager.bin_dir / "aap-demo-v1.cmd").is_file()
+    assert "-m aap_demo" in (manager.bin_dir / "aap-demo.cmd").read_text(encoding="utf-8")
     assert (manager.config_dir / "repo-path").read_text(encoding="utf-8") == str(manager.repo_root)
     assert (manager.config_dir / "local-bin-path-added").exists()
     expected_paths = [str(manager.bin_dir)]
@@ -160,7 +169,92 @@ def test_install_upgrades_existing_python_package_through_pipx(tmp_path: Path) -
         ["C:/pipx.exe", "environment", "--value", "PIPX_BIN_DIR"],
         ["C:/pipx.exe", "list", "--json"],
         ["C:/pipx.exe", "upgrade", "aap-demo==2.0.0rc3"],
+        ["C:/pipx.exe", "environment", "--value", "PIPX_HOME"],
     ]
+    # The upgrade re-created the unsigned launcher; the text shim replaces it.
+    assert not (manager.bin_dir / "aap-demo.exe").exists()
+    assert "-m aap_demo" in (manager.bin_dir / "aap-demo.cmd").read_text(encoding="utf-8")
+
+
+def test_python_shim_targets_the_pipx_reported_venv_python(tmp_path: Path) -> None:
+    pipx_home = tmp_path / "custom pipx home"
+    venv_python = pipx_home / "venvs" / "aap-demo" / "Scripts" / "python.exe"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.write_text("", encoding="utf-8")
+
+    def run(argv, **_kwargs):
+        output = ""
+        if argv[-3:] == ["environment", "--value", "PIPX_HOME"]:
+            output = str(pipx_home)
+        return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+    manager = _manager(
+        tmp_path,
+        run=run,
+        which=lambda name: {
+            "crc": "C:/crc.exe",
+            "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
+            "pipx": "C:/pipx.exe",
+        }.get(name),
+    )
+    # A stale default-location venv must not win over the reported PIPX_HOME.
+    manager.bin_dir.mkdir(parents=True, exist_ok=True)
+    (manager.bin_dir / "aap-demo.exe").write_text("pipx shim", encoding="utf-8")
+
+    manager.install()
+
+    cmd_shim = (manager.bin_dir / "aap-demo.cmd").read_text(encoding="utf-8")
+    sh_shim = (manager.bin_dir / "aap-demo").read_text(encoding="utf-8")
+    assert f'"{venv_python}" -m aap_demo %*' in cmd_shim
+    assert f'exec "{venv_python.as_posix()}" -m aap_demo "$@"' in sh_shim
+    assert "\r" not in sh_shim
+    assert not (manager.bin_dir / "aap-demo.exe").exists()
+
+
+def test_python_shim_falls_back_to_default_pipx_homes(tmp_path: Path) -> None:
+    def run(argv, **_kwargs):
+        if argv[-3:] == ["environment", "--value", "PIPX_HOME"]:
+            return SimpleNamespace(returncode=1, stdout="", stderr="pipx is broken")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    manager = _manager(
+        tmp_path,
+        run=run,
+        which=lambda name: {
+            "crc": "C:/crc.exe",
+            "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
+            "pipx": "C:/pipx.exe",
+        }.get(name),
+    )
+
+    manager.install()
+
+    # The _manager helper simulates the venv under ~/.local/share/pipx.
+    fallback = (
+        manager.home / ".local" / "share" / "pipx" / "venvs" / "aap-demo" / "Scripts" / "python.exe"
+    )
+    cmd_shim = (manager.bin_dir / "aap-demo.cmd").read_text(encoding="utf-8")
+    assert f'"{fallback}" -m aap_demo %*' in cmd_shim
+
+
+def test_install_fails_when_no_pipx_venv_exists(tmp_path: Path) -> None:
+    setup = pytest.importorskip("aap_demo.setup")
+    manager = _manager(
+        tmp_path,
+        run=lambda argv, **_kwargs: SimpleNamespace(returncode=0, stdout="", stderr=""),
+        which=lambda name: {
+            "crc": "C:/crc.exe",
+            "oc": "C:/oc.exe",
+            "kubectl": "C:/kubectl.exe",
+            "pipx": "C:/pipx.exe",
+        }.get(name),
+    )
+    shutil.rmtree(manager.home / ".local" / "share" / "pipx")
+
+    with pytest.raises(setup.SetupError, match="pipx aap-demo environment"):
+        manager.install()
 
 
 def test_suffixed_pipx_environment_is_not_the_managed_cli(tmp_path: Path) -> None:
@@ -209,7 +303,7 @@ def test_install_refreshes_path_after_winget_installs_oc(tmp_path: Path) -> None
 
     assert state["refreshed"]
     assert calls[0][0:2] == ["C:/winget.exe", "install"]
-    assert calls[-1] == [
+    assert calls[-2] == [
         "python.exe",
         "-m",
         "pipx",
@@ -305,7 +399,7 @@ def test_uninstall_preserves_pull_secret_and_removes_only_owned_path(tmp_path: P
     pull_secret = manager.config_dir / "pull-secret.txt"
     pull_secret.write_text("preserve", encoding="utf-8")
     (manager.config_dir / "local-bin-path-added").write_text("added", encoding="ascii")
-    for name in ("aap-demo.exe", "aap-demo-v1.cmd", "aap-demo.ps1", "aap-demo.cmd"):
+    for name in ("aap-demo.exe", "aap-demo-v1.cmd", "aap-demo.ps1", "aap-demo.cmd", "aap-demo"):
         (manager.bin_dir / name).write_text("launcher", encoding="utf-8")
 
     manager.uninstall()
@@ -318,6 +412,8 @@ def test_uninstall_preserves_pull_secret_and_removes_only_owned_path(tmp_path: P
     assert user_paths == ["C:\\Existing"]
     assert pull_secret.read_text(encoding="utf-8") == "preserve"
     assert not (manager.bin_dir / "aap-demo-v1.cmd").exists()
+    assert not (manager.bin_dir / "aap-demo.cmd").exists()
+    assert not (manager.bin_dir / "aap-demo").exists()
     assert not (manager.config_dir / "local-bin-path-added").exists()
 
 
@@ -411,7 +507,7 @@ def test_rollback_installs_v1_default_before_uninstalling_python(tmp_path: Path)
         if argv[-2:] == ["uninstall", "aap-demo"]:
             default = (manager.bin_dir / "aap-demo.cmd").read_text(encoding="ascii")
             assert 'call "%~dp0aap-demo-v1.cmd" %*' in default
-            (manager.bin_dir / "aap-demo.exe").unlink()
+            (manager.bin_dir / "aap-demo.exe").unlink(missing_ok=True)
         return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
     manager = _manager(
@@ -425,6 +521,7 @@ def test_rollback_installs_v1_default_before_uninstalling_python(tmp_path: Path)
     manager.pipx_owned_marker.write_text("aap-demo", encoding="ascii")
     (manager.config_dir / "repo-path").write_text(str(manager.repo_root), encoding="utf-8")
     (manager.bin_dir / "aap-demo.exe").write_text("pipx shim", encoding="utf-8")
+    (manager.bin_dir / "aap-demo").write_text("#!/bin/sh\n", encoding="utf-8")
 
     manager.rollback_to_v1()
 
@@ -436,6 +533,8 @@ def test_rollback_installs_v1_default_before_uninstalling_python(tmp_path: Path)
     assert (manager.bin_dir / "aap-demo-v1.cmd").is_file()
     assert (manager.bin_dir / "aap-demo.cmd").is_file()
     assert not (manager.bin_dir / "aap-demo.exe").exists()
+    # The Python text shims must not survive the rollback to the v1 default.
+    assert not (manager.bin_dir / "aap-demo").exists()
 
 
 def test_install_uses_pipx_reported_bin_directory(tmp_path: Path) -> None:

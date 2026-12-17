@@ -61,7 +61,11 @@ aap-demo-v1 --help
 The PowerShell script only locates or bootstraps Python and starts the Python
 setup module. Python setup installs `aap-demo` from PyPI through pipx, installs
 `oc` with winget when it is missing, and registers the legacy Bash checkout as
-`aap-demo-v1` in `%USERPROFILE%\.local\bin`. If a previous install left a stale
+`aap-demo-v1` in `%USERPROFILE%\.local\bin`. The default `aap-demo` command is
+a text shim that runs `python -m aap_demo` from the pipx environment; the
+installer removes the unsigned `aap-demo.exe` launcher pipx generates, so the
+command also works under Windows App Control policies that block unsigned
+application launchers. If a previous install left a stale
 PowerShell wrapper, rerun the installer with:
 
 ```powershell
@@ -354,7 +358,7 @@ Then run commands with `pwsh` instead of `powershell`.
 ## How it works
 
 ```
-aap-demo (pipx Python console script in ~/.local/bin)
+aap-demo (text shim in ~/.local/bin → pipx venv python -m aap_demo)
   └── Python v2 CLI
         ├── Python command and lifecycle handlers
         └── selected addon installers → bundled Bash scripts via Git for Windows
@@ -374,6 +378,10 @@ Or manually:
 ```powershell
 pipx upgrade aap-demo
 ```
+
+A manual `pipx upgrade` re-creates the unsigned `aap-demo.exe` launcher.
+Rerun `.\powershell\install.ps1` afterwards to put the text shim back in
+charge, or the `.exe` may be blocked again by App Control policies.
 
 Re-run `.\powershell\install.ps1` if the installer changed or you moved the
 repository used by `aap-demo-v1`.

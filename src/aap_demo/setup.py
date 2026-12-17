@@ -74,7 +74,12 @@ class SetupManager:
 
     @property
     def python_shim(self) -> Path:
+        """The pipx-generated launcher; kept only to detect old installs."""
         return self.bin_dir / "aap-demo.exe"
+
+    def _python_cli_installed(self) -> bool:
+        """True when this installer owns a Python CLI (marker or old .exe launcher)."""
+        return self.pipx_owned_marker.is_file() or self.python_shim.exists()
 
     def install(self) -> None:
         """Install ``aap-demo`` through pipx and preserve the Bash v1 fallback."""
@@ -108,6 +113,7 @@ class SetupManager:
         self._write_repo_marker()
         self._remove_python_wrappers()
         self._write_v1_shim()
+        self._write_python_shim()
         self._ensure_launcher_path()
         self._report_optional_tools()
         self._report_pull_secret()
@@ -137,7 +143,7 @@ class SetupManager:
         try:
             self._refresh_pipx_bin_dir()
         except SetupError:
-            if not self.python_shim.exists():
+            if not self._python_cli_installed():
                 raise
         self.bin_dir.mkdir(parents=True, exist_ok=True)
         self._write_v1_shim()
@@ -288,7 +294,7 @@ class SetupManager:
             try:
                 self._refresh_pipx_bin_dir()
             except SetupError:
-                if not self.python_shim.exists():
+                if not self._python_cli_installed():
                     return
                 raise
         if not self._pipx_has_aap_demo():
@@ -442,9 +448,62 @@ class SetupManager:
                 return str(path.resolve())
         return None
 
+    def _pipx_venv_python(self) -> Optional[Path]:
+        """Return the Python executable of the pipx aap-demo environment."""
+        homes: List[Path] = []
+        try:
+            result = self._run(
+                [*self._pipx(), "environment", "--value", "PIPX_HOME"],
+                show_output=False,
+            )
+            value = (result.stdout or "").strip()
+            if value:
+                homes.append(Path(os.path.expandvars(value)).expanduser())
+        except SetupError:
+            pass
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            homes.append(Path(local_app_data) / "pipx")
+        homes.append(self.home / ".local" / "share" / "pipx")
+        for base in homes:
+            python = base / "venvs" / PACKAGE / "Scripts" / "python.exe"
+            if python.is_file():
+                return python
+        return None
+
+    def _write_python_shim(self) -> None:
+        """Make the default ``aap-demo`` command a text shim for the pipx module.
+
+        The unsigned ``aap-demo.exe`` pipx generates can be blocked by Windows
+        App Control policies before Python starts, so the default command runs
+        ``python -m aap_demo`` from the pipx environment through text shims
+        (``aap-demo.cmd`` for cmd/PowerShell, the extension-less ``aap-demo``
+        for Git Bash) and the generated launcher is removed.
+        """
+        python = self._pipx_venv_python()
+        if python is None:
+            raise SetupError("Could not find the pipx aap-demo environment; re-run the installer")
+        self.bin_dir.mkdir(parents=True, exist_ok=True)
+        (self.bin_dir / "aap-demo.cmd").write_text(
+            f'@echo off\r\n"{python}" -m aap_demo %*\r\nexit /b %ERRORLEVEL%\r\n',
+            encoding="utf-8",
+        )
+        # Git Bash needs LF line endings; write through open(newline="\n")
+        # because Path.write_text would translate to CRLF on Windows.
+        with (self.bin_dir / "aap-demo").open("w", encoding="utf-8", newline="\n") as shim:
+            shim.write(f'#!/bin/sh\nexec "{python.as_posix()}" -m aap_demo "$@"\n')
+        for name in ("aap-demo.exe", "aap-demo.exe.manifest"):
+            (self.bin_dir / name).unlink(missing_ok=True)
+
     def _remove_python_wrappers(self) -> None:
         for directory in self._launcher_dirs():
-            for name in ("aap-demo.ps1", "aap-demo.cmd"):
+            for name in (
+                "aap-demo.ps1",
+                "aap-demo.cmd",
+                "aap-demo.exe",
+                "aap-demo.exe.manifest",
+                "aap-demo",
+            ):
                 (directory / name).unlink(missing_ok=True)
 
     def _launcher_dirs(self) -> List[Path]:
