@@ -304,7 +304,9 @@ def prepare(
     if not reaches(ctx, base_url, ctx.namespace):
         raise unreachable(ctx, base_url, platform=platform)
     ctx.console.success(f"The cluster reaches Ollama at {api_root(base_url)}")
-    model = choose_model(ctx, models(api, get), read=read, can_ask=prompts.can_ask(ctx.env))
+    model = choose_model(
+        ctx, models(api, get), read=read, can_ask=not ctx.quiet and prompts.can_ask(ctx.env)
+    )
     if model != _saved(ctx):
         save_options_for(ctx, "ao", {**options_for(ctx, "ao"), MODEL_OPTION: model})
     ctx.console.success(f"Ollama model for AO: {model}")

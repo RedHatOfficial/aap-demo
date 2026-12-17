@@ -1,6 +1,8 @@
 # Product Demos
 
-Installs [Ansible Product Demos](https://github.com/ansible/product-demos) domains in one command.
+Install Ansible Product Demos with native Python. Use a running, licensed AAP deployment and
+`kubectl` with access to the cluster.
+See the [upstream collection](https://github.com/ansible/product-demos) for the available demos.
 
 ## Usage
 
@@ -8,7 +10,7 @@ Installs [Ansible Product Demos](https://github.com/ansible/product-demos) domai
 aap-demo enable product-demos
 ```
 
-This runs `product-demos-base` and then installs five domains via dedicated AAP job templates:
+The command installs the base resources, then launches dedicated AAP job templates for five domains by default.
 
 - `APD | Install Linux Demos`
 - `APD | Install Windows Demos`
@@ -17,6 +19,20 @@ This runs `product-demos-base` and then installs five domains via dedicated AAP 
 - `APD | Install OpenShift Demos`
 
 Each template runs `setup_demo.yml` for one domain so you can see per-domain job history and failures in the UI.
+
+### External requests
+
+The upstream Product Demos playbooks currently make two automatic outbound POST requests during setup
+and job execution:
+
+- `setup_demo.yml` posts the selected demo and `AWX_HOST` to a Google Form. Connectivity errors are
+  ignored by the playbook, so they do not fail the demo setup job.
+- The upstream `Telemetry` notification posts AAP job events to a shared Google Apps Script webhook.
+  It is attached to several Product Demos templates by the upstream configuration.
+
+These requests run from AAP job pods; the native add-on does not currently expose a telemetry opt-out
+because the upstream telemetry setting is not consumed by this revision. Use a reviewed Product Demos
+fork or restrict outbound access if these requests are not appropriate for your environment.
 
 For Fleet workflows, enable the Fleet addon and ensure it has a ready Kubernetes-native pod and its
 AAP inventory and machine credential. If no suitable Fleet host exists, the Python command warns and
@@ -59,11 +75,10 @@ The test requires the service to be inactive before it starts. It launches the w
 the service job completed successfully, and verifies that the pod service changed to active. Wait for
 the temporary service to expire before repeating the test.
 
-**Satellite is not included by default** — it requires a real Satellite server and causes the domain
-install job to fail when placeholders are used. Install it separately when ready (see below).
+Satellite is opt-in and requires a reachable Satellite server for its setup jobs.
 
-Deploy automatically removes legacy `APD | Install Domain Demo` templates and duplicate
-`Ansible Product Demos` projects in the Default org (setup jobs sometimes recreate them).
+The base install removes legacy `APD | Install Domain Demo` templates and duplicate
+`Ansible Product Demos` projects in the Default organization.
 
 ## Customization
 
@@ -115,7 +130,7 @@ Full Satellite configuration steps: [`../product-demo-satellite/README.md`](../p
 
 ## Individual domains
 
-To install one domain only, use the matching addon instead:
+All six domains have their own native Python add-ons. To install one domain, run its command directly.
 
 ```bash
 aap-demo enable product-demo-linux

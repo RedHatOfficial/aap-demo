@@ -14,17 +14,20 @@ Job templates for cloud automation scenarios:
 
 ## Usage
 
+This native Python add-on can be enabled on its own. It also runs by default when you enable
+[Product Demos](../product-demos/README.md).
+
 ```bash
 # Install Cloud demos (also installs base if needed)
 aap-demo enable product-demo-cloud
 
-# Remove Cloud demos
+# Disable the Cloud add-on
 aap-demo disable product-demo-cloud
 ```
 
 ## Prerequisites
 
-- AAP deployed via `aap-demo deploy`
+- A licensed AAP deployment and `kubectl` with access to the cluster
 - Product demos base addon (automatically installed)
 - AWS account credentials
 

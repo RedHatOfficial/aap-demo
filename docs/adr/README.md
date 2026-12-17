@@ -100,6 +100,7 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [053](053-addon-command-catalog.md) | Add-on Command Catalog | Proposed |
 | [054](054-v1-bash-feature-freeze.md) | v1 Bash Addon Feature Freeze | Proposed |
 | [055](055-macos-crc-startup.md) | Keep CRC Running After a Noninteractive macOS Launch | Proposed |
+| [056](056-product-demos-native-python.md) | Product Demos on the Native Python CLI | Proposed |
 
 ## Creating a New ADR
 

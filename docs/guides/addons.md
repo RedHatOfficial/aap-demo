@@ -107,27 +107,38 @@ Packages that set file capabilities, such as `httpd`, do not install on these ma
 
 ## Product demos
 
-`aap-demo enable product-demos` installs the Ansible product demos into the AAP you already deployed.
-The command needs `bash`, `curl`, and `jq`. On a Mac, `brew install jq` supplies jq when it is missing.
+`aap-demo enable product-demos` uses native Python to install Ansible Product Demos into a running,
+licensed AAP deployment. It uses `kubectl` for cluster access.
 
-The install clones the demo repository, syncs a project in AAP, and launches one job per domain:
-Linux, Windows, network, cloud, and OpenShift. That can take a while. Satellite stays out of this set
-until you ask for it:
+The command syncs the demo project in AAP and launches jobs for five domains by default.
+It installs Linux, Windows, Network, Cloud, and OpenShift. Enable Satellite separately when you
+have a reachable Satellite server.
 
 ```bash
 aap-demo enable product-demo-satellite
 ```
 
-A smaller set:
+Use `PRODUCT_DEMOS_DOMAINS` to choose a subset or opt in to Satellite.
 
 ```bash
 PRODUCT_DEMOS_DOMAINS="linux cloud" aap-demo enable product-demos
 ```
 
-One domain uses the same installer under its own name, for example `aap-demo enable product-demo-linux`.
+All six domains also have native Python commands of their own, such as
+`aap-demo enable product-demo-linux`. Run `aap-demo addon list` to find every domain command.
 
 `aap-demo disable product-demos` drops the addon from this computer's settings. The job templates stay
 in AAP until you delete them in the UI.
+
+The CLI checks each base and domain job up to 160 times, three seconds apart. On a slow cluster,
+increase `APD_JOB_WAIT_ATTEMPTS` or set `APD_JOB_WAIT_DELAY` in seconds. A timeout stops local
+monitoring. Check the job link before retrying because Controller may still be running the job.
+
+For OpenShift demos, the CLI first checks `OPENSHIFT_BEARER_TOKEN` and then the active
+`kubectl` context for a token. If neither supplies one, the CLI requests an eight-hour token
+for the demo service account, which has cluster administrator access. Re-enable
+`product-demos-base` to refresh a generated token before a later session. Disabling the add-on
+leaves the account and binding in place. Previously issued tokens keep their original expiry.
 
 The cluster still wants about 8 processors and 24 GB of memory. Demo jobs add work on top of AAP.
 

@@ -1,6 +1,6 @@
 # Product Demos Base Addon
 
-This addon installs the foundation for Ansible Product Demos (APD) in your AAP environment.
+This native Python add-on installs the foundation for Ansible Product Demos (APD) in your AAP environment.
 
 ## What it Creates
 
@@ -24,7 +24,7 @@ This addon installs the foundation for Ansible Product Demos (APD) in your AAP e
 
 ### Installation
 
-Install all demo domains at once:
+Install the five default domains together, with Satellite available as an opt-in.
 
 ```bash
 aap-demo enable product-demos   # base + linux, windows, network, cloud, openshift (Satellite opt-in)
@@ -44,24 +44,18 @@ aap-demo enable product-demo-linux
 
 ### Requirements
 
-The addon will automatically install `ansible-navigator` if it's not already present. It requires either:
-
-- `pipx` (recommended for isolated installation), or
-- `pip3` (for user-level installation)
-
-Network access is required to:
-
-- Clone the product-demos repository
-- Pull the APD execution environment image from quay.io
+Use a running, licensed AAP deployment and `kubectl` with access to the cluster. AAP needs
+network access to sync the Product Demos repository and pull the execution environment image
+from quay.io.
 
 ### Configuration
 
 After installation, you'll need to configure some credentials in the AAP UI:
 
-1. **Galaxy/Automation Hub Tokens** (optional when `~/.aap-demo/galaxy-token` exists):
-   - Place your offline token at `~/.aap-demo/galaxy-token`, then enable product-demos
-     (Galaxy credentials are wired automatically after the APD install job completes)
-   - Or update "Automation Hub Certified Content" and "Automation Hub Validated Content" manually in the AAP UI
+1. **Galaxy/Automation Hub Tokens** (optional)
+   - Set `GALAXY_TOKEN_FILE` to an existing offline token file or use the `galaxy-token` entry
+     in the aap-demo credential store. The installer updates these credentials after the APD install job completes.
+   - You can also update "Automation Hub Certified Content" and "Automation Hub Validated Content" in the AAP UI.
 
 2. **Machine Credential** (for connecting to managed nodes):
    - Update "APD Machine Credential"
@@ -69,10 +63,8 @@ After installation, you'll need to configure some credentials in the AAP UI:
 
 3. **Cloud Credentials** (optional, for cloud demos):
    - Update "AWS" credential with your AWS access keys
-   - **OpenShift Credential** is auto-configured for local MicroShift when product demos are
-     installed (`aap-demo enable product-demo-openshift` or after `aap-demo deploy`)
-   - **AAP Credential** is auto-configured to the in-cluster gateway when wiring runs
-   - **Automation Hub** credentials are updated when `~/.aap-demo/galaxy-token` exists
+   - **OpenShift Credential** is auto-configured for local MicroShift when Product Demos wiring runs.
+   - **AAP Credential** is auto-configured to the in-cluster gateway when wiring runs.
 
 ### Custom Repository
 
@@ -86,16 +78,18 @@ PRODUCT_DEMOS_BRANCH=custom \
 
 ### Removal
 
-To remove the base addon, first disable all domain-specific addons:
+Before disabling the base, disable the aggregate and any domains you enabled individually.
 
 ```bash
+aap-demo disable product-demos
 aap-demo disable product-demo-linux
 aap-demo disable product-demo-windows
 # ... disable all enabled domains
 aap-demo disable product-demos-base
 ```
 
-Note: The addon tracks enabled domains and will prevent removal if any are still active.
+The command removes each add-on from local settings. Follow the command's guidance in the AAP UI
+to remove the APD resources.
 
 ## Architecture
 
@@ -116,8 +110,8 @@ the APD org project is managed by APD dispatch for demo content.
 **Ephemeral patch:** The `install-apd.yml` patch is written directly into the synced project
 directory on the controller task pod. The bootstrap project uses AAP's `scm_clean` setting,
 so every subsequent sync removes the previous overlay before fetching upstream content; the
-deploy then reapplies the patch. If a sync fails, the command prints the AAP project-update
-details and the last 40 lines of its output. Re-run `aap-demo enable product-demos-base` to
+installer then reapplies the patch. If a sync fails, the command reports the status and links to
+the relevant project or project update record. Re-run `aap-demo enable product-demos-base` to
 re-sync, re-patch, and reinstall.
 
 Upstream `install-apd.yml` queries `/api/gateway/v1/ping/` to set `_aap_version` for generic
@@ -128,20 +122,16 @@ extra_vars alone is not sufficient — the patched playbook file is required.
 See [`patches/install-apd.yml`](patches/install-apd.yml) for the upstream PR candidate that adds
 `when: _aap_version is not defined` to the ping task.
 
-Domain-specific addons (`product-demo-linux`, etc.) launch the same per-domain AAP job
-templates — they do **not** run `setup_demo.yml` locally. The Product Demos EE provides
-`infra.aap_configuration` inside the cluster.
+All six domain add-ons use native Python to launch their AAP job templates. The Product Demos
+execution environment provides `infra.aap_configuration` when AAP runs `setup_demo.yml`.
 
 ## Troubleshooting
 
-### jq parse error while enabling product-demos
+### AAP Controller API is still starting
 
-On a fresh deploy the controller API can still be coming up after pods look healthy. The addon used
-to pipe that non-JSON body (`OK` or HTML) into `jq`, which failed with
-`parse error: Invalid numeric literal`.
-
-Enable now waits for `/api/controller/v2/organizations/` to return JSON (override with
-`APD_API_WAIT_ATTEMPTS` / `APD_API_WAIT_DELAY`). If the wait still times out:
+On a fresh deployment, the Controller API may still be starting even after the pods look healthy.
+The installer waits for the API to return the Default organization. Adjust the wait with
+`APD_API_WAIT_ATTEMPTS` and `APD_API_WAIT_DELAY`. If the wait times out, check the deployment.
 
 ```bash
 aap-demo status
@@ -154,7 +144,7 @@ Wait until AAP finishes reconciling, then re-run `aap-demo enable product-demos`
 
 The addon explicitly starts an SCM update for the bootstrap project, then waits
 up to five minutes for AAP to report `successful`. If the sync fails, the
-command prints AAP's project status and job explanation. Check that the
+command reports the status and links to the relevant AAP record. Check that the
 controller can reach the configured repository and that the branch exists.
 
 For slower or constrained environments, adjust the polling window:
@@ -175,17 +165,15 @@ Then re-run:
 aap-demo enable product-demos
 ```
 
-Bootstrap resources created before the license check can be reused; the retry launches the install
-job once the subscription is valid.
+After the subscription check passes, the installer can reuse bootstrap resources from previous runs.
 
 ### Job template creation fails (`Playbook not found for project`)
 
 AAP 2.7 validates job template playbooks against the project's SCM playbook index
-(`playbook_files`), not just files on the controller task pod. `install-apd-aap-demo.yml` is an
-aap-demo overlay and is not in upstream `ansible/product-demos`; the deploy script registers it
-in the project catalog after copying it onto the task pod.
+(`playbook_files`). The installer copies the aap-demo overlay `install-apd-aap-demo.yml` onto
+the controller task pod, then registers it in the project catalog.
 
-If you see this error on an older deploy script, re-run on the latest branch:
+Rerun the base install to apply and register the overlay.
 
 ```bash
 aap-demo enable product-demos-base
@@ -203,9 +191,8 @@ If a job fails pinging `https://…nip.io/api/gateway/v1/ping/` from inside a jo
 bootstrap project is still using upstream `install-apd.yml` (no skip) or the job template
 playbook is not `install-apd-aap-demo.yml`.
 
-The deploy script overlays `install-apd-aap-demo.yml` on the **controller task pod** and
-launches with `_aap_version: "2.7"` in extra vars. It aborts before launching if the overlay
-cannot be applied.
+The installer applies `install-apd-aap-demo.yml` on the **controller task pod** before it
+launches the job with `_aap_version: "2.7"` in extra vars.
 
 If an install job still hits this task:
 
@@ -216,21 +203,6 @@ If an install job still hits this task:
 3. Confirm installer credential **APD Installer - AAP Admin** uses `http://` route hostname on
    CRC/MicroShift (`…nip.io`), not `https://`.
 
-### ansible-navigator installation fails
-
-If automatic installation fails, install manually:
-
-```bash
-# Using pipx (recommended)
-pipx install ansible-navigator
-
-# Or using pip3
-pip3 install --user ansible-navigator
-
-# Add to PATH if needed (pip3 user install)
-export PATH="$HOME/.local/bin:$PATH"
-```
-
 ### Cannot clone repository
 
 - Check network connectivity
@@ -239,14 +211,12 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ### Image pull failures
 
-The APD execution environment (`quay.io/ansible-product-demos/apd-ee-27:latest`) is public, but ensure:
-
-- Podman or Docker is running
-- Network access to quay.io is available
+Check that your cluster can reach the public APD execution environment image at
+`quay.io/ansible-product-demos/apd-ee-27:latest`.
 
 ### Playbook execution fails
 
-- Check the ansible-navigator output for specific errors
+- Open the failed job in AAP and inspect its output
 - Verify AAP is fully deployed and accessible
 - Check AAP admin credentials are correct
 
@@ -255,8 +225,8 @@ The APD execution environment (`quay.io/ansible-product-demos/apd-ee-27:latest`)
 If `setup_demo.yml` fails with `projects/?name=Ansible+Product+Demos returned 2 items,
 expected 1`, the Default org has a stray project with the same name as the APD org project.
 
-Re-run `aap-demo enable product-demos` (or a single domain template) — deploy removes duplicate
-Default org projects after each domain job. The bootstrap SCM project is named
+Rerun `aap-demo enable product-demos` or a single domain add-on. The base setup removes duplicate
+projects in the Default organization. The bootstrap SCM project is named
 **APD Bootstrap Project** to avoid colliding with the APD org project.
 
 ### Satellite domain fails after bulk install
@@ -282,4 +252,3 @@ Domain-specific addons that depend on this base:
 
 - [Ansible Product Demos Repository](https://github.com/ansible/product-demos)
 - [APD Documentation](https://ansible.github.io/product-demos/)
-- [ansible-navigator Documentation](https://ansible.readthedocs.io/projects/navigator/)

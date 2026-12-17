@@ -52,7 +52,7 @@ class AoAddon:
         fleet_host = str(
             getattr(args, "fleet_host", "") or ctx.env.get("AAP_DEMO_FLEET_HOST") or ""
         )
-        pull_secret = deps.prepare(ctx)
+        pull_secret = deps.prepare(ctx, configure_claude=getattr(args, "configure_claude", True))
         force = bool(ctx.force)
         if force:
             postgres.validate_storage_size(postgres.requested_storage_size(ctx))

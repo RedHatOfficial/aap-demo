@@ -14,17 +14,20 @@ Job templates for OpenShift automation scenarios:
 
 ## Usage
 
+This native Python add-on can be enabled on its own. It also runs by default when you enable
+[Product Demos](../product-demos/README.md).
+
 ```bash
 # Install OpenShift demos (also installs base if needed)
 aap-demo enable product-demo-openshift
 
-# Remove OpenShift demos
+# Disable the OpenShift add-on
 aap-demo disable product-demo-openshift
 ```
 
 ## Prerequisites
 
-- AAP deployed via `aap-demo deploy`
+- A licensed AAP deployment and `kubectl` with access to the cluster
 - Product demos base addon (automatically installed)
 - OpenShift or Kubernetes cluster to manage
 
@@ -35,7 +38,7 @@ automatically when product demos are enabled (`aap-demo enable product-demo-open
 or `aap-demo enable product-demos`; wiring runs automatically after install):
 
 - **API host**: `https://kubernetes.default.svc:443` (in-cluster endpoint for job pods)
-- **Bearer token**: from your active `oc` session or kubeconfig
+- **Bearer token** from the configured override or active `kubectl` context, with a service account token as a fallback
 - **verify_ssl**: `false`
 
 Override discovery with environment variables when needed:
