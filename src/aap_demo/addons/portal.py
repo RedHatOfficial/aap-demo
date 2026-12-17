@@ -803,7 +803,20 @@ def _wait_for_rhdh_bundle(ctx: AppContext, state: Dict[str, Any], *, sleep: Slee
         entry = state["resources"][_resource_key("subscription", RHDH_SUBSCRIPTION, RHDH_NAMESPACE)]
         if not sub or _uid(sub) != entry["uid"]:
             raise AddonError("the RHDH Subscription changed during installation")
-        return bool(sub.get("status", {}).get("currentCSV"))
+        csv = kubectl.jsonpath(
+            ctx.runner,
+            "subscription",
+            RHDH_SUBSCRIPTION,
+            "-n",
+            RHDH_NAMESPACE,
+            path="{.status.installedCSV}",
+        )
+        if not csv:
+            return False
+        return (
+            kubectl.jsonpath(ctx.runner, "csv", csv, "-n", RHDH_NAMESPACE, path="{.status.phase}")
+            == "Succeeded"
+        )
 
     key = _resource_key("rolebinding", RHDH_UNPACK_BINDING, RHDH_NAMESPACE)
     try:

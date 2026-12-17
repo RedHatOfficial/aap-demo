@@ -731,15 +731,16 @@ def test_unsupported_operator_preflight_is_read_only(clean_cluster, monkeypatch)
 def test_olm_unpack_binding_removed_even_if_subscription_changes(app_ctx, monkeypatch, replaced):
     key = portal._resource_key("subscription", "rhdh", portal.RHDH_NAMESPACE)
     state = {"resources": {key: {"uid": "sub"}}}
-    sub = {"metadata": {"uid": "sub"}}
+    sub = {"metadata": {"uid": "sub"}, "status": {"currentCSV": "rhdh.v1"}}
     updated = {
         "metadata": {"uid": "other" if replaced else "sub"},
-        "status": {"currentCSV": "rhdh.v2"},
+        "status": {"currentCSV": "rhdh.v2", "installedCSV": "rhdh.v2"},
     }
     binding = {"metadata": {"uid": "binding"}}
     monkeypatch.setattr(
         portal.kube, "read_object", Mock(side_effect=[sub, None, None, updated, binding])
     )
+    monkeypatch.setattr(portal.kubectl, "jsonpath", Mock(side_effect=["", "rhdh.v2", "Succeeded"]))
     app_ctx.runner.ok("kubectl create", "binding").ok("kubectl delete rolebinding")
 
     def wait():
