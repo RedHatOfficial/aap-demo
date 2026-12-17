@@ -43,10 +43,14 @@ The add-on will:
   catalog remains pinned to RHDH 1.10 and `fast-1.10`; custom operator catalogs
   can select a compatible channel with `PORTAL_RHDH_CHANNEL` and an image with
   the existing `PORTAL_RHDH_*` overrides;
-- select `registry.redhat.io` for the built-in plugin bundle on both architectures.
-  The ARM/community profile therefore requires Red Hat registry pull credentials
-  in the AAP pull secret; `PORTAL_PLUGIN_REGISTRY` remains available for an
-  explicitly mirrored bundle;
+- configure the plugin bundle through the operator's native OCI bundle fields.
+  amd64 keeps the Red Hat registry default. The ARM profile uses the pinned,
+  public native bundle `quay.io/aapdemo/automation-portal-catalog` and its
+  digest below; `PORTAL_PLUGIN_OCI_IMAGE` and `PORTAL_PLUGIN_TAG` remain
+  available for replacing that temporary artifact. The add-on removes a stale
+  `quay.io` credential from the portal's copy of the existing AAP pull secret
+  when this exact public bundle is selected, while retaining Red Hat
+  credentials for entitled images;
 - use the public route `automation-portal.<apps-domain>` and configure the AAP
   OAuth callback for that exact host;
 - fetch the live OpenShift ingress CA when SSL verification is enabled and
@@ -143,21 +147,29 @@ PORTAL_RHDH_CHANNEL=fast-2.1
 PORTAL_RHDH_REGISTRY=quay.io
 PORTAL_RHDH_REPOSITORY=rhdh-community/rhdh
 PORTAL_RHDH_TAG=next-2.1-arm64
+PORTAL_PLUGIN_OCI_IMAGE=quay.io/aapdemo/automation-portal-catalog
+PORTAL_PLUGIN_TAG=sha256:930fa5c791cf0ac4100ff6b0d86e751838f81b34ef5d3084890f9ea89d289e34
 PORTAL_PLUGIN_REGISTRY=registry.redhat.io
 PORTAL_PLUGIN_CATALOG_INDEX_IMAGE=quay.io/rhdh/plugin-catalog-index:2.1
 ```
 
+The ARM bundle was built from the upstream `ansible/ansible-backstage-plugins`
+source and published to the existing public Quay repository as a temporary
+compatibility artifact. It uses the operator's `schema-1`/`package-name-v1`
+release inventory and contains 18 plugin artifacts with their embedded package
+dependencies materialized. No new pull secret is required.
+
 ## Validation
 
 The ARM profile has been exercised on MicroShift with the custom catalog and
-the RHDH operator CSV reaching `Succeeded`. The community RHDH runtime and
-temporary operator catalog are fetched from Quay, while the AAP plugin bundle
-is requested from `registry.redhat.io` using the cluster pull secret.
+the RHDH operator CSV reaching `Succeeded`. The community RHDH runtime,
+temporary operator catalog, and public plugin bundle are fetched from Quay;
+the existing AAP pull secret remains available for Red Hat-entitled images.
 
-The latest live reconciliation reached the Red Hat registry but returned HTTP
-403 for the AAP plugin bundle. Browser sign-in remains blocked until the pull
-secret has Red Hat entitlement for that bundle; this is a credential/access
-condition, not a reason to use the Quay AAP namespace as the default source.
+The latest live reconciliation verified the native plugin preflight, generated
+the dynamic-plugin ConfigMap, reached `AllReady`, and served the Automation
+Portal route with HTTP 200. The OAuth sign-in/token-exchange path still needs a
+separate browser check.
 
 This is a temporary ARM test profile. When an upstream ARM-capable
 Automation Portal/RHDH operator combination supports the community runtime,
@@ -183,6 +195,8 @@ upstream operator channel.
 
 - The operator and RHDH image must be available and compatible for each target
   architecture.
+- The ARM plugin bundle is a temporary public Quay artifact pinned by digest;
+  rotate it when an upstream ARM-compatible bundle is available.
 - Existing Kubernetes resources and AAP OAuth objects without the v2 ownership
   record are refused rather than adopted or deleted; an operator upgrade may
   leave its cluster-scoped CRDs and roles for later reuse.
@@ -214,6 +228,12 @@ feature-frozen by ADR-054.
 
 Rejected. It would duplicate operator reconciliation and bypass the supported
 Automation Portal custom resource.
+
+### Use the entitlement-gated Red Hat plugin image on ARM
+
+Rejected for the current profile. The tested entitlement did not provide a
+usable ARM-compatible native bundle, while the public pinned OCI bundle passed
+the operator's package-layout validation.
 
 ## References
 

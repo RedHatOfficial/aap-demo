@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from unittest.mock import Mock
 
@@ -72,6 +73,43 @@ def test_portal_document_uses_the_explicit_plugin_catalog_index_image(app_ctx) -
     assert (
         document["spec"]["plugins"]["catalogIndexImage"] == "quay.io/rhdh/plugin-catalog-index:2.1"
     )
+
+
+def test_portal_document_uses_the_pinned_public_arm_plugin_bundle(app_ctx) -> None:
+    app_ctx.env = {"PORTAL_ARCH": "arm64"}
+
+    document = portal._portal_document(
+        app_ctx,
+        namespace="automation-portal",
+        route_host="automation-portal.apps.example.test",
+        check_ssl=True,
+    )
+
+    assert document["spec"]["plugins"]["ociPluginImage"] == portal.ARM_PLUGIN_IMAGE
+    assert document["spec"]["plugins"]["tag"] == portal.ARM_PLUGIN_TAG
+
+
+def test_registry_auth_omits_stale_quay_credentials_for_public_arm_bundle(
+    app_ctx, monkeypatch
+) -> None:
+    app_ctx.env = {"PORTAL_ARCH": "arm64"}
+    payload = {
+        "auths": {
+            "quay.io": {"auth": "stale"},
+            "registry.redhat.io": {"auth": "entitled"},
+        }
+    }
+    encoded = base64.b64encode(json.dumps(payload).encode()).decode()
+    monkeypatch.setattr(
+        portal.kube,
+        "read_object",
+        lambda *_args, **_kwargs: {"data": {".dockerconfigjson": encoded}},
+    )
+
+    auth = json.loads(portal._registry_auth(app_ctx, "aap-operator"))
+
+    assert "quay.io" not in auth["auths"]
+    assert auth["auths"]["registry.redhat.io"] == {"auth": "entitled"}
 
 
 def test_portal_uses_the_rhdh_channel_compatible_with_automation_portal(app_ctx) -> None:

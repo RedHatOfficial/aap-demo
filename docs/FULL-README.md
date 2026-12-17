@@ -200,8 +200,11 @@ aap-demo disable portal
 aap-demo status portal       # Portal route URL
 ```
 
-**Requirements:** AAP deployed and `registry.redhat.io` pull credentials for the
-Portal operator and AAP plugin images.
+**Requirements:** AAP deployed with the existing cluster pull secret. amd64 uses
+the Red Hat Portal operator and plugin images; the ARM profile uses the pinned
+public plugin bundle and still needs any credentials required by the selected
+custom operator catalog. No additional pull secret is created for the public
+ARM bundle.
 
 **Profiles:** amd64 clusters use the stock Red Hat RHDH operator catalog and images;
 arm64 clusters (e.g. CRC on Apple Silicon) require the temporary community RHDH image

@@ -49,6 +49,8 @@ LEGACY_SCCS = ("anyuid", "privileged")
 DEFAULT_TIMEOUT = 600
 PORTAL_MIN_CPU_M = 1600
 PORTAL_ROLLOUT_CPU_M = 2850
+ARM_PLUGIN_IMAGE = "quay.io/aapdemo/automation-portal-catalog"
+ARM_PLUGIN_TAG = "sha256:930fa5c791cf0ac4100ff6b0d86e751838f81b34ef5d3084890f9ea89d289e34"
 
 Sleep = Callable[[float], None]
 
@@ -1287,9 +1289,17 @@ def _registry_auth(ctx: AppContext, namespace: str) -> str:
     if not encoded:
         return ""
     try:
-        return base64.b64decode(encoded).decode("utf-8")
+        auth = json.loads(base64.b64decode(encoded).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         raise AddonError("AAP registry pull secret is not valid JSON") from None
+    if not isinstance(auth, dict):
+        raise AddonError("AAP registry pull secret is not valid JSON")
+    if _plugin_bundle_image(ctx) == ARM_PLUGIN_IMAGE:
+        # shortcut: public temporary ARM bundle; remove Quay credentials until upstream replaces it
+        auths = auth.get("auths")
+        if isinstance(auths, dict):
+            auths.pop("quay.io", None)
+    return json.dumps(auth)
 
 
 def _github_auth_type(ctx: AppContext) -> str:
@@ -1373,6 +1383,14 @@ def _portal_document(
     catalog_index_image = str(ctx.env.get("PORTAL_PLUGIN_CATALOG_INDEX_IMAGE") or "").strip()
     if catalog_index_image:
         spec["plugins"]["catalogIndexImage"] = catalog_index_image
+    plugin_image = _plugin_bundle_image(ctx)
+    if plugin_image:
+        spec["plugins"]["ociPluginImage"] = plugin_image
+    plugin_tag = str(ctx.env.get("PORTAL_PLUGIN_TAG") or "").strip()
+    if not plugin_tag and plugin_image == ARM_PLUGIN_IMAGE:
+        plugin_tag = ARM_PLUGIN_TAG
+    if plugin_tag:
+        spec["plugins"]["tag"] = plugin_tag
     if _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
         host = str(ctx.env.get("PORTAL_GITHUB_HOST") or "github.com")
         auth_type = _github_auth_type(ctx)
@@ -1420,6 +1438,13 @@ def _cluster_arch(ctx: AppContext) -> str:
     if architecture in {"amd64", "x86_64"}:
         return "amd64"
     raise AddonError("unsupported cluster architecture", hint=architecture)
+
+
+def _plugin_bundle_image(ctx: AppContext) -> str:
+    configured = str(ctx.env.get("PORTAL_PLUGIN_OCI_IMAGE") or "").strip()
+    if configured:
+        return configured
+    return ARM_PLUGIN_IMAGE if _cluster_arch(ctx) == "arm64" else ""
 
 
 def _image_config(ctx: AppContext) -> Dict[str, str]:
