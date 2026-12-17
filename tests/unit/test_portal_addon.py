@@ -34,6 +34,7 @@ def test_portal_document_uses_the_arm_image_profile_and_product_route(app_ctx) -
     assert deployment["caCertificates"] == {
         "secretRef": "portal-ingress-ca"  # pragma: allowlist secret
     }
+    assert document["spec"]["plugins"]["registry"] == "quay.io/aap"
     assert document["spec"]["aap"]["checkSSL"] is True
 
 
@@ -52,6 +53,25 @@ def test_portal_document_uses_the_supported_rhdh_image_on_amd64(app_ctx) -> None
         "repository": "rhdh/rhdh-hub-rhel9",
         "tag": "1.10",
     }
+    assert document["spec"]["plugins"]["registry"] == "registry.redhat.io"
+
+
+def test_portal_document_uses_the_explicit_plugin_catalog_index_image(app_ctx) -> None:
+    app_ctx.env = {
+        "PORTAL_ARCH": "arm64",
+        "PORTAL_PLUGIN_CATALOG_INDEX_IMAGE": "quay.io/rhdh/plugin-catalog-index:2.1",
+    }
+
+    document = portal._portal_document(
+        app_ctx,
+        namespace="automation-portal",
+        route_host="automation-portal.apps.example.test",
+        check_ssl=True,
+    )
+
+    assert (
+        document["spec"]["plugins"]["catalogIndexImage"] == "quay.io/rhdh/plugin-catalog-index:2.1"
+    )
 
 
 def test_portal_uses_the_rhdh_channel_compatible_with_automation_portal(app_ctx) -> None:
@@ -74,6 +94,28 @@ def test_portal_uses_the_rhdh_channel_compatible_with_automation_portal(app_ctx)
     )
 
     assert portal._rhdh_channel(app_ctx, "aap-operator") == "fast-1.10"
+
+
+def test_portal_uses_an_explicit_rhdh_channel_override(app_ctx) -> None:
+    app_ctx.env = {
+        "PORTAL_ARCH": "arm64",
+        "PORTAL_OPERATOR_SOURCE": "automation-portal-catalog",
+        "PORTAL_RHDH_CHANNEL": "fast-2.1",
+    }
+    app_ctx.runner.ok(
+        "kubectl get packagemanifest",
+        json.dumps(
+            {
+                "metadata": {"labels": {}},
+                "status": {
+                    "catalogSource": "automation-portal-catalog",
+                    "channels": [{"name": "fast-2.1"}],
+                },
+            }
+        ),
+    )
+
+    assert portal._rhdh_channel(app_ctx, "aap-operator") == "fast-2.1"
 
 
 def test_portal_waits_for_initial_rollout_before_patching_host_aliases(

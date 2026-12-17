@@ -757,7 +757,7 @@ def _ensure_rhdh_namespace(ctx: AppContext, source_namespace: str, state: Dict[s
             message="could not configure RHDH OLM",
             delete=False,
         )
-    if source_namespace != "openshift-marketplace":
+    if source_namespace not in {"openshift-marketplace", RHDH_NAMESPACE}:
         _allow_catalog_uid(
             ctx,
             state,
@@ -824,11 +824,12 @@ def _wait_for_rhdh_bundle(ctx: AppContext, state: Dict[str, Any], *, sleep: Slee
 
 
 def _rhdh_channel(ctx: AppContext, aap_namespace: str) -> str:
+    channel = str(ctx.env.get("PORTAL_RHDH_CHANNEL") or RHDH_CHANNEL)
     namespace = str(ctx.env.get("PORTAL_OPERATOR_SOURCE_NAMESPACE") or aap_namespace)
     package = kube.read_object(ctx, "packagemanifest", RHDH_SUBSCRIPTION, namespace=namespace)
     status = (package or {}).get("status") or {}
     if not package or status.get("catalogSource") != _operator_source(ctx):
-        return RHDH_CHANNEL
+        return channel
     arch = _cluster_arch(ctx)
     labels = package.get("metadata", {}).get("labels") or {}
     if labels.get(f"operatorframework.io/arch.{arch}") == "unsupported":
@@ -837,12 +838,12 @@ def _rhdh_channel(ctx: AppContext, aap_namespace: str) -> str:
             hint="Use a compatible operator catalog or a supported cluster architecture.",
         )
     channels = {str(channel.get("name")) for channel in status.get("channels") or []}
-    if channels and RHDH_CHANNEL not in channels:
+    if channels and channel not in channels:
         raise AddonError(
-            f"the RHDH operator catalog does not provide the compatible {RHDH_CHANNEL} channel",
-            hint="Use a Red Hat Operators catalog that includes the RHDH 1.10 channel.",
+            f"the RHDH operator catalog does not provide the requested {channel} channel",
+            hint="Set PORTAL_RHDH_CHANNEL to a channel provided by the selected catalog.",
         )
-    return RHDH_CHANNEL
+    return channel
 
 
 def _prepare_catalog_source(
@@ -1350,12 +1351,18 @@ def _portal_document(
         },
         "deployment": deployment,
         "plugins": {
-            "registry": str(ctx.env.get("PORTAL_PLUGIN_REGISTRY") or "registry.redhat.io"),
+            "registry": str(
+                ctx.env.get("PORTAL_PLUGIN_REGISTRY")
+                or ("quay.io/aap" if _cluster_arch(ctx) == "arm64" else "registry.redhat.io")
+            ),
             "catalog": catalog,
         },
         "devtools": {"enabled": _bool_env(ctx, "PORTAL_DEVTOOLS_ENABLED", True)},
         "permissions": {"enabled": True},
     }
+    catalog_index_image = str(ctx.env.get("PORTAL_PLUGIN_CATALOG_INDEX_IMAGE") or "").strip()
+    if catalog_index_image:
+        spec["plugins"]["catalogIndexImage"] = catalog_index_image
     if _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
         host = str(ctx.env.get("PORTAL_GITHUB_HOST") or "github.com")
         auth_type = _github_auth_type(ctx)

@@ -39,9 +39,14 @@ The add-on will:
   warn when scheduling headroom is low, and continue so the operator can settle
   after capacity is freed;
 - select the RHDH image by cluster architecture, using the community ARM image
-  profile on arm64 and the Red Hat image profile on amd64, using RHDH 1.10 and
-  the matching `fast-1.10` operator channel, with explicit image overrides for
-  testing;
+  profile on arm64 and the Red Hat image profile on amd64. The stock Red Hat
+  catalog remains pinned to RHDH 1.10 and `fast-1.10`; custom operator catalogs
+  can select a compatible channel with `PORTAL_RHDH_CHANNEL` and an image with
+  the existing `PORTAL_RHDH_*` overrides;
+- select `quay.io/aap` for the built-in plugin bundle on arm64 and
+  `registry.redhat.io` on amd64. The ARM/community profile therefore requires
+  Quay read credentials in the AAP pull secret; `PORTAL_PLUGIN_REGISTRY` remains
+  available for an explicitly mirrored bundle;
 - use the public route `automation-portal.<apps-domain>` and configure the AAP
   OAuth callback for that exact host;
 - fetch the live OpenShift ingress CA when SSL verification is enabled and
@@ -95,14 +100,57 @@ The tested v4.22 Red Hat catalog exposes `automation-portal-operator` on the
 `fast` channel, but its current package metadata marks only `amd64` as
 supported. The stock operator bundle is therefore not treated as multi-arch;
 ARM smoke tests require a catalog/operator build that explicitly supports
-`arm64`.
+`arm64`. The tested ARM profile uses `PORTAL_OPERATOR_SOURCE` and
+`PORTAL_OPERATOR_SOURCE_NAMESPACE` to select a custom catalog containing the
+ARM Portal bundle and the ARM RHDH 2.1 bundle, and uses
+`PORTAL_RHDH_CHANNEL=fast-2.1`.
 
-The Portal Operator currently generates a Backstage flavor entry named
-`lightspeed`, including when that entry is disabled. RHDH 2.1 no longer provides
-that flavor name and rejects the generated Backstage resource. The add-on
-therefore pairs the Portal Operator with RHDH 1.10, the documented default image
-version, and the matching `fast-1.10` operator channel. Revisit this pin when the
-Portal Operator generates a flavor supported by RHDH 2.1.
+The stock Portal Operator bundle previously generated a Backstage flavor entry
+named `lightspeed`, including when that entry was disabled, so the stock path
+continues to use RHDH 1.10. The tested ARM/community Portal bundle is built for
+RHDH 2.1 and is paired with the community ARM runtime image
+`quay.io/rhdh-community/rhdh:next-2.1-arm64` through explicit overrides. Keep
+that profile opt-in until the upstream bundle publishes the same compatibility
+and architecture support.
+
+MicroShift does not serve the OpenShift `config.openshift.io/v1` `APIServer`
+resource. The upstream RHDH 2.1 operator otherwise detects OpenShift from the
+Route API and unconditionally starts its TLS profile watcher, which causes the
+operator to crash before it can reconcile a `Backstage` resource. The tested
+ARM catalog uses a minimal downstream build of the upstream operator that
+checks discovery for that API and skips only the watcher when it is absent.
+Until that change is accepted upstream, the patched bundle is a local test
+artifact rather than a supported product release.
+
+The local ARM profile also uses a temporary portal-operator compatibility build.
+The public community RHDH image does not contain the Red Hat-only
+`dynamic-plugins.default.yaml` file, and its plugin set cannot resolve the
+Red Hat catalog's disabled `ref://` entries. The temporary portal-operator
+build omits those entries when the selected runtime is the community RHDH image.
+The tested local catalog is
+`quay.io/aapdemo/automation-portal-catalog:arm64-community-rhdh-09ae338-microshift-v3`;
+its portal CSV is currently overridden to use
+`quay.io/aapdemo/automation-portal-catalog:portal-operator-arm64-community-rhdh-catalog-fix`
+and its RHDH CSV uses
+`quay.io/aapdemo/automation-portal-catalog:rhdh-operator-2.1.0-arm64-microshift`.
+The add-on selects this profile through explicit `PORTAL_*` overrides rather than
+making the test catalog a default:
+
+```text
+PORTAL_OPERATOR_SOURCE=automation-portal-catalog
+PORTAL_OPERATOR_SOURCE_NAMESPACE=automation-portal
+PORTAL_RHDH_CHANNEL=fast-2.1
+PORTAL_RHDH_REGISTRY=quay.io
+PORTAL_RHDH_REPOSITORY=rhdh-community/rhdh
+PORTAL_RHDH_TAG=next-2.1-arm64
+PORTAL_PLUGIN_REGISTRY=quay.io/aap
+PORTAL_PLUGIN_CATALOG_INDEX_IMAGE=quay.io/rhdh/plugin-catalog-index:2.1
+```
+
+This is a temporary ARM test profile. When an upstream ARM-capable
+Automation Portal/RHDH operator combination supports the community runtime,
+remove the custom catalog and CSV image overrides and return the profile to the
+upstream operator channel.
 
 ## Consequences
 
