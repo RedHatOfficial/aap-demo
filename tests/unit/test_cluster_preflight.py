@@ -68,7 +68,7 @@ def test_missing_kubectl_hint_has_platform_install_instructions(
     hint = error.value.hint
     assert hint is not None
     assert expected in hint
-    assert "kubectl version --client" in hint
+    assert "kubectl (or oc) version --client" in hint
     assert "one minor version" in hint
 
 
