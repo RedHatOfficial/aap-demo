@@ -181,6 +181,29 @@ def test_preloaded_image_auth_vars_saved_file_is_reused(app_ctx) -> None:
     assert not (app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json").exists()
 
 
+def test_preloaded_image_auth_vars_stored_readonly_file_is_reused(app_ctx, monkeypatch) -> None:
+    # v1 persisted the credential path across runs; V2 reuses the stored 0600
+    # read-only robot file instead of prompting again (local-test finding).
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
+    monkeypatch.setattr(apme_eap.prompts, "can_ask", lambda env: True)
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+    auth_path = app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json"
+    stored = '{"auths": {"quay.io": {"auth": "c3RvcmVkLXJvYm90OnRva2Vu"}}}'
+    auth_path.write_text(stored, encoding="utf-8")
+    auth_path.chmod(0o600)
+
+    def no_prompt(prompt: str) -> str:  # pragma: no cover - must not run
+        raise AssertionError("must not prompt when a stored auth file exists")
+
+    overrides = apme_eap._preloaded_image_auth_vars(
+        app_ctx, "quay.io/org/repo:latest", {}, secret_read=no_prompt
+    )
+    assert overrides["apme_preloaded_image_auth_file"] == str(auth_path)
+    # The stored read-only token is reused verbatim, not rewritten.
+    assert auth_path.read_text(encoding="utf-8") == stored
+
+
 def test_preloaded_image_auth_vars_quay_token_prompted(app_ctx, monkeypatch) -> None:
     # v1 parity: a missing token is asked for at a terminal and stored in the
     # 0600 auth file instead of failing.

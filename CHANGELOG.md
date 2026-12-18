@@ -7,6 +7,11 @@
   by the completion-file variable instead of the whole line, so upstream template changes
   (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
   From #599.
+- `amce`: `enable amce` reuses the stored 0600 Quay read-only auth file when no
+  token is supplied, instead of prompting again. v1 persisted the credential
+  path in its vars file; the stored read-only robot file is the durable record
+  here. Set `AMCE_QUAY_PULL_TOKEN` (or delete the file) to rotate credentials.
+
 - `amce`: the preloaded-image Helm values replacement no longer requires the
   portal image block to be exactly six lines. Configuring the registry pull
   secret expands `pullSecrets: []` into a two-line list before the
