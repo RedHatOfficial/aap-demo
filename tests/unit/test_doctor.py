@@ -94,3 +94,84 @@ def test_doctor_json_reports_ok_and_every_check(app_ctx, host) -> None:
     ]
     assert data["checks"][0]["blocking"] is True
     assert data["checks"][3]["blocking"] is False
+
+
+# -- opt-in installer (#514) -------------------------------------------------
+
+
+def test_doctor_without_the_flag_never_installs(app_ctx, host, monkeypatch) -> None:
+    calls: list = []
+
+    def refuse(ctx, **kwargs):
+        calls.append("called")
+        raise AssertionError("install must never run without --install-tools")
+
+    monkeypatch.setattr(ops.toolchain, "install_clients", refuse)
+    monkeypatch.setattr(ops.toolchain, "install_crc", refuse)
+    monkeypatch.setattr(ops.toolchain, "install_podman", refuse)
+
+    assert ops.doctor(app_ctx, argparse.Namespace()) == 1
+    assert calls == []
+
+
+def test_doctor_install_tools_provisions_missing_tools_then_rechecks(
+    app_ctx, host, fake_runner, monkeypatch
+) -> None:
+    calls: list = []
+    provisioned = {
+        "kubectl or oc": PRESENT["kubectl"],
+        "crc": PRESENT["crc"],
+        "podman": PRESENT["podman"],
+    }
+
+    def installer(name, path):
+        def run(ctx, **kwargs):
+            calls.append(name)
+            host["kubectl" if name == "kubectl or oc" else name] = path
+            from aap_demo.infra.toolchain import InstallOutcome
+
+            return [InstallOutcome(name, "installed")]
+
+        return run
+
+    monkeypatch.setattr(
+        ops.toolchain, "install_clients", installer("kubectl or oc", provisioned["kubectl or oc"])
+    )
+    monkeypatch.setattr(ops.toolchain, "install_crc", installer("crc", provisioned["crc"]))
+    monkeypatch.setattr(
+        ops.toolchain, "install_podman", installer("podman", provisioned["podman"])
+    )
+    fake_runner.ok(f"{PRESENT['kubectl']} version --client", "Client Version: v1.35.12")
+    fake_runner.ok("crc version", "crc version 2.64.0")
+    fake_runner.ok("podman --version", "podman version 4.9.4")
+
+    args = argparse.Namespace(install_tools=True)
+    assert ops.doctor(app_ctx, args) == 0
+
+    assert calls == ["kubectl or oc", "crc", "podman"]
+    out = app_ctx.console.stdout
+    assert "install kubectl or oc: installed" in out
+    assert "install podman: installed" in out
+    assert "kubectl or oc: present" in out  # the re-check sees the new binaries
+
+
+def test_doctor_install_tools_json_reports_outcomes(app_ctx, host, monkeypatch) -> None:
+    app_ctx.output = "json"
+    outcome = ops.toolchain.InstallOutcome
+    monkeypatch.setattr(
+        ops.toolchain,
+        "install_clients",
+        lambda ctx, **kw: [outcome("kubectl or oc", "manual", "winget was not found")],
+    )
+    monkeypatch.setattr(
+        ops.toolchain,
+        "install_crc",
+        lambda ctx, **kw: [outcome("crc", "failed", "sign-in required")],
+    )
+    monkeypatch.setattr(ops.toolchain, "install_podman", lambda ctx, **kw: [])
+
+    assert ops.doctor(app_ctx, argparse.Namespace(install_tools=True)) == 1
+
+    data = json.loads(app_ctx.console.stdout_lines[0])
+    assert data["ok"] is False
+    assert [entry["status"] for entry in data["install"]] == ["manual", "failed"]
