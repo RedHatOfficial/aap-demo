@@ -80,14 +80,27 @@ aap-demo-v1 enable apme-eap
 ```
 
 The default uses the verified preloaded portal image from Quay and requires
-read-only pull credentials. Set `APME_QUAY_USERNAME` and
-`APME_QUAY_PULL_TOKEN`, or provide `APME_PRELOADED_IMAGE_AUTH_FILE`. With an auth file, the installer creates
-`automation-portal-pull-secret` for the cluster. Set `APME_PRELOADED_IMAGE_PULL_SECRET` to choose its name.
+read-only pull credentials. The native launcher (`aap-demo enable apme-eap`) reads
+`AMCE_QUAY_USERNAME` and `AMCE_QUAY_PULL_TOKEN` (preferred) or the legacy `APME_QUAY_*`
+names; the v1 launcher reads the `APME_QUAY_*` / `QUAY_*` names as before. Both honor an
+auth file: `AMCE_PRELOADED_IMAGE_AUTH_FILE` / `APME_PRELOADED_IMAGE_AUTH_FILE`. With
+credentials, the installer creates `automation-portal-pull-secret` for the cluster; set
+`AMCE_PRELOADED_IMAGE_PULL_SECRET` (or `APME_PRELOADED_IMAGE_PULL_SECRET`) to choose its
+name.
+
+The native launcher resolves the image reference environment first:
+`AMCE_PRELOADED_IMAGE_REF` (or `APME_PRELOADED_IMAGE_REF`), then the saved vars file,
+then `defaults.yml`. A `@sha256:` digest or a verified immutable tag
+(`apme-<source-sha>-<pack-sha>-<build-input>[-arch]`, published by the image workflow)
+pins an exact image; an architecture-suffixed tag that does not match the cluster nodes
+fails before any cluster change.
 
 To build the portal image locally from the verified artifact instead, clear the
 image reference before running the launcher:
 
 ```bash
+AMCE_PRELOADED_IMAGE_REF="" aap-demo enable apme-eap
+# v1 launcher:
 APME_PRELOADED_IMAGE_REF="" aap-demo-v1 enable apme-eap
 ```
 

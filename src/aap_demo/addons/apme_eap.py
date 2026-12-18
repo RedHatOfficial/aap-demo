@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, Optional
 
 import yaml
 
@@ -27,6 +27,19 @@ from aap_demo.core.output import is_structured, render
 
 NAME = "apme-eap"
 NAMESPACE = "apme"
+
+# Portal image selection and Quay pull credentials, shared with the v1 launcher
+# (addons/apme-eap/deploy.sh). AMCE_* names are preferred after the rebrand;
+# APME_* names keep working.
+_DEFAULT_PRELOADED_PULL_SECRET = "automation-portal-pull-secret"
+_DEFAULT_ROBOT_USERNAME = "ansible-automation-platform-dev-preview+devtools-read"
+_PRELOADED_REF_VARS = ("AMCE_PRELOADED_IMAGE_REF", "APME_PRELOADED_IMAGE_REF")
+_QUAY_USERNAME_VARS = ("AMCE_QUAY_USERNAME", "APME_QUAY_USERNAME", "QUAY_USERNAME")
+_QUAY_TOKEN_VARS = ("AMCE_QUAY_PULL_TOKEN", "APME_QUAY_PULL_TOKEN", "QUAY_PULL_TOKEN")
+_AUTH_FILE_VARS = ("AMCE_PRELOADED_IMAGE_AUTH_FILE", "APME_PRELOADED_IMAGE_AUTH_FILE")
+_PULL_SECRET_VARS = ("AMCE_PRELOADED_IMAGE_PULL_SECRET", "APME_PRELOADED_IMAGE_PULL_SECRET")
+_AUTH_FILE_PATH_VARS = ("AMCE_QUAY_AUTH_FILE", "APME_QUAY_AUTH_FILE")
+_QUAY_AUTH_FILE_NAME = "apme-eap-quay-auth.json"
 REGISTRY_NAMESPACE = "aap-demo-registry"
 REGISTRY_DEPLOYMENT = "registry"
 _TOOLS = ("kubectl",)
@@ -282,6 +295,134 @@ def _portal_host_url(aap_host: str, cluster_domain: str) -> str:
     return aap_host.rstrip("/")
 
 
+def _env_first(ctx: AppContext, names: tuple) -> Optional[str]:
+    """Value of the first explicitly set variable; an empty value still counts."""
+    for name in names:
+        if name in ctx.env:
+            return str(ctx.env[name]).strip()
+    return None
+
+
+def _defaults_image_ref(root: Path) -> str:
+    try:
+        data = yaml.safe_load((root / "defaults.yml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    return str(data.get("apme_preloaded_image_ref") or "").strip()
+
+
+def effective_preloaded_image_ref(ctx: AppContext, root: Path, user_vars: Mapping) -> str:
+    """Resolve the portal image reference: env beats user vars beats defaults.
+
+    An explicitly empty environment value selects the local build from the
+    verified artifact, matching the v1 launcher's ``APME_PRELOADED_IMAGE_REF=""``.
+    """
+    env_ref = _env_first(ctx, _PRELOADED_REF_VARS)
+    if env_ref is not None:
+        return env_ref
+    value = user_vars.get("apme_preloaded_image_ref")
+    if value is not None:
+        return str(value).strip()
+    return _defaults_image_ref(root)
+
+
+def _cluster_architecture(ctx: AppContext) -> str:
+    result = ctx.runner.run(
+        ["kubectl", "get", "nodes", "-o", "jsonpath={.items[0].status.nodeInfo.architecture}"]
+    )
+    if not result.ok:
+        return ""
+    return result.stdout.strip().lower()
+
+
+def _check_image_architecture(ctx: AppContext, ref: str) -> None:
+    """Refuse an architecture-suffixed immutable tag that cannot schedule here.
+
+    Only ``apme-...-amd64``/``apme-...-arm64`` tags name one architecture; the
+    multi-arch manifest and digest references work on either.
+    """
+    if not ref or "@" in ref.rsplit("/", 1)[-1]:
+        return
+    last = ref.rsplit("/", 1)[-1]
+    tag = last.rsplit(":", 1)[1] if ":" in last else ""
+    if tag.endswith("-arm64"):
+        wanted = "arm64"
+    elif tag.endswith("-amd64"):
+        wanted = "amd64"
+    else:
+        return
+    node_arch = _cluster_architecture(ctx)
+    if node_arch and node_arch != wanted:
+        raise AddonError(
+            f"portal image {ref!r} is published for {wanted} "
+            f"but the cluster nodes report {node_arch}",
+            hint="Use the multi-architecture 'latest' manifest, a digest reference, "
+            "or the tag for this cluster's architecture.",
+        )
+
+
+def _write_registry_auth_file(path: Path, registry: str, username: str, token: str) -> None:
+    credential = base64.b64encode(f"{username}:{token}".encode()).decode()
+    payload = {"auths": {registry: {"username": username, "password": token, "auth": credential}}}
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, raw = tempfile.mkstemp(prefix=".auth.", suffix=".json", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as handle:
+            handle.write(json.dumps(payload) + "\n")
+        os.chmod(raw, 0o600)
+        os.replace(raw, path)
+    except BaseException:
+        Path(raw).unlink(missing_ok=True)
+        raise
+
+
+def _preloaded_image_auth_vars(ctx: AppContext, ref: str, user_vars: Mapping) -> Dict[str, str]:
+    """Resolve pull credentials for the selected portal image, v1 parity.
+
+    Returns playbook variable overrides; empty when the local build is selected
+    or the caller supplies mirror credentials through ``REGISTRY_AUTH_FILE``.
+    """
+    if not ref:
+        return {}
+    secret_name = _env_first(ctx, _PULL_SECRET_VARS)
+    if secret_name is None:
+        secret_name = str(user_vars.get("apme_preloaded_image_pull_secret") or "").strip() or None
+    overrides: Dict[str, str] = {}
+    auth_file = _env_first(ctx, _AUTH_FILE_VARS)
+    if auth_file:
+        if not Path(auth_file).is_file():
+            raise AddonError(f"Registry auth file does not exist: {auth_file}")
+    else:
+        registry = ref.split("/", 1)[0] if "/" in ref else ""
+        saved = str(user_vars.get("apme_preloaded_image_auth_file") or "").strip()
+        if saved and Path(saved).is_file():
+            auth_file = saved
+        elif registry == "quay.io":
+            username = _env_first(ctx, _QUAY_USERNAME_VARS) or _DEFAULT_ROBOT_USERNAME
+            token = _env_first(ctx, _QUAY_TOKEN_VARS)
+            if not token:
+                raise AddonError(
+                    "A Quay pull token and username are required for the preloaded portal image.",
+                    hint="Set AMCE_QUAY_PULL_TOKEN (or APME_QUAY_PULL_TOKEN) and optionally "
+                    "AMCE_QUAY_USERNAME, or point AMCE_PRELOADED_IMAGE_AUTH_FILE at an "
+                    "auth.json file.",
+                )
+            auth_path = _env_first(ctx, _AUTH_FILE_PATH_VARS)
+            auth_file = str(auth_path or ctx.paths.legacy_dir / _QUAY_AUTH_FILE_NAME)
+            _write_registry_auth_file(Path(auth_file), registry, username, token)
+        else:
+            # Mirror credentials are supplied by the caller, never invented here.
+            auth_file = ""
+    if auth_file:
+        overrides["apme_preloaded_image_auth_file"] = auth_file
+        overrides["apme_preloaded_image_pull_secret"] = (
+            secret_name or _DEFAULT_PRELOADED_PULL_SECRET
+        )
+    elif secret_name:
+        overrides["apme_preloaded_image_pull_secret"] = secret_name
+    return overrides
+
+
 def _load_user_vars(ctx: AppContext) -> Dict[str, Any]:
     path = _user_vars_path(ctx)
     if not path.exists():
@@ -450,6 +591,15 @@ class ApmeEapAddon:
         root = _addon_root()
         if not (root / "playbooks" / "deploy_apme_portal.yml").is_file():
             raise AddonError("APME addon playbooks are not included in this installation")
+        # Preflight image selection before venv setup, registry bootstrap, or any
+        # cluster change: the reference, its architecture, and the pull
+        # credentials all resolve locally.
+        user_vars = _load_user_vars(ctx)
+        image_ref = effective_preloaded_image_ref(ctx, root, user_vars)
+        _check_image_architecture(ctx, image_ref)
+        image_overrides = _preloaded_image_auth_vars(ctx, image_ref, user_vars)
+        if _env_first(ctx, _PRELOADED_REF_VARS) is not None:
+            image_overrides["apme_preloaded_image_ref"] = image_ref
         namespace = kube.read_object(ctx, "namespace", NAMESPACE)
         if namespace is not None:
             _owned_uid(ctx, namespace)
@@ -498,6 +648,7 @@ class ApmeEapAddon:
                                 {
                                     "apme_render_dir": str(Path(ansible_tmp) / "rendered"),
                                     "apme_report_dir": str(_state_dir(ctx)),
+                                    **image_overrides,
                                 }
                             ),
                         ],
