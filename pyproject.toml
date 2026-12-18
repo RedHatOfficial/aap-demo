@@ -29,6 +29,7 @@ dependencies = [
     "jsonschema>=4.0",    # config / manifest validation against the schema documents
     "keyring>=24.0",      # OS-native credential storage
     "argcomplete>=3.0",   # bash/zsh completion over the argparse parser
+    "psutil>=6.1",        # process identity and recursive cancellation on all platforms
     "rich>=13.0",         # live terminal presentation (--output rich)
     # No platformdirs: config/cache/state dirs are hand-rolled strict XDG paths
     # on every OS right now, not native-per-OS. See core/paths.py's docstring.
@@ -45,6 +46,7 @@ dev = [
     "types-jsonschema",
     "ruff",
     "commitizen",
+    "types-psutil",
     "types-PyYAML",
 ]
 

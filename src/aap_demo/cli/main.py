@@ -23,6 +23,7 @@ from aap_demo.cluster import preflight
 from aap_demo.cluster import pull_secret as pull_secret_mod
 from aap_demo.core import bash_v1, migration, schema
 from aap_demo.core import config as config_mod
+from aap_demo.core import operations as operations_mod
 from aap_demo.core import output as output_mod
 from aap_demo.core import version as version_mod
 from aap_demo.core.console import Console
@@ -305,6 +306,7 @@ def build_parser(
     )
     p.set_defaults(func=ops.idle)
 
+    add("cancel", "Cancel running aap-demo operations").set_defaults(func=ops.cancel)
     add("ssh", "SSH into cluster node").set_defaults(func=ops.ssh)
     add("kubeconfig", "Extract and merge kubeconfig").set_defaults(func=ops.kubeconfig)
     # No shared global options: every argument after ``oc``, including ones
@@ -562,7 +564,9 @@ def _runs_without_config(args: argparse.Namespace) -> bool:
     file (#394).
     """
     command = getattr(args, "command", None)
-    if command in (None, "help", "version", "update"):
+    # ``cancel`` is the repair path of last resort: it must run even when the
+    # configuration itself is what broke (#511).
+    if command in (None, "help", "version", "update", "cancel"):
         return True
     return command == "config" and getattr(args, "config_action", None) in ("path", "edit")
 
@@ -932,8 +936,9 @@ def run(
     try:
         command = str(getattr(args, "command", "") or "")
         _announce_version(ctx, command)
-        _preflight(ctx, command, args)
-        return int(func(ctx, args) or 0)
+        with operations_mod.tracked(ctx, command):
+            _preflight(ctx, command, args)
+            return int(func(ctx, args) or 0)
     except AapDemoError as exc:
         exc.version_footer = not (ctx.quiet or output_mod.is_structured(ctx.output))
         raise

@@ -13,7 +13,7 @@ from aap_demo.cluster import developer_subscription
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import runtime as runtime_mod
 from aap_demo.core import config as config_mod
-from aap_demo.core import migration, output, schema
+from aap_demo.core import migration, operations, output, schema
 from aap_demo.core import version as version_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import (
@@ -435,3 +435,70 @@ def update(ctx: AppContext, args: argparse.Namespace) -> int:
     from aap_demo.core import self_update
 
     return self_update.run(ctx)
+
+
+# ---------------------------------------------------------------------------
+# Cancel running operations (#511)
+# ---------------------------------------------------------------------------
+
+#: Seconds between SIGTERM and SIGKILL when cancelling an operation.
+CANCEL_GRACE_SECONDS = 5.0
+
+
+def cancel(ctx: AppContext, args: argparse.Namespace) -> int:
+    """Stop every running aap-demo operation; exits 0 when nothing ran (#511).
+
+    Killing a record whose pid is gone or was recycled only removes the record.
+    Cancelling mid-operation can leave a partial cluster, so the output points
+    at ``status``, ``diagnose`` and ``repair``; no state is repaired here.
+    """
+    del args
+    cancelled: List[Dict[str, Any]] = []
+    stale: List[Dict[str, Any]] = []
+    failed: List[Dict[str, Any]] = []
+    for op in operations.read_operations(ctx.paths):
+        pid = int(op["pid"])
+        if pid == os.getpid():
+            continue  # cancel is never recorded, but never kill ourselves
+        command = str(op.get("command", "?"))
+        record = Path(str(op.pop("_path")))
+        state, reason = operations.cancel_tree(op, CANCEL_GRACE_SECONDS)
+        entry: Dict[str, Any] = {"pid": pid, "command": command}
+        if state == "failed":
+            failed.append({**entry, "detail": reason})
+            continue
+        record.unlink(missing_ok=True)
+        if state == "cancelled":
+            cancelled.append(entry)
+        else:
+            stale.append({**entry, "state": state})
+
+    if is_structured(ctx.output):
+        output.render(
+            ctx.console,
+            {"ok": not failed, "cancelled": cancelled, "stale": stale, "failed": failed},
+            output=ctx.output,
+        )
+        return 1 if failed else 0
+
+    for entry in stale:
+        ctx.console.report(
+            f"{entry['command']} (pid {entry['pid']}): record was {entry['state']}; removed",
+            status="info",
+        )
+    for entry in cancelled:
+        ctx.console.report(f"cancelled {entry['command']} (pid {entry['pid']})", status="ok")
+    for entry in failed:
+        ctx.console.report(
+            f"could not cancel {entry['command']} (pid {entry['pid']}): {entry.get('detail', '')}",
+            status="fail",
+        )
+    if not (cancelled or stale or failed):
+        ctx.console.report("no running aap-demo operations", status="ok")
+    if cancelled:
+        ctx.console.report(
+            "Cancelling can leave a partial cluster or deployment. Run aap-demo status, "
+            "then aap-demo diagnose or aap-demo repair if needed.",
+            status="info",
+        )
+    return 1 if failed else 0
