@@ -121,10 +121,14 @@ class SetupManager:
 
     def uninstall(self) -> None:
         """Remove launchers and the pipx package while preserving user data."""
+        registered = self.repo_marker.is_file() or self.pipx_owned_marker.is_file()
         self._uninstall_python_cli()
-        self._remove_python_wrappers()
-        for directory in self._launcher_dirs():
-            (directory / "aap-demo-v1.cmd").unlink(missing_ok=True)
+        if registered:
+            self._remove_python_wrappers()
+            for directory in self._launcher_dirs():
+                (directory / "aap-demo-v1.cmd").unlink(missing_ok=True)
+                for name in ("aap-demo.exe", "aap-demo.exe.manifest"):
+                    self._restore_launcher(directory / name)
         self.repo_marker.unlink(missing_ok=True)
         if self.path_entry_marker.is_file():
             self._remove_launcher_path()
@@ -493,15 +497,29 @@ class SetupManager:
         with (self.bin_dir / "aap-demo").open("w", encoding="utf-8", newline="\n") as shim:
             shim.write(f'#!/bin/sh\nexec "{python.as_posix()}" -m aap_demo "$@"\n')
         for name in ("aap-demo.exe", "aap-demo.exe.manifest"):
-            (self.bin_dir / name).unlink(missing_ok=True)
+            launcher = self.bin_dir / name
+            if self.pipx_owned_marker.is_file():
+                launcher.unlink(missing_ok=True)
+            elif launcher.is_file():
+                # A user-managed pipx environment survives uninstall. Keep
+                # its launcher beside the original so custom bins work too.
+                backup = launcher.with_name(name + ".aap-demo-saved")
+                if not backup.exists():
+                    launcher.rename(backup)
+                else:
+                    launcher.unlink()
+
+    @staticmethod
+    def _restore_launcher(launcher: Path) -> None:
+        backup = launcher.with_name(launcher.name + ".aap-demo-saved")
+        if backup.is_file() and not launcher.exists():
+            backup.rename(launcher)
 
     def _remove_python_wrappers(self) -> None:
         for directory in self._launcher_dirs():
             for name in (
                 "aap-demo.ps1",
                 "aap-demo.cmd",
-                "aap-demo.exe",
-                "aap-demo.exe.manifest",
                 "aap-demo",
             ):
                 (directory / name).unlink(missing_ok=True)

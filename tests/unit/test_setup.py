@@ -650,3 +650,37 @@ def test_v1_shim_uses_git_bash_path_and_skips_system32(
     manager._write_v1_shim()
     shim = (manager.bin_dir / "aap-demo-v1.cmd").read_text(encoding="utf-8")
     assert f'set "AAP_DEMO_BASH={git_bash.resolve()}"' in shim
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_public_uninstall_preserves_unmanaged_launchers(tmp_path, custom):
+    directory = tmp_path / "custom" if custom else tmp_path / "home" / ".local" / "bin"
+
+    def run(argv, **kwargs):
+        output = str(directory) if argv[-1] == "PIPX_BIN_DIR" else '{"venvs":{"aap-demo":{}}}'
+        return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+    manager = _manager(tmp_path, run=run, which=lambda _: "pipx")
+    directory.mkdir(parents=True)
+    names = ["aap-demo.exe", "aap-demo.exe.manifest", "aap-demo.cmd", "aap-demo"]
+    for name in names:
+        (directory / name).write_text("original")
+    manager.uninstall()
+    for name in names:
+        assert (directory / name).read_text() == "original"
+
+
+def test_uninstall_restores_user_pipx_launcher_after_shim_install(tmp_path):
+    def run(argv, **kwargs):
+        output = '{"venvs":{"aap-demo":{}}}' if argv[-1] == "--json" else ""
+        return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+    manager = _manager(tmp_path, run=run, which=lambda _: "pipx")
+    manager.config_dir.mkdir(parents=True)
+    manager.bin_dir.mkdir(parents=True)
+    manager.repo_marker.write_text(str(manager.repo_root))
+    manager.python_shim.write_bytes(b"original")
+    manager._write_python_shim()
+    assert not manager.python_shim.exists()
+    manager.uninstall()
+    assert manager.python_shim.read_bytes() == b"original"
