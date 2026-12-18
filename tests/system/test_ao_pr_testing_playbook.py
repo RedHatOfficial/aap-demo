@@ -96,7 +96,12 @@ def test_pr_guards(tmp_path, trigger, commit, saved, live, failure):
         capture_output=True,
         text=True,
         timeout=60,
-        env=dict(os.environ, ANSIBLE_LOCAL_TEMP=str(tmp_path / "tmp"), ANSIBLE_NOCOLOR="1"),
+        env=dict(
+            os.environ,
+            ANSIBLE_LOCAL_TEMP=str(tmp_path / "tmp"),
+            ANSIBLE_REMOTE_TMP=str(tmp_path / "tmp"),
+            ANSIBLE_NOCOLOR="1",
+        ),
     )
     if failure:
         assert run.returncode == 2 and failure in run.stdout.split("TASK [")[-1], (
@@ -107,7 +112,12 @@ def test_pr_guards(tmp_path, trigger, commit, saved, live, failure):
 
 
 def run_tasks(tmp_path, tasks, variables, *, success=True):
-    """Run actual local tasks, with HTTP responses supplied by the test."""
+    """Run actual local tasks, with HTTP responses supplied by the test.
+
+    Both ANSIBLE_LOCAL_TEMP and ANSIBLE_REMOTE_TMP are set: local-connection
+    tasks still consult the remote temporary-directory setting, and would
+    otherwise write under ~/.ansible/tmp (#506).
+    """
     root = BRIDGE_PLAYBOOK.parent
     shutil.copytree(root / "filter_plugins", tmp_path / "filter_plugins")
     fixture = tmp_path / "check.yml"
@@ -121,7 +131,12 @@ def run_tasks(tmp_path, tasks, variables, *, success=True):
         capture_output=True,
         text=True,
         timeout=60,
-        env=dict(os.environ, ANSIBLE_LOCAL_TEMP=str(tmp_path / "tmp"), ANSIBLE_NOCOLOR="1"),
+        env=dict(
+            os.environ,
+            ANSIBLE_LOCAL_TEMP=str(tmp_path / "tmp"),
+            ANSIBLE_REMOTE_TMP=str(tmp_path / "tmp"),
+            ANSIBLE_NOCOLOR="1",
+        ),
     )
     assert result.returncode == (0 if success else 2), result.stdout + result.stderr
     return result.stdout
