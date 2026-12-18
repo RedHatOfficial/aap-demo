@@ -61,3 +61,7 @@
 - Ensure generated test users have complete profile fields for OIDC authentication.
 - Reconcile claims and user profile fields when re-enabling an existing Keycloak realm.
 - Add static and live regression coverage for generated claims and user configuration.
+- Product Demos: disabling `product-demos-base` now deletes the demo OpenShift service account and
+  its cluster role binding, which invalidates every token the add-on issued. Previously the account
+  and binding were left in place. If the cluster is unreachable the CLI warns and the tokens stay
+  valid until they expire. From #516.
