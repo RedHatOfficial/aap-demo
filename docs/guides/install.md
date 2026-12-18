@@ -55,6 +55,25 @@ $ aap-demo doctor
 ✓ oc PATH hand-off (crc oc-env): present (/home/you/.crc/bin/oc/oc)
 ```
 
+### Install the missing tools for me
+
+`aap-demo doctor --install-tools` is the opt-in installer: it provisions every missing blocking
+prerequisite first, then re-checks. Nothing is ever installed unless you pass the flag —
+`pipx install` and `create` never run it. Each tool comes from the best source for your OS:
+Homebrew or the OpenShift client mirror on macOS (checksum-verified, installed to
+`~/.local/bin`), the pinned `dl.k8s.io` release on Linux (checksum mandatory), winget on
+Windows, and `dnf`/`apt-get` for podman on Linux. CRC is the pinned release from
+`console.redhat.com`, verified before use. When a step needs something the installer cannot do
+here — a Red Hat sign-in, a package manager that is not installed — it prints the manual steps
+instead of guessing, and exits non-zero only if a blocking prerequisite is still missing.
+
+```text
+$ aap-demo doctor --install-tools
+install kubectl or oc: installed (oc, kubectl to /home/you/.local/bin)
+install crc: installed (the pinned release, verified and installed)
+✓ kubectl or oc: present (...)
+```
+
 ## Install kubectl if it is missing
 
 Install `kubectl` separately before running a cluster command. The v2 CLI requires `kubectl` on

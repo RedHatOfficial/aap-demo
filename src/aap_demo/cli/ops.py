@@ -27,7 +27,7 @@ from aap_demo.core.output import is_structured
 from aap_demo.core.paths import display_path
 from aap_demo.exec import oc as oc_mod
 from aap_demo.exec import ssh as ssh_mod
-from aap_demo.infra import bundle_mirror, ocp_list
+from aap_demo.infra import bundle_mirror, ocp_list, toolchain
 from aap_demo.infra import crc as infra_crc
 
 # ---------------------------------------------------------------------------
@@ -167,15 +167,61 @@ def _prerequisite_checks(
     return checks
 
 
+def _install_missing_tools(ctx: AppContext, checks: List[Dict[str, Any]]) -> List[Any]:
+    """Run the opt-in installer for each missing blocking prerequisite (#514)."""
+    installers = {
+        "kubectl or oc": toolchain.install_clients,
+        "crc": toolchain.install_crc,
+        "podman": toolchain.install_podman,
+    }
+    outcomes: List[Any] = []
+    for check in checks:
+        if check["present"] or not check["blocking"]:
+            continue
+        installer = installers.get(check["name"])
+        if installer is not None:
+            outcomes.extend(installer(ctx))
+    return outcomes
+
+
+def _installed_bin(ctx: AppContext, name: str) -> Optional[str]:
+    """An executable --install-tools just placed in ~/.local/bin that PATH does not show yet."""
+    candidate = toolchain.install_bin_dir(ctx) / name
+    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+
+
 def doctor(ctx: AppContext, args: argparse.Namespace) -> int:
-    """Report the host prerequisites ``create`` needs; safe to run anywhere."""
+    """Report the host prerequisites ``create`` needs; safe to run anywhere.
+
+    ``--install-tools`` is the opt-in installer (#514): it provisions the
+    missing blocking prerequisites first, then re-checks. Nothing is ever
+    installed without the flag.
+    """
     checks = _prerequisite_checks(ctx)
+    installs: List[Any] = []
+    if getattr(args, "install_tools", False):
+        installs = _install_missing_tools(ctx, checks)
+        # The installers may put binaries in ~/.local/bin, which this shell's PATH
+        # need not include; the re-check must see them or it reports "installed"
+        # immediately followed by "missing".
+        checks = _prerequisite_checks(
+            ctx, which=lambda name: shutil.which(name) or _installed_bin(ctx, name)
+        )
     ok = all(check["present"] or not check["blocking"] for check in checks)
 
     if is_structured(ctx.output):
-        output.render(ctx.console, {"ok": ok, "checks": checks}, output=ctx.output)
+        payload: Dict[str, Any] = {"ok": ok, "checks": checks}
+        if installs:
+            payload["install"] = [i.as_dict() for i in installs]
+        output.render(ctx.console, payload, output=ctx.output)
         return 0 if ok else 1
 
+    for outcome in installs:
+        status = {"installed": "ok", "manual": "warn"}.get(outcome.status, "fail")
+        line = f"install {outcome.tool}: {outcome.status}"
+        if outcome.detail:
+            line += f" ({outcome.detail})"
+        ctx.console.report(line, status=status)
     for check in checks:
         if check["present"]:
             location = check["version"] or check["path"] or ""
@@ -195,6 +241,8 @@ def doctor(ctx: AppContext, args: argparse.Namespace) -> int:
             "Install the missing prerequisites, then run aap-demo create again.",
             status="info",
         )
+    elif installs:
+        ctx.console.report("Prerequisites installed. Run aap-demo create again.", status="info")
     return 0 if ok else 1
 
 
