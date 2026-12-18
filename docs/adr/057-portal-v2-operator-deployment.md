@@ -113,9 +113,17 @@ The stock Portal Operator bundle previously generated a Backstage flavor entry
 named `lightspeed`, including when that entry was disabled, so the stock path
 continues to use RHDH 1.10. The tested ARM/community Portal bundle is built for
 RHDH 2.1 and is paired with the community ARM runtime image
-`quay.io/rhdh-community/rhdh:next-2.1-arm64` through explicit overrides. Keep
-that profile opt-in until the upstream bundle publishes the same compatibility
-and architecture support.
+`quay.io/rhdh-community/rhdh:next-2.1` through explicit overrides. Keep that
+profile opt-in until the upstream bundle publishes the same compatibility and
+architecture support.
+
+The architecture-specific tag expired. Before using the community profile,
+check that the current image still reports `arm64`.
+
+```bash
+skopeo inspect --override-os linux --override-arch arm64 --no-tags \
+  --format '{{.Architecture}}' docker://quay.io/rhdh-community/rhdh:next-2.1
+```
 
 MicroShift does not serve the OpenShift `config.openshift.io/v1` `APIServer`
 resource. The upstream RHDH 2.1 operator otherwise detects OpenShift from the
@@ -146,7 +154,7 @@ PORTAL_OPERATOR_SOURCE_NAMESPACE=automation-portal
 PORTAL_RHDH_CHANNEL=fast-2.1
 PORTAL_RHDH_REGISTRY=quay.io
 PORTAL_RHDH_REPOSITORY=rhdh-community/rhdh
-PORTAL_RHDH_TAG=next-2.1-arm64
+PORTAL_RHDH_TAG=next-2.1
 PORTAL_PLUGIN_OCI_IMAGE=quay.io/aapdemo/automation-portal-catalog
 PORTAL_PLUGIN_TAG=sha256:930fa5c791cf0ac4100ff6b0d86e751838f81b34ef5d3084890f9ea89d289e34
 PORTAL_PLUGIN_REGISTRY=registry.redhat.io
