@@ -2,17 +2,13 @@
 
 ## Unreleased
 
-- `aap-demo cancel`: stop an `aap-demo` command that is running in another terminal. Every command
-  except the display-only ones records its process id while it runs; `cancel` terminates those
-  processes and their descendants after verifying process identity, reports what it
-  stopped, and cleans up records whose process already exited or whose pid was recycled. It works
-  even with a broken configuration, and points at `status`, `diagnose`, and `repair` when an
-  interrupted command may have left a partial deployment. From #511.
-
 - CI: the host trust tests for the Fedora/RHEL import path run on `fedora:latest`, UBI 9 and UBI 10
   instead of Fedora 42, which reached end of life in May 2026.
 - CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results
   for the README badge, and uploads them to code scanning.
+- `aap-demo cancel` checks the creation time and command line of a tracked process before
+  stopping it and its descendants. If cancellation fails, you can retry. Run `aap-demo status`
+  after interrupting a deployment to check for unfinished work (#511).
 - Command plugins (ADR-051): an installed Python package can add a top-level `aap-demo` command
   through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
   warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
