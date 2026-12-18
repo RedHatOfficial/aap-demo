@@ -51,6 +51,12 @@ _QUAY_AUTH_FILE_NAME = "apme-eap-quay-auth.json"
 REGISTRY_NAMESPACE = "aap-demo-registry"
 REGISTRY_DEPLOYMENT = "registry"
 _TOOLS = ("kubectl",)
+#: Host binaries the playbooks shell out to: skopeo inspects the preloaded
+#: portal image, podman validates the six-plugin contract (and builds local
+#: images), helm renders the chart values. v1's deploy.sh auto-installed
+#: skopeo/helm; V2 fails before any cluster change with install guidance
+#: instead. On macOS podman also needs a running podman machine.
+_PLAYBOOK_TOOLS = ("skopeo", "helm", "podman")
 _OWNER_LABEL = "app.kubernetes.io/managed-by"
 _OWNER_VALUE = "aap-demo-apme-eap"
 _NAMESPACE_DELETE_TIMEOUT = 300
@@ -94,6 +100,25 @@ def _require_tools() -> None:
         raise PrerequisiteError(
             "amce requires " + ", ".join(missing),
             hint="Install the missing tools and run aap-demo enable amce again.",
+        )
+    missing_playbook = [tool for tool in _PLAYBOOK_TOOLS if shutil.which(tool) is None]
+    if missing_playbook:
+        tools = " ".join(missing_playbook)
+        if sys.platform == "darwin":
+            how = f"brew install {tools}"
+        else:
+            how = f"install {tools} for your platform (dnf or apt; helm via get.helm.sh)"
+        hint = f"{how}, then run aap-demo enable amce again."
+        if "podman" in missing_playbook and sys.platform == "darwin":
+            hint += (
+                " On macOS, podman also needs a running machine:"
+                " podman machine init && podman machine start."
+            )
+        raise PrerequisiteError(
+            "amce requires "
+            + " and ".join(missing_playbook)
+            + " for portal image inspection, validation, and Helm chart steps",
+            hint=hint,
         )
 
 

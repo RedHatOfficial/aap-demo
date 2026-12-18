@@ -7,6 +7,14 @@
   by the completion-file variable instead of the whole line, so upstream template changes
   (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
   From #599.
+- `amce`: the V2 launcher now fails before any cluster change when `skopeo`,
+  `helm`, or `podman` is missing, with per-platform install guidance (macOS:
+  `podman machine init && podman machine start` after `brew install`). The
+  playbooks shell out to all three (portal image inspection, the isolated
+  six-plugin validation, Helm chart values); v1's `deploy.sh` auto-installed
+  skopeo/helm and the V2 port initially dropped the prerequisites, which
+  surfaced as mid-playbook failures during local testing.
+
 - AMCE rebrand (ADR-059): the `apme-eap` addon is now `amce`. `aap-demo enable amce` is the
   canonical command; `apme-eap` keeps working as a deprecated alias that prints a rename
   notice, and an existing enabled list migrates in place on the next enable. Every `APME_*`
