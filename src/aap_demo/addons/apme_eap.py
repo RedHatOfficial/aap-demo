@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import argparse
 import base64
+import getpass
 import hashlib
 import json
 import os
 import shutil
 import sys
 import tempfile
+import warnings
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 import yaml
 
@@ -21,6 +23,7 @@ from aap_demo.addons.common import gateway, kube
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import pull_secret
+from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.core.output import is_structured, render
@@ -376,11 +379,47 @@ def _write_registry_auth_file(path: Path, registry: str, username: str, token: s
         raise
 
 
-def _preloaded_image_auth_vars(ctx: AppContext, ref: str, user_vars: Mapping) -> Dict[str, str]:
+def _getpass_secret(prompt: str) -> str:
+    """Read a secret without echo; getpass must never fall back to visible input."""
+    # getpass can otherwise fall back to reading a password with echo enabled.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass(prompt)
+
+
+def _prompt_quay_token(
+    ctx: AppContext, auth_path: Path, *, secret_read: Callable[[str], str]
+) -> str:
+    """Ask for the Quay read-only token, matching v1's ``prompt_apme_quay_token``."""
+    ctx.console.out("")
+    ctx.console.out("The preloaded portal image requires Quay read-only credentials.")
+    ctx.console.out(f"The token will be stored locally at {auth_path} with mode 0600.")
+    try:
+        token = secret_read("Quay read-only token (hidden): ").strip()
+    except (EOFError, OSError, getpass.GetPassWarning):
+        token = ""
+    if not token:
+        raise AddonError(
+            "A Quay pull token is required for the preloaded portal image.",
+            hint="Set AMCE_QUAY_PULL_TOKEN (or APME_QUAY_PULL_TOKEN), or run the command "
+            "again in a terminal to be asked for the token.",
+        )
+    return token
+
+
+def _preloaded_image_auth_vars(
+    ctx: AppContext,
+    ref: str,
+    user_vars: Mapping,
+    *,
+    secret_read: Callable[[str], str] = _getpass_secret,
+) -> Dict[str, str]:
     """Resolve pull credentials for the selected portal image, v1 parity.
 
     Returns playbook variable overrides; empty when the local build is selected
     or the caller supplies mirror credentials through ``REGISTRY_AUTH_FILE``.
+    A missing Quay token is asked for at a terminal (or with
+    ``AAP_DEMO_INTERACTIVE=1``) instead of failing, same as v1.
     """
     if not ref:
         return {}
@@ -400,16 +439,23 @@ def _preloaded_image_auth_vars(ctx: AppContext, ref: str, user_vars: Mapping) ->
         elif registry == "quay.io":
             username = _env_first(ctx, _QUAY_USERNAME_VARS) or _DEFAULT_ROBOT_USERNAME
             token = _env_first(ctx, _QUAY_TOKEN_VARS)
-            if not token:
-                raise AddonError(
-                    "A Quay pull token and username are required for the preloaded portal image.",
-                    hint="Set AMCE_QUAY_PULL_TOKEN (or APME_QUAY_PULL_TOKEN) and optionally "
-                    "AMCE_QUAY_USERNAME, or point AMCE_PRELOADED_IMAGE_AUTH_FILE at an "
-                    "auth.json file.",
-                )
             auth_path = _env_first(ctx, _AUTH_FILE_PATH_VARS)
             auth_file = str(auth_path or ctx.paths.legacy_dir / _QUAY_AUTH_FILE_NAME)
+            prompted = False
+            if not token:
+                if not prompts.can_ask(ctx.env):
+                    raise AddonError(
+                        "A Quay pull token and username are required for the "
+                        "preloaded portal image.",
+                        hint="Set AMCE_QUAY_PULL_TOKEN (or APME_QUAY_PULL_TOKEN) and "
+                        "optionally AMCE_QUAY_USERNAME, or point "
+                        "AMCE_PRELOADED_IMAGE_AUTH_FILE at an auth.json file.",
+                    )
+                token = _prompt_quay_token(ctx, Path(auth_file), secret_read=secret_read)
+                prompted = True
             _write_registry_auth_file(Path(auth_file), registry, username, token)
+            if prompted:
+                ctx.console.out("Quay pull credentials configured for the portal deployment.")
         else:
             # Mirror credentials are supplied by the caller, never invented here.
             auth_file = ""

@@ -181,6 +181,54 @@ def test_preloaded_image_auth_vars_saved_file_is_reused(app_ctx) -> None:
     assert not (app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json").exists()
 
 
+def test_preloaded_image_auth_vars_quay_token_prompted(app_ctx, monkeypatch) -> None:
+    # v1 parity: a missing token is asked for at a terminal and stored in the
+    # 0600 auth file instead of failing.
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
+    monkeypatch.setattr(apme_eap.prompts, "can_ask", lambda env: True)
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+
+    overrides = apme_eap._preloaded_image_auth_vars(
+        app_ctx,
+        "quay.io/org/repo:latest",
+        {},
+        secret_read=lambda prompt: "prompted-token",
+    )
+
+    auth_path = app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json"
+    assert overrides["apme_preloaded_image_auth_file"] == str(auth_path)
+    payload = json.loads(auth_path.read_text(encoding="utf-8"))
+    entry = payload["auths"]["quay.io"]
+    assert entry["username"] == "test-robot+reader"
+    assert entry["password"] == "prompted-token"
+    assert entry["auth"] == base64.b64encode(b"test-robot+reader:prompted-token").decode()
+
+
+def test_preloaded_image_auth_vars_quay_prompt_unavailable(app_ctx, monkeypatch) -> None:
+    # Without a terminal (and no AAP_DEMO_INTERACTIVE=1), keep the v1 error.
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
+    monkeypatch.setattr(apme_eap.prompts, "can_ask", lambda env: False)
+    with pytest.raises(AddonError, match="Quay pull token and username are required"):
+        apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
+
+
+def test_preloaded_image_auth_vars_quay_prompt_without_token(app_ctx, monkeypatch) -> None:
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
+    monkeypatch.setattr(apme_eap.prompts, "can_ask", lambda env: True)
+
+    def eof_read(prompt: str) -> str:
+        raise EOFError
+
+    for reader in (lambda prompt: "   ", eof_read):
+        with pytest.raises(AddonError, match="A Quay pull token is required"):
+            apme_eap._preloaded_image_auth_vars(
+                app_ctx, "quay.io/org/repo:latest", {}, secret_read=reader
+            )
+
+
 def test_architecture_check_refuses_mismatched_immutable_tag(app_ctx) -> None:
     app_ctx.runner.ok(
         ["kubectl", "get", "nodes", "-o", "jsonpath={.items[0].status.nodeInfo.architecture}"],
