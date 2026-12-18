@@ -142,6 +142,12 @@ leaves the account and binding in place. Previously issued tokens keep their ori
 
 The cluster still wants about 8 processors and 24 GB of memory. Demo jobs add work on top of AAP.
 
+Fleet and Satellite are the least-tested paths in this add-on. Enabling `product-demos` looks for
+a ready Fleet host and wires Automation Orchestrator into the demo workflows through it, and the
+Satellite domain needs a reachable Satellite server. Both paths are covered by unit tests, but
+neither has been validated against a live Fleet or Satellite environment. If you run them for
+real, share the result in issue #517.
+
 ## EDA Playground (experimental)
 
 `aap-demo enable eda-playground` runs the existing Bash deployment backend

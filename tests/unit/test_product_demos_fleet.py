@@ -98,6 +98,35 @@ def test_discovery_reports_cluster_errors(app_ctx):
         discover_fleet_host(app_ctx)
 
 
+def test_discovery_rejects_malformed_pod_json(app_ctx):
+    app_ctx.runner.ok(["kubectl", "get", "pods"], stdout="not json")
+    with pytest.raises(AddonError, match="could not inspect Fleet pods"):
+        discover_fleet_host(app_ctx)
+
+
+def test_discovery_reports_fleet_service_errors(app_ctx):
+    app_ctx.runner.ok(["kubectl", "get", "pods"], stdout=json.dumps({"items": [pod("a", "ubi9")]}))
+    app_ctx.runner.fail(["kubectl", "get", "services"], stderr="connection refused")
+    with pytest.raises(AddonError, match="could not inspect Fleet services"):
+        discover_fleet_host(app_ctx)
+
+
+def test_discovery_rejects_malformed_service_json(app_ctx):
+    app_ctx.runner.ok(["kubectl", "get", "pods"], stdout=json.dumps({"items": [pod("a", "ubi9")]}))
+    app_ctx.runner.ok(["kubectl", "get", "services"], stdout="{oops")
+    with pytest.raises(AddonError, match="could not inspect Fleet services"):
+        discover_fleet_host(app_ctx)
+
+
+def test_discovery_ignores_services_without_an_ssh_port(app_ctx):
+    ssh = service("a")
+    ssh["spec"]["ports"] = [{"port": 8080}]
+    app_ctx.runner.ok(["kubectl", "get", "pods"], stdout=json.dumps({"items": [pod("a", "ubi9")]}))
+    app_ctx.runner.ok(["kubectl", "get", "services"], stdout=json.dumps({"items": [ssh]}))
+    with pytest.raises(AddonError, match="no suitable.*Fleet"):
+        discover_fleet_host(app_ctx)
+
+
 def test_discovery_treats_missing_fleet_namespace_as_no_host(app_ctx):
     app_ctx.runner.fail(
         ["kubectl", "get", "pods"],
