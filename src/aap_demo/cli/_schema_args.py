@@ -53,6 +53,7 @@ CLI_ONLY_OPTIONS = frozenset(
         "--auto-attach-subscription",
         "--clear-credentials",
         "--all",
+        "--install-tools",
         "--dry-run",
         "--check",
         "--purge-creds",

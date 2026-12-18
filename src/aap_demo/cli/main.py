@@ -327,6 +327,13 @@ def build_parser(
     oc_parser.set_defaults(func=ops.oc)
     add("update", "Update aap-demo to the latest release").set_defaults(func=ops.update)
     add("version", "Show aap-demo version and build metadata").set_defaults(func=ops.version)
+    p = add("doctor", "Check host prerequisites for create")
+    p.add_argument(
+        "--install-tools",
+        action="store_true",
+        help="Install missing prerequisites (opt-in; never runs implicitly)",
+    )
+    p.set_defaults(func=ops.doctor)
     p = add("ocp-version-list", "List the OpenShift versions --ocp-version can build here")
     p.add_argument("--all", action="store_true", help="Also list versions aap-demo doesn't support")
     p.set_defaults(func=ops.ocp_version_list)

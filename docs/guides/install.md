@@ -39,6 +39,41 @@ Until 2.0.0 is out, every published version is a release candidate, and these co
 newest one. Once 2.0.0 is out, they install the newest finished release and skip later release candidates.
 To try a release candidate after that, name it, as in `pipx install 'aap-demo==2.1.0rc1'`.
 
+## Check host prerequisites
+
+`aap-demo doctor` reports, in one read-only pass, every tool `create` needs on this host:
+`kubectl` (or `oc`), `crc`, `podman`, and the `oc` PATH hand-off from `crc oc-env`. Each
+prerequisite is shown as present (with its version) or missing, with copy-pasteable install
+commands for your OS, and the command exits non-zero when a blocking prerequisite is missing.
+It never contacts a cluster, so it is safe to run on any machine.
+
+```text
+$ aap-demo doctor
+✓ kubectl or oc: present (Client Version: v1.35.12)
+✓ crc: present (crc version 2.64.0)
+✓ podman: present (podman version 4.9.4)
+✓ oc PATH hand-off (crc oc-env): present (/home/you/.crc/bin/oc/oc)
+```
+
+### Install the missing tools for me
+
+`aap-demo doctor --install-tools` is the opt-in installer: it provisions every missing blocking
+prerequisite first, then re-checks. Nothing is ever installed unless you pass the flag —
+`pipx install` and `create` never run it. Each tool comes from the best source for your OS:
+Homebrew or the OpenShift client mirror on macOS (checksum-verified, installed to
+`~/.local/bin`), the pinned `dl.k8s.io` release on Linux (checksum mandatory), winget on
+Windows, and `dnf`/`apt-get` for podman on Linux. CRC is the pinned release from
+`console.redhat.com`, verified before use. When a step needs something the installer cannot do
+here — a Red Hat sign-in, a package manager that is not installed — it prints the manual steps
+instead of guessing, and exits non-zero only if a blocking prerequisite is still missing.
+
+```text
+$ aap-demo doctor --install-tools
+install kubectl or oc: installed (oc, kubectl to /home/you/.local/bin)
+install crc: installed (the pinned release, verified and installed)
+✓ kubectl or oc: present (...)
+```
+
 ## Install kubectl if it is missing
 
 If you already have the OpenShift CLI (`oc`), you can skip this step for core v2 cluster commands.

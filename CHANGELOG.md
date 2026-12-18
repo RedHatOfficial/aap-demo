@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `aap-demo doctor` reports, in one read-only pass, every tool `create` needs (`kubectl` or `oc`,
+  `crc`, `podman`, and the `crc oc-env` PATH hand-off), with copy-pasteable install guidance for
+  your OS, and exits non-zero when a blocking prerequisite is missing. From #513.
+- `aap-demo doctor --install-tools` opt-in installer: provisions each missing blocking prerequisite
+  from the best source for the OS (Homebrew or the OpenShift mirror on macOS, the pinned
+  `dl.k8s.io` release on Linux, winget on Windows, `dnf`/`apt-get` for podman), verifies download
+  checksums, delegates CRC to the pinned managed release, and falls back to printed manual steps
+  when it cannot finish here. Nothing installs without the flag. From #514.
+
 - CI: the host trust tests for the Fedora/RHEL import path run on `fedora:latest`, UBI 9 and UBI 10
   instead of Fedora 42, which reached end of life in May 2026.
 - CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results
