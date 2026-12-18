@@ -185,6 +185,12 @@ def _install_missing_tools(ctx: AppContext, checks: List[Dict[str, Any]]) -> Lis
     return outcomes
 
 
+def _installed_bin(ctx: AppContext, name: str) -> Optional[str]:
+    """An executable --install-tools just placed in ~/.local/bin that PATH does not show yet."""
+    candidate = toolchain.install_bin_dir(ctx) / name
+    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+
+
 def doctor(ctx: AppContext, args: argparse.Namespace) -> int:
     """Report the host prerequisites ``create`` needs; safe to run anywhere.
 
@@ -196,7 +202,12 @@ def doctor(ctx: AppContext, args: argparse.Namespace) -> int:
     installs: List[Any] = []
     if getattr(args, "install_tools", False):
         installs = _install_missing_tools(ctx, checks)
-        checks = _prerequisite_checks(ctx)
+        # The installers may put binaries in ~/.local/bin, which this shell's PATH
+        # need not include; the re-check must see them or it reports "installed"
+        # immediately followed by "missing".
+        checks = _prerequisite_checks(
+            ctx, which=lambda name: shutil.which(name) or _installed_bin(ctx, name)
+        )
     ok = all(check["present"] or not check["blocking"] for check in checks)
 
     if is_structured(ctx.output):

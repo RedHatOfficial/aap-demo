@@ -175,3 +175,46 @@ def test_doctor_install_tools_json_reports_outcomes(app_ctx, host, monkeypatch) 
     data = json.loads(app_ctx.console.stdout_lines[0])
     assert data["ok"] is False
     assert [entry["status"] for entry in data["install"]] == ["manual", "failed"]
+
+
+def test_doctor_install_tools_recheck_sees_binaries_off_path(
+    app_ctx, host, fake_runner, tmp_path, monkeypatch
+) -> None:
+    """Review of #532: the installers write to ~/.local/bin, which this shell's
+    PATH need not include. Without a re-check that looks there too, doctor
+    prints "installed" and then "missing" and exits 1 on the same screen."""
+    from aap_demo.infra.toolchain import InstallOutcome
+
+    home = tmp_path / "home"
+    home.mkdir()
+    app_ctx.env["HOME"] = str(home)
+    bin_dir = home / ".local" / "bin"
+
+    def place(name):
+        def run(ctx, **kwargs):
+            exe = bin_dir / name
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
+            return [InstallOutcome(name, "installed")]
+
+        return run
+
+    # The host fixture keeps shutil.which empty: nothing is on PATH, ever.
+    monkeypatch.setattr(ops.toolchain, "install_clients", place("kubectl"))
+    monkeypatch.setattr(ops.toolchain, "install_crc", place("crc"))
+    monkeypatch.setattr(ops.toolchain, "install_podman", place("podman"))
+    # Only the client check resolves the full path; crc/podman run by bare name,
+    # exactly as in the other doctor tests.
+    fake_runner.ok(f"{bin_dir / 'kubectl'} version --client", "Client Version: v1.35.12")
+    fake_runner.ok("crc version", "crc version 2.64.0")
+    fake_runner.ok("podman --version", "podman version 4.9.4")
+
+    assert ops.doctor(app_ctx, argparse.Namespace(install_tools=True)) == 0
+
+    out = app_ctx.console.stdout
+    assert "install kubectl: installed" in out
+    assert "kubectl or oc: present" in out
+    assert "crc: present" in out
+    assert "podman: present" in out
+    assert "Install the missing prerequisites" not in out

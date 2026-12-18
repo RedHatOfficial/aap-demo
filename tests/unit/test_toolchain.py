@@ -275,3 +275,17 @@ def test_crc_reports_a_failed_installation(app_ctx, tmp_path, monkeypatch) -> No
         "status": "failed",
         "detail": "sign-in required",
     }
+
+
+# -- checksum edge cases -----------------------------------------------------
+
+
+def test_verify_refuses_an_empty_checksum_file(tmp_path) -> None:
+    """A truncated mirror response must fail cleanly, not with IndexError."""
+    archive = tmp_path / "client.tar.gz"
+    archive.write_bytes(b"payload")
+    sums = tmp_path / "client.sha256"
+    sums.write_bytes(b"")
+
+    with pytest.raises(AapDemoError, match="Checksum file is empty"):
+        toolchain._verify(archive, sums)

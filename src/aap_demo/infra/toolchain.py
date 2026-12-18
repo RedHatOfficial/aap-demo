@@ -66,7 +66,7 @@ def _which(which: Optional[Callable[[str], Optional[str]]], name: str) -> Option
     return (which or shutil.which)(name)
 
 
-def _bin_dir(ctx: Any) -> Path:
+def install_bin_dir(ctx: Any) -> Path:
     home = ctx.env.get("HOME") or str(Path.home())
     return Path(home) / ".local" / "bin"
 
@@ -90,7 +90,14 @@ def _sha256(path: Path) -> str:
 
 
 def _verify(archive: Path, sums: Path) -> None:
-    expected = sums.read_text(encoding="utf-8").split()[0]
+    parts = sums.read_text(encoding="utf-8").split()
+    if not parts:
+        # A truncated mirror response must not crash with IndexError mid-install.
+        raise AapDemoError(
+            "Checksum file is empty",
+            hint="The mirror returned no checksum; retry, or install the tool manually.",
+        )
+    expected = parts[0]
     actual = _sha256(archive)
     if expected != actual:
         raise AapDemoError(
@@ -167,7 +174,7 @@ def _install_macos_clients(
             "kubectl or oc", f"Unsupported architecture {machine}; see {KUBECTL_DOCS}"
         )
     url = OC_MIRROR.format(suffix=suffix)
-    bin_dir = _bin_dir(ctx)
+    bin_dir = install_bin_dir(ctx)
     installed: List[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -211,7 +218,7 @@ def _install_linux_kubectl(ctx: Any, machine: str) -> List[InstallOutcome]:
     if arch is None:
         return _manual("kubectl or oc", f"Unsupported architecture {machine}; see {KUBECTL_DOCS}")
     base = KUBECTL_MIRROR.format(version=KUBECTL_VERSION, arch=arch)
-    bin_dir = _bin_dir(ctx)
+    bin_dir = install_bin_dir(ctx)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         archive = work / "kubectl"
