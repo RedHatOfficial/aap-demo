@@ -485,7 +485,13 @@ def _preloaded_image_auth_vars(
             auth_file = str(auth_path or ctx.paths.legacy_dir / _QUAY_AUTH_FILE_NAME)
             prompted = False
             if not token:
-                if not prompts.can_ask(ctx.env):
+                stored = Path(auth_file)
+                if stored.is_file() and stored.stat().st_size > 0:
+                    # v1 persisted the credential path in its vars file so later
+                    # runs reused it; the stored read-only robot file is the
+                    # durable record here, so reuse it without prompting.
+                    ctx.console.out(f"Reusing stored Quay read-only credentials from {auth_file}.")
+                elif not prompts.can_ask(ctx.env):
                     raise AddonError(
                         "A Quay pull token and username are required for the "
                         "preloaded portal image.",
@@ -493,9 +499,11 @@ def _preloaded_image_auth_vars(
                         "optionally AMCE_QUAY_USERNAME, or point "
                         "AMCE_PRELOADED_IMAGE_AUTH_FILE at an auth.json file.",
                     )
-                token = _prompt_quay_token(ctx, Path(auth_file), secret_read=secret_read)
-                prompted = True
-            _write_registry_auth_file(Path(auth_file), registry, username, token)
+                else:
+                    token = _prompt_quay_token(ctx, Path(auth_file), secret_read=secret_read)
+                    prompted = True
+            if token:
+                _write_registry_auth_file(Path(auth_file), registry, username, token)
             if prompted:
                 ctx.console.out("Quay pull credentials configured for the portal deployment.")
         else:
