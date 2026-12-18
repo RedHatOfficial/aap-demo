@@ -12,6 +12,33 @@ import pytest
 from aap_demo.addons.ao.demos import import_demos
 
 
+def test_only_the_public_demo_repository_uses_github_download_host() -> None:
+    ref = "abcc1a1482a"
+    assert import_demos.archive_url(import_demos.UPSTREAM_REPOSITORY + ".git", ref) == (
+        f"https://codeload.github.com/ansible-tmm/aap-orchestrator-demos/tar.gz/{ref}"
+    )
+    mirror = "https://git.example.org/team/demos"
+    assert import_demos.archive_url(mirror + ".git/", ref) == f"{mirror}/archive/{ref}.tar.gz"
+
+
+@pytest.mark.parametrize("empty_file", [True, False])
+def test_download_retries_connection_refusals_and_requires_output(
+    monkeypatch, tmp_path, empty_file
+) -> None:
+    destination = tmp_path / "demos.tar.gz"
+
+    def fake_curl(argv, **kwargs):
+        assert argv[argv.index("--retry") + 1] == "3"
+        assert "--retry-connrefused" in argv
+        assert kwargs["timeout"] == import_demos.DOWNLOAD_TIMEOUT
+        if empty_file:
+            destination.touch()
+
+    monkeypatch.setattr(import_demos.subprocess, "run", fake_curl)
+    with pytest.raises(RuntimeError, match="no demo archive"):
+        import_demos.download_archive("https://example.invalid/demos.tar.gz", destination)
+
+
 def _archive(path: Path, *, extra: str | None = None) -> None:
     with tarfile.open(path, "w:gz") as archive:
         data = b"{}"

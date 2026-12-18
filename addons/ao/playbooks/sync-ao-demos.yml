@@ -7,7 +7,12 @@
     ao_api_host: ""
     ao_demo_repository: "https://github.com/ansible-tmm/aap-orchestrator-demos"
     ao_demo_ref: "abcc1a1482a"
-    ao_demo_source: "{{ ao_demo_repository.rstrip('/') }}/archive/{{ ao_demo_ref }}.tar.gz"
+    # Preserve custom mirrors and the original archive bytes for a supplied checksum.
+    ao_demo_source: >-
+      {{ 'https://codeload.github.com/ansible-tmm/aap-orchestrator-demos/tar.gz/' ~ ao_demo_ref
+         if ao_demo_repository.rstrip('/') == 'https://github.com/ansible-tmm/aap-orchestrator-demos'
+         and not (ao_demo_checksum | default(''))
+         else ao_demo_repository.rstrip('/') ~ '/archive/' ~ ao_demo_ref ~ '.tar.gz' }}
     ao_demo_project_id: ""
     ao_aap_credential_id: ""
     ao_aap_integration_id: ""
