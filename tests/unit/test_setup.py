@@ -26,9 +26,9 @@ def test_bootstrap_uses_pinned_package_specs() -> None:
 def test_bootstrap_package_spec_tracks_checkout_version(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     version_file = manager.repo_root / "src" / "aap_demo" / "__init__.py"
-    version_file.write_text('__version__ = "2.0.0rc4"\n', encoding="utf-8")
+    version_file.write_text('__version__ = "2.0.0rc5"\n', encoding="utf-8")
 
-    assert manager._package_spec() == "aap-demo==2.0.0rc4"
+    assert manager._package_spec() == "aap-demo==2.0.0rc5"
 
 
 def _manager(

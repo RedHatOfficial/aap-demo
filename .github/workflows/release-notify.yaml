@@ -26,7 +26,7 @@ on:
       tag:
         description: "Existing release tag to announce (for testing)"
         required: true
-        default: "v2.0.0rc4"
+        default: "v2.0.0rc5"
       channel:
         description: "Slack channel ID override (for testing in a DM)"
         required: false

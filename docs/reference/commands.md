@@ -37,7 +37,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `destroy` | Delete the cluster. `--reset` also clears saved settings. |
 | `update` | Upgrade the pipx install of the command. |
 | `completion [SHELL]` | Print the completion script for Bash, Zsh, Fish, or PowerShell. Use `--install` to load it in new shells or `--uninstall` to remove it. |
-| `version` | Print the installed version, such as `2.0.0rc4`, and how this copy was installed. A git install adds the commit, as in `2.0.0rc4+g27b505d`, and the `git+...@ref` it came from. |
+| `version` | Print the installed version, such as `2.0.0rc5`, and how this copy was installed. A git install adds the commit, as in `2.0.0rc5+g27b505d`, and the `git+...@ref` it came from. |
 | `ocp-version-list` | List the MicroShift versions `create --ocp-version` can build on this host, newest first: the stable version for each OpenShift release, which one is the default, and whether CRC ships it or `create` downloads it. `--all` adds versions aap-demo doesn't support. Needs no cluster. |
 | `addon list` | List add-ons and their installer commands. Use `--output json` or `--output yaml` for structured output. |
 | `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
