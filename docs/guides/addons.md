@@ -138,7 +138,11 @@ For OpenShift demos, the CLI first checks `OPENSHIFT_BEARER_TOKEN` and then the 
 `kubectl` context for a token. If neither supplies one, the CLI requests an eight-hour token
 for the demo service account, which has cluster administrator access. Re-enable
 `product-demos-base` to refresh a generated token before a later session. Disabling the add-on
-leaves the account and binding in place. Previously issued tokens keep their original expiry.
+removes only resources it created and can still identify by namespace and UID.
+It preserves pre-existing resources and shared bindings. Deleting the owned service account
+invalidates its tokens. For older installations without ownership records, inspect
+`apd-openshift-demo` and `apd-openshift-demo-admin` manually. If cleanup fails, tokens may
+remain valid. Retry `aap-demo disable product-demos-base` after checking the warning.
 
 The cluster still wants about 8 processors and 24 GB of memory. Demo jobs add work on top of AAP.
 

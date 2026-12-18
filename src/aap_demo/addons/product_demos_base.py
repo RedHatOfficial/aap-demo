@@ -707,6 +707,7 @@ class ProductDemosBaseAddon:
 
     def disable(self, ctx: AppContext, args: object) -> int:
         from aap_demo.addons.product_demos_domains import DOMAINS
+        from aap_demo.addons.product_demos_wiring import revoke_openshift_demo_access
 
         enabled = enabled_names(ctx)
         domain_names = {domain.addon_name for domain in DOMAINS.values()}
@@ -717,6 +718,7 @@ class ProductDemosBaseAddon:
                 hint="Disable them first: "
                 + "; ".join(f"aap-demo disable {name}" for name in dependents),
             )
+        revoke_openshift_demo_access(ctx, enabled=self.name in enabled)
         ee_name = ctx.env.get("PRODUCT_DEMOS_EE_NAME") or DEFAULT_EE
         ctx.console.note(
             "To remove APD resources, open Organizations in the AAP UI and delete "

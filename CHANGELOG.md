@@ -61,3 +61,5 @@
 - Ensure generated test users have complete profile fields for OIDC authentication.
 - Reconcile claims and user profile fields when re-enabling an existing Keycloak realm.
 - Add static and live regression coverage for generated claims and user configuration.
+- Disabling `product-demos-base` revokes owned demo access with UID checks, preserves shared
+  bindings and supports retry after failed cleanup (#516).

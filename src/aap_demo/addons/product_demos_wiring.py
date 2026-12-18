@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -107,20 +108,33 @@ def _create_openshift_token(ctx: AppContext) -> str:
     if not _kubectl_output(
         ctx, "get", "serviceaccount", SERVICE_ACCOUNT, "-n", namespace, "--ignore-not-found"
     ):
-        _kubectl_output(ctx, "create", "serviceaccount", SERVICE_ACCOUNT, "-n", namespace)
+        uid = _kubectl_output(
+            ctx,
+            "create",
+            "serviceaccount",
+            SERVICE_ACCOUNT,
+            "-n",
+            namespace,
+            "-o",
+            "jsonpath={.metadata.uid}",
+        )
+        _remember(ctx, "serviceaccount", uid)
 
     binding = _kubectl_output(
         ctx, "get", "clusterrolebinding", BINDING, "--ignore-not-found", "-o", "json"
     )
     if not binding:
-        _kubectl_output(
+        uid = _kubectl_output(
             ctx,
             "create",
             "clusterrolebinding",
             BINDING,
             "--clusterrole=cluster-admin",
             f"--serviceaccount={namespace}:{SERVICE_ACCOUNT}",
+            "-o",
+            "jsonpath={.metadata.uid}",
         )
+        _remember(ctx, "clusterrolebinding", uid)
     else:
         try:
             binding_data = as_dict(json.loads(binding))
@@ -146,6 +160,77 @@ def _create_openshift_token(ctx: AppContext) -> str:
     return _kubectl_output(
         ctx, "create", "token", SERVICE_ACCOUNT, "-n", namespace, "--duration=8h"
     )
+
+
+def _ownership(ctx: AppContext, kind: str) -> Path:
+    return ctx.paths.addon_dir("product-demos-base") / f"{kind}.json"
+
+
+def _remember(ctx: AppContext, kind: str, uid: str) -> None:
+    if not uid:
+        raise AddonError("OpenShift did not return a resource UID")
+    path = _ownership(ctx, kind)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"namespace": aap_namespace(ctx), "uid": uid}), encoding="utf-8")
+
+
+def _remove_owned(ctx: AppContext, kind: str, name: str, path: Path) -> None:
+    namespace = aap_namespace(ctx)
+    owner = as_dict(json.loads(path.read_text(encoding="utf-8")))
+    if owner.get("namespace") != namespace or not re.fullmatch("[a-z0-9][-a-z0-9]*", namespace):
+        raise AddonError("Namespace differs from the recorded installation")
+    account = kind == "serviceaccount"
+    scope = ["-n", namespace] if account else []
+    raw = _kubectl_output(ctx, "get", kind, name, *scope, "--ignore-not-found", "-o", "json")
+    if not raw:
+        path.unlink(missing_ok=True)
+        return
+    obj = as_dict(json.loads(raw))
+    meta = as_dict(obj.get("metadata"))
+    if not owner.get("uid") or meta.get("uid") != owner["uid"]:
+        raise AddonError("Resource has been replaced")
+    if not account:
+        expected = {"kind": "ServiceAccount", "namespace": namespace, "name": SERVICE_ACCOUNT}
+        if obj.get("subjects") != [expected]:
+            raise AddonError("Binding subjects changed")
+    # The API server must reject concurrent replacement or edits after our GET.
+    if not meta.get("resourceVersion"):
+        raise AddonError("Missing resource version")
+    url = (
+        f"/api/v1/namespaces/{namespace}/serviceaccounts/{name}"
+        if account
+        else f"/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/{name}"
+    )
+    options = {
+        "apiVersion": "v1",
+        "kind": "DeleteOptions",
+        "preconditions": {"uid": owner["uid"], "resourceVersion": meta["resourceVersion"]},
+    }
+    if not kubectl.run(ctx.runner, "delete", "--raw", url, "-f", "-", input=json.dumps(options)).ok:
+        raise AddonError("Conditional deletion failed")
+    path.unlink(missing_ok=True)
+
+
+def revoke_openshift_demo_access(ctx: AppContext, *, enabled: bool) -> None:
+    """Retry incomplete cleanup even after disable cleared the enabled flag."""
+    recorded = False
+    for kind, name in (("clusterrolebinding", BINDING), ("serviceaccount", SERVICE_ACCOUNT)):
+        path = _ownership(ctx, kind)
+        if not path.is_file():
+            continue
+        recorded = True
+        try:
+            _remove_owned(ctx, kind, name, path)
+        except (AapDemoError, OSError, ValueError) as exc:
+            ctx.console.warn(
+                f"Could not revoke {kind} {name}: {exc}. Inspect ownership and retry disable. "
+                "Previously issued tokens may remain valid until they expire."
+            )
+    if enabled and not recorded:
+        ctx.console.note(
+            f"No recorded ownership of {SERVICE_ACCOUNT} or {BINDING}. "
+            "Check older demo installations manually before removing shared resources."
+        )
 
 
 def _update_openshift(ctx: AppContext, client: ProductDemosClient, org: int) -> None:
