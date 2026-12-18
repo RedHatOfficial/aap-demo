@@ -718,8 +718,7 @@ class ProductDemosBaseAddon:
                 hint="Disable them first: "
                 + "; ".join(f"aap-demo disable {name}" for name in dependents),
             )
-        if self.name in enabled:
-            revoke_openshift_demo_access(ctx)
+        revoke_openshift_demo_access(ctx, enabled=self.name in enabled)
         ee_name = ctx.env.get("PRODUCT_DEMOS_EE_NAME") or DEFAULT_EE
         ctx.console.note(
             "To remove APD resources, open Organizations in the AAP UI and delete "

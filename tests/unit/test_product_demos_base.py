@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from aap_demo.addons import product_demos_base as base
+from aap_demo.addons import product_demos_wiring as wiring
 from aap_demo.addons.ao.api import Response
 from aap_demo.addons.product_demos_api import RequestRejected
 from aap_demo.core.errors import AddonError
@@ -135,8 +136,6 @@ def base_context(app_ctx, fake_runner, monkeypatch):
         "aap-controller-task-1",
     )
     fake_runner.ok("kubectl exec -i -n demo-ns aap-controller-task-1 -- awx-manage shell -c")
-    fake_runner.ok("kubectl delete serviceaccount apd-openshift-demo -n demo-ns --ignore-not-found")
-    fake_runner.ok("kubectl delete clusterrolebinding apd-openshift-demo-admin --ignore-not-found")
     monkeypatch.setattr(base.time, "sleep", lambda _delay: None)
     return app_ctx
 
@@ -531,8 +530,6 @@ def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(
     addon = base.ProductDemosBaseAddon()
     base_context.config.set("addons.enabled", ["monitoring", addon.name])
     base_context.env = {"PRODUCT_DEMOS_EE_NAME": "Custom Demos EE"}
-    fake_runner.ok("kubectl delete serviceaccount apd-openshift-demo -n demo-ns --ignore-not-found")
-    fake_runner.ok("kubectl delete clusterrolebinding apd-openshift-demo-admin --ignore-not-found")
 
     assert addon.disable(base_context, argparse.Namespace()) == 0
 
@@ -540,42 +537,51 @@ def test_base_disable_prints_manual_cleanup_and_removes_only_base_state(
     assert "Ansible Product Demos (APD)" in base_context.console.stdout
     assert "Custom Demos EE" in base_context.console.stdout
     assert not fake_apd_api.calls
-    # Disabling revokes the demo OpenShift access so no issued token survives.
-    assert [tuple(call.argv) for call in base_context.runner.calls] == [
-        (
-            "kubectl",
-            "delete",
-            "serviceaccount",
-            "apd-openshift-demo",
-            "-n",
-            "demo-ns",
-            "--ignore-not-found",
-        ),
-        (
-            "kubectl",
-            "delete",
-            "clusterrolebinding",
-            "apd-openshift-demo-admin",
-            "--ignore-not-found",
-        ),
-    ]
+    assert not fake_runner.calls  # No ownership records, even though the base was enabled.
 
 
-def test_base_disable_warns_when_revoking_openshift_access_fails(base_context, fake_apd_api):
-    from aap_demo.exec.runner import FakeRunner
-
+def test_revoke_retries_with_uid_preconditions(base_context, fake_runner):
     addon = base.ProductDemosBaseAddon()
     base_context.config.set("addons.enabled", [addon.name])
-    # A fresh runner: the fixture's ok rules would otherwise match first.
-    runner = FakeRunner()
-    runner.fail("kubectl delete serviceaccount apd-openshift-demo")
-    runner.fail("kubectl delete clusterrolebinding apd-openshift-demo-admin")
-    base_context.runner = runner
-
+    wiring._remember(base_context, "serviceaccount", "original")
+    get = "kubectl get serviceaccount apd-openshift-demo"
+    delete = "kubectl delete --raw /api/v1/namespaces/demo-ns/serviceaccounts/apd-openshift-demo"
+    fake_runner.fail(get)
     assert addon.disable(base_context, argparse.Namespace()) == 0
+    assert "may remain valid" in base_context.console.stderr
+    assert wiring._ownership(base_context, "serviceaccount").exists()
+    from aap_demo.exec.runner import FakeRunner
 
-    assert base_context.config.get("addons.enabled") == []
-    assert "may remain valid until they expire" in base_context.console.stderr
+    retry = FakeRunner()
+    base_context.runner = retry
+    meta = {"uid": "original", "resourceVersion": "17"}
+    retry.ok(get, json.dumps({"metadata": meta})).ok(delete)
+    assert addon.disable(base_context, argparse.Namespace()) == 0
+    assert json.loads(retry.calls[-1].input)["preconditions"] == meta
+    assert not wiring._ownership(base_context, "serviceaccount").exists()
+
+
+@pytest.mark.parametrize(
+    "uid,shared", [("replaced", False), ("original", True), ("original", False)]
+)
+def test_revoke_preserves_shared_or_replaced_binding(base_context, fake_runner, uid, shared):
+    wiring._remember(base_context, "clusterrolebinding", "original")
+    subjects = [{"kind": "ServiceAccount", "namespace": "demo-ns", "name": wiring.SERVICE_ACCOUNT}]
+    if shared:
+        subjects.append({"kind": "User", "name": "other"})
+    obj = {"metadata": {"uid": uid, "resourceVersion": "21"}, "subjects": subjects}
+    fake_runner.ok("kubectl get clusterrolebinding", json.dumps(obj))
+    if uid == "original" and not shared:
+        fake_runner.ok("kubectl delete --raw")
+    wiring.revoke_openshift_demo_access(base_context, enabled=True)
+    assert fake_runner.called("kubectl delete --raw") == (uid == "original" and not shared)
+
+
+def test_revoke_preserves_other_namespace(base_context, fake_runner):
+    wiring._remember(base_context, "serviceaccount", "original")
+    base_context.config.set("core.namespace", "other")
+    wiring.revoke_openshift_demo_access(base_context, enabled=True)
+    assert not fake_runner.calls
 
 
 def test_base_disable_skips_revocation_when_base_was_not_enabled(base_context, fake_apd_api):

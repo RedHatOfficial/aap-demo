@@ -30,10 +30,12 @@ INGRESS = "kubectl get ingresses.config/cluster -o jsonpath={.spec.domain} --req
 CONTEXT_TOKEN = "kubectl config view --minify --raw -o jsonpath={.users[0].user.token}"
 SERVICE_ACCOUNT = "kubectl get serviceaccount apd-openshift-demo -n demo-ns --ignore-not-found"
 BINDING = "kubectl get clusterrolebinding apd-openshift-demo-admin --ignore-not-found -o json"
-CREATE_ACCOUNT = "kubectl create serviceaccount apd-openshift-demo -n demo-ns"
+CREATE_ACCOUNT = (
+    "kubectl create serviceaccount apd-openshift-demo -n demo-ns -o jsonpath={.metadata.uid}"
+)
 CREATE_BINDING = (
     "kubectl create clusterrolebinding apd-openshift-demo-admin --clusterrole=cluster-admin "
-    "--serviceaccount=demo-ns:apd-openshift-demo"
+    "--serviceaccount=demo-ns:apd-openshift-demo -o jsonpath={.metadata.uid}"
 )
 CREATE_TOKEN = "kubectl create token apd-openshift-demo -n demo-ns --duration=8h"
 
@@ -226,8 +228,8 @@ def test_openshift_token_precedence_and_in_memory_payload(app_ctx, apd, source):
         app_ctx.runner.ok(CONTEXT_TOKEN)
         app_ctx.runner.ok(CREATE_TOKEN, SENTINEL + "\n")
         if source == "generated":
-            app_ctx.runner.ok(SERVICE_ACCOUNT).ok(CREATE_ACCOUNT)
-            app_ctx.runner.ok(BINDING).ok(CREATE_BINDING)
+            app_ctx.runner.ok(SERVICE_ACCOUNT).ok(CREATE_ACCOUNT, "sa-id")
+            app_ctx.runner.ok(BINDING).ok(CREATE_BINDING, "binding-id")
             commands = [CONTEXT_TOKEN, SERVICE_ACCOUNT, CREATE_ACCOUNT, BINDING, CREATE_BINDING]
         else:
             app_ctx.runner.ok(SERVICE_ACCOUNT, "serviceaccount/apd-openshift-demo")
@@ -256,6 +258,8 @@ def test_openshift_token_precedence_and_in_memory_payload(app_ctx, apd, source):
     _update_openshift(app_ctx, client, 2)
 
     assert app_ctx.runner.commands == commands
+    for kind in ("serviceaccount", "clusterrolebinding"):
+        assert wiring._ownership(app_ctx, kind).exists() == (source == "generated")
     assert http.writes == [
         (
             "PATCH",
@@ -289,7 +293,7 @@ def test_openshift_failures_omit_kubectl_output(app_ctx, apd, stage):
     if stage == BINDING:
         app_ctx.runner.ok(BINDING, json.dumps({"detail": SENTINEL}))
     else:
-        app_ctx.runner.ok(BINDING).ok(CREATE_BINDING)
+        app_ctx.runner.ok(BINDING).ok(CREATE_BINDING, "binding-id")
         app_ctx.runner.fail(CREATE_TOKEN, stderr=SENTINEL)
 
     with pytest.raises(AddonError) as error:
