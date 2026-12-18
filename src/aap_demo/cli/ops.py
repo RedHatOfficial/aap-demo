@@ -97,7 +97,6 @@ def _prerequisite_checks(
     ctx: AppContext,
     *,
     which: Optional[Callable[[str], Optional[str]]] = None,
-    windows: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
     """Every tool ``create`` needs, present or missing, without a cluster call.
 
@@ -109,9 +108,10 @@ def _prerequisite_checks(
     finder = which or shutil.which
     checks: List[Dict[str, Any]] = []
 
-    client = None
-    if preflight.has_kubectl(finder, windows=windows):
-        client = finder("kubectl") or finder("oc")
+    # Match native client selection, including CRC's off-PATH oc and the
+    # Windows guard against relative search directories.
+    resolved = oc_mod.resolve_oc(ctx.env)
+    client = finder("kubectl") or resolved
     checks.append(
         {
             "name": "kubectl or oc",
@@ -142,14 +142,13 @@ def _prerequisite_checks(
                 "name": name,
                 "present": path is not None,
                 "path": path,
-                "version": _tool_version(ctx, argv) if path else "",
+                "version": _tool_version(ctx, [path, *argv[1:]]) if path else "",
                 "blocking": True,
                 "hint": "" if path else hint,
                 "detail": "",
             }
         )
 
-    resolved = oc_mod.resolve_oc(ctx.env)
     checks.append(
         {
             "name": "oc PATH hand-off (crc oc-env)",
@@ -243,9 +242,7 @@ def doctor(ctx: AppContext, args: argparse.Namespace) -> int:
             status="info",
         )
     elif installs:
-        ctx.console.report(
-            "Prerequisites installed. Run aap-demo create again.", status="info"
-        )
+        ctx.console.report("Prerequisites installed. Run aap-demo create again.", status="info")
     return 0 if ok else 1
 
 

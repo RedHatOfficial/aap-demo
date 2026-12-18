@@ -111,7 +111,11 @@ def test_macos_without_kubectl_falls_back_to_homebrew(
 ) -> None:
     _home(app_ctx, tmp_path)
     archive = _tarball({"oc": b"oc"})  # no kubectl in the archive
-    monkeypatch.setattr(toolchain, "_download", _fake_download({"client.tar.gz": archive}))
+    monkeypatch.setattr(
+        toolchain,
+        "_download",
+        _fake_download({"client.tar.gz": archive, "client.sha256": _sha(archive).encode()}),
+    )
     fake_runner.ok("brew install kubernetes-cli")
 
     outcomes = toolchain.install_clients(
@@ -289,3 +293,24 @@ def test_verify_refuses_an_empty_checksum_file(tmp_path) -> None:
 
     with pytest.raises(AapDemoError, match="Checksum file is empty"):
         toolchain._verify(archive, sums)
+
+
+@pytest.mark.parametrize("brew", [True, False])
+def test_missing_checksum_never_installs_archive(app_ctx, tmp_path, monkeypatch, fake_runner, brew):
+    home = _home(app_ctx, tmp_path)
+    target = home / ".local" / "bin" / "oc"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"original")
+    archive = _tarball({"oc": b"new", "kubectl": b"new"})
+    monkeypatch.setattr(toolchain, "_download", _fake_download({"client.tar.gz": archive}))
+    tools = {"xattr": "/usr/bin/xattr"}
+    if brew:
+        tools["brew"] = "/opt/homebrew/bin/brew"
+        fake_runner.ok("brew install kubernetes-cli")
+    result = toolchain.install_clients(
+        app_ctx, system="Darwin", machine="arm64", which=_which(tools)
+    )
+    assert result[0].status == ("installed" if brew else "manual")
+    assert target.read_bytes() == b"original"
+    assert not (target.parent / "kubectl").exists()
+    assert not fake_runner.called("xattr")

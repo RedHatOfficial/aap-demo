@@ -35,8 +35,7 @@ OC_MIRROR = (
 )
 KUBECTL_MIRROR = "https://dl.k8s.io/release/{version}/bin/linux/{arch}/kubectl"
 HOMEBREW_INSTALL = (
-    '/bin/bash -c "$(curl -fsSL '
-    "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)'
 )
 PODMAN_DOCS = "https://podman.io/getting-started/installation"
 KUBECTL_DOCS = "https://kubernetes.io/docs/tasks/tools/"
@@ -170,9 +169,7 @@ def _install_macos_clients(
 ) -> List[InstallOutcome]:
     suffix = _OC_MAC_SUFFIX.get(machine)
     if suffix is None:
-        return _manual(
-            "kubectl or oc", f"Unsupported architecture {machine}; see {KUBECTL_DOCS}"
-        )
+        return _manual("kubectl or oc", f"Unsupported architecture {machine}; see {KUBECTL_DOCS}")
     url = OC_MIRROR.format(suffix=suffix)
     bin_dir = install_bin_dir(ctx)
     installed: List[str] = []
@@ -180,15 +177,18 @@ def _install_macos_clients(
         work = Path(tmp)
         archive = work / "client.tar.gz"
         _download(ctx, url, archive)
-        # The mirror does not always publish a checksum; verify when it does,
-        # the same best-effort install.sh applies before clearing quarantine.
         sums = work / "client.sha256"
         try:
             _download(ctx, url + ".sha256", sums)
-            _verify(archive, sums)
         except AapDemoError:
-            if sums.exists():
-                raise
+            # Never install or remove quarantine from an unverified download.
+            if _which(which, "brew"):
+                return _run_pkg(ctx, ["brew", "install", "kubernetes-cli"], "kubectl or oc")
+            return _manual(
+                "kubectl or oc",
+                f"Checksum unavailable. Install a verified client from {KUBECTL_DOCS}",
+            )
+        _verify(archive, sums)
         members = _extract(archive, work, ("oc", "kubectl"))
         for name in members:
             source = work / name
