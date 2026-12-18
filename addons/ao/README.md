@@ -244,6 +244,11 @@ exports from the TMM repository and updates AO through its API. The addon launch
 job through AAP; the local importer remains only as a bootstrap fallback when the AAP
 job cannot be launched yet.
 
+The sync processes exports sequentially on `localhost`. Earlier versions added
+a local inventory alias for each export, which Controller counted as a separate
+automated host. Updating the playbook leaves historical usage records intact.
+Check the job host summary for `localhost` after syncing.
+
 ### Replica profile
 
 The local development default uses one replica each for the AO backend, UI, and
