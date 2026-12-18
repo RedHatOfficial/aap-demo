@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import stat
 import tarfile
 from pathlib import Path
@@ -23,6 +24,26 @@ PINNED = toolchain.KUBECTL_VERSION
 
 
 # -- helpers ----------------------------------------------------------------
+
+
+@pytest.fixture
+def executable_modes(monkeypatch):
+    """NTFS does not report POSIX execute bits. Check the requested mode everywhere."""
+    modes = {}
+    original = Path.chmod
+
+    def record(path, mode, **kwargs):
+        modes[path] = mode
+        return original(path, mode, **kwargs)
+
+    monkeypatch.setattr(Path, "chmod", record)
+
+    def check(path):
+        assert modes[path] & stat.S_IXUSR
+        if os.name == "posix":
+            assert path.stat().st_mode & stat.S_IXUSR
+
+    return check
 
 
 def _home(ctx: Any, tmp_path: Path) -> Path:
@@ -68,7 +89,7 @@ def _which(found: Dict[str, str]):
 
 
 def test_macos_installs_oc_and_kubectl_from_the_mirror(
-    app_ctx, tmp_path, monkeypatch, fake_runner
+    executable_modes, app_ctx, tmp_path, monkeypatch, fake_runner
 ) -> None:
     fake_runner.ok("xattr")  # quarantine cleared after the checksum passed
     home = _home(app_ctx, tmp_path)
@@ -89,7 +110,7 @@ def test_macos_installs_oc_and_kubectl_from_the_mirror(
     for name in ("oc", "kubectl"):
         target = installed / name
         assert target.read_bytes().startswith(b"#!/bin/sh")
-        assert target.stat().st_mode & stat.S_IXUSR
+        executable_modes(target)
     assert "PATH" in outcomes[0].detail  # ~/.local/bin may not be on PATH yet
 
 
@@ -144,7 +165,7 @@ def test_macos_unsupported_architecture_installs_nothing(app_ctx, tmp_path, monk
 
 
 def test_linux_installs_pinned_kubectl_with_mandatory_checksum(
-    app_ctx, tmp_path, monkeypatch
+    executable_modes, app_ctx, tmp_path, monkeypatch
 ) -> None:
     home = _home(app_ctx, tmp_path)
     payload = b"#!/bin/sh fake kubectl\n"
@@ -164,7 +185,7 @@ def test_linux_installs_pinned_kubectl_with_mandatory_checksum(
     assert any("dl.k8s.io" in url and url.endswith(".sha256") for url in downloaded)
     target = home / ".local" / "bin" / "kubectl"
     assert target.read_bytes() == payload
-    assert target.stat().st_mode & stat.S_IXUSR
+    executable_modes(target)
 
 
 def test_linux_unsupported_architecture_installs_nothing(app_ctx, tmp_path, monkeypatch) -> None:
