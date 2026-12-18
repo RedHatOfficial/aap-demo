@@ -11,6 +11,14 @@ name: Release Slack notification
 # release notes instead.
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      SLACK_BOT_TOKEN:
+        required: true
   release:
     types: [published]
   workflow_dispatch:
@@ -34,12 +42,14 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Read the release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          TEST_TAG: ${{ inputs.tag }}
+          REQUESTED_TAG: ${{ inputs.tag }}
           # Release-event fields go through env: so the Actions expression
           # engine never interpolates them into the bash script itself
           # (env values are not re-parsed as shell).
@@ -47,8 +57,8 @@ jobs:
           EVENT_URL: ${{ github.event.release.html_url }}
           EVENT_BODY: ${{ github.event.release.body }}
         run: |
-          if [ -n "$TEST_TAG" ]; then
-            tag="$TEST_TAG"
+          if [ -n "$REQUESTED_TAG" ]; then
+            tag="$REQUESTED_TAG"
             url=$(gh release view "$tag" --json url --jq .url)
             body=$(gh release view "$tag" --json body --jq .body)
           else
