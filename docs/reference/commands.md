@@ -23,6 +23,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `start` / `stop` | Turn the cluster on or off. |
 | `idle true` / `idle false` | Pause or wake AAP. No word after `idle` prints the current state. |
 | `watch` | Follow an install or a wake-up until it settles. |
+| `cancel` | Stop the `aap-demo` command running in another terminal. Records left by a command that already exited are cleaned up. |
 | `ssh` | Open a shell on the cluster machine. |
 | `oc …` | Run `oc` against this cluster. Everything after `oc` is passed through. |
 | `kubeconfig` | Refresh the login file and the `aap-demo` context in `~/.kube/config`. |

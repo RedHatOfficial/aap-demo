@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import argparse
 import os
+import platform
 import re
+import signal
 import sys
+import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from aap_demo.cluster import developer_subscription
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import runtime as runtime_mod
 from aap_demo.core import config as config_mod
-from aap_demo.core import migration, output, schema
+from aap_demo.core import migration, operations, output, schema
 from aap_demo.core import version as version_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import (
@@ -68,6 +71,155 @@ def version(ctx: AppContext, args: argparse.Namespace) -> int:
 
     output.render(ctx.console, data, output=ctx.output, text=text)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Cancel running operations (#511)
+# ---------------------------------------------------------------------------
+
+#: Seconds between SIGTERM and SIGKILL when cancelling an operation.
+CANCEL_GRACE_SECONDS = 5.0
+
+#: Tokens that mark a pid's command line as an aap-demo run. The guard exists
+#: so a recycled pid is never killed because of a stale record.
+_AAP_DEMO_TOKENS = ("aap", "python")
+
+
+def _ps_args(ctx: AppContext, pid: int) -> Optional[str]:
+    """The command line of ``pid``, or ``None`` when the process is gone."""
+    result = ctx.runner.run(["ps", "-p", str(pid), "-o", "args="], check=False)
+    if result.returncode != 0:
+        return None
+    return (result.stdout or "").strip()
+
+
+def _descendants(ctx: AppContext, pid: int) -> List[int]:
+    """Direct children of ``pid``. One level: each child's own tree dies with it."""
+    result = ctx.runner.run(["ps", "-ax", "-o", "pid=", "-o", "ppid="], check=False)
+    if result.returncode != 0:
+        return []
+    children: List[int] = []
+    for line in (result.stdout or "").splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[1] == str(pid):
+            try:
+                children.append(int(fields[0]))
+            except ValueError:
+                continue
+    return children
+
+
+def _operation_state(ctx: AppContext, pid: int, windows: bool) -> str:
+    """``live``, ``gone`` (pid exited), or ``reused`` (pid belongs to something else)."""
+    if windows:
+        # shortcut: tasklist only shows the image name, so a recycled pid that
+        # happens to be another python.exe still reads as live. Upgrade to a
+        # command-line query (WMIC/CIM) if false-kills ever matter.
+        result = ctx.runner.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], check=False
+        )
+        line = (result.stdout or "").strip()
+        if not line or "No tasks" in line:
+            return "gone"
+        return "live" if any(token in line.lower() for token in _AAP_DEMO_TOKENS) else "reused"
+    args = _ps_args(ctx, pid)
+    if not args:
+        return "gone"
+    return "live" if any(token in args.lower() for token in _AAP_DEMO_TOKENS) else "reused"
+
+
+def _cancel_operation(ctx: AppContext, pid: int, windows: bool) -> Optional[str]:
+    """Kill ``pid`` and its children. ``None`` means success; else the reason."""
+    if windows:
+        result = ctx.runner.run(["taskkill", "/T", "/F", "/PID", str(pid)], check=False)
+        if result.returncode == 0:
+            return None
+        detail = (result.stderr or result.stdout or "").strip()
+        return detail or f"taskkill exited {result.returncode}"
+    pids = [pid, *_descendants(ctx, pid)]
+    for target in pids:
+        try:
+            os.kill(target, signal.SIGTERM)
+        except ProcessLookupError:
+            continue  # exited between the listing and the signal
+        except PermissionError as exc:
+            return f"pid {target}: {exc}"
+    deadline = time.monotonic() + CANCEL_GRACE_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(min(0.25, max(deadline - time.monotonic(), 0.0)))
+        if all(not _ps_args(ctx, target) for target in pids):
+            return None
+    for target in pids:
+        try:
+            os.kill(target, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    if any(_ps_args(ctx, target) for target in pids):
+        return f"pid {pid} survived SIGKILL"
+    return None
+
+
+def cancel(ctx: AppContext, args: argparse.Namespace) -> int:
+    """Stop every running aap-demo operation; exits 0 when nothing ran (#511).
+
+    Killing a record whose pid is gone or was recycled only removes the record.
+    Cancelling mid-operation can leave a partial cluster, so the output points
+    at ``status``, ``diagnose`` and ``repair``; no state is repaired here.
+    """
+    del args
+    windows = platform.system() == "Windows"
+    cancelled: List[Dict[str, Any]] = []
+    stale: List[Dict[str, Any]] = []
+    failed: List[Dict[str, Any]] = []
+    for op in operations.read_operations(ctx.paths):
+        pid = int(op["pid"])
+        if pid == os.getpid():
+            continue  # cancel is never recorded, but never kill ourselves
+        command = str(op.get("command", "?"))
+        record = Path(str(op.pop("_path")))
+        state = _operation_state(ctx, pid, windows)
+        if state != "live":
+            record.unlink(missing_ok=True)
+            stale.append({"pid": pid, "command": command, "state": state})
+            continue
+        reason = _cancel_operation(ctx, pid, windows)
+        record.unlink(missing_ok=True)
+        entry: Dict[str, Any] = {"pid": pid, "command": command}
+        if reason:
+            entry["detail"] = reason
+            failed.append(entry)
+        else:
+            cancelled.append(entry)
+
+    if is_structured(ctx.output):
+        output.render(
+            ctx.console,
+            {"ok": not failed, "cancelled": cancelled, "stale": stale, "failed": failed},
+            output=ctx.output,
+        )
+        return 1 if failed else 0
+
+    for entry in stale:
+        ctx.console.report(
+            f"{entry['command']} (pid {entry['pid']}): record was {entry['state']}; removed",
+            status="info",
+        )
+    for entry in cancelled:
+        ctx.console.report(f"cancelled {entry['command']} (pid {entry['pid']})", status="ok")
+    for entry in failed:
+        ctx.console.report(
+            f"could not cancel {entry['command']} (pid {entry['pid']}): {entry.get('detail', '')}",
+            status="fail",
+        )
+    if not (cancelled or stale or failed):
+        ctx.console.report("no running aap-demo operations", status="ok")
+    if cancelled:
+        ctx.console.report(
+            "Cancelling can leave a partial cluster or deployment. Run aap-demo status, "
+            "then aap-demo diagnose or aap-demo repair if needed.",
+            status="info",
+        )
+    return 1 if failed else 0
 
 
 def ocp_version_list(ctx: AppContext, args: argparse.Namespace) -> int:
