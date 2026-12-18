@@ -44,10 +44,11 @@ The Secret must contain base64-encoded `username` and `password` keys. The addon
 AAP admin credential for scraping and refuses an HTTP endpoint. A Secret you supply is never
 deleted by `disable`.
 
-`enable` prints the Grafana URL, username and password. `status monitoring` shows them again,
-and `aap-demo status` lists them under Credentials while the addon is enabled. The password is
-also stored in the credential file under the addon state directory. Prometheus and the adapter
-are cluster-internal, so neither is shown.
+`enable` prints the Grafana URL, username and password. `status monitoring` shows them again.
+While the addon is enabled, `aap-demo status` also lists the Grafana route and username under
+Credentials; its password appears there only with `AAP_MONITORING_SHOW_PASSWORD=1`, the same
+opt-in `status monitoring` honors. The password is stored in the credential file under the addon
+state directory. Prometheus and the adapter are cluster-internal, so neither is shown.
 
 The alias below addresses the same Python addon:
 

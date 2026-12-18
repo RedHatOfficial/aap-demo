@@ -10,6 +10,9 @@
   through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
   warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
   See [Writing a command plugin](docs/guides/plugins.md).
+- `aap-demo status` lists the Grafana route and username under Credentials while the monitoring
+  addon is enabled, so the Grafana login is discoverable from the overall status. The password
+  still appears only with `AAP_MONITORING_SHOW_PASSWORD=1`. From #520.
 - CI: every workflow declares read-only top-level `permissions:` (OpenSSF Scorecard
   Token-Permissions). The one job that needs write access, Retry Unplaced Jobs, gets it at the job
   level.
