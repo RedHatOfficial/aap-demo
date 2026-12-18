@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- `aap-demo status` lists the Grafana route and username under Credentials while the monitoring
-  addon is enabled, so the Grafana login is discoverable from the overall status. The password
-  still appears only with `AAP_MONITORING_SHOW_PASSWORD=1`. From #520.
-
 - CI: the host trust tests for the Fedora/RHEL import path run on `fedora:latest`, UBI 9 and UBI 10
   instead of Fedora 42, which reached end of life in May 2026.
 - CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results
@@ -14,6 +10,9 @@
   through the `aap_demo.commands` entry-point group. A plugin that can't load is skipped with one
   warning, `aap-demo version` lists loaded plugins, and `AAP_DEMO_NO_PLUGINS=1` turns them off.
   See [Writing a command plugin](docs/guides/plugins.md).
+- `aap-demo status` lists the Grafana route and username under Credentials while the monitoring
+  addon is enabled, so the Grafana login is discoverable from the overall status. The password
+  still appears only with `AAP_MONITORING_SHOW_PASSWORD=1`. From #520.
 - CI: every workflow declares read-only top-level `permissions:` (OpenSSF Scorecard
   Token-Permissions). The one job that needs write access, Retry Unplaced Jobs, gets it at the job
   level.
