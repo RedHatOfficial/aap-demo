@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `apme-eap`: the native launcher resolves the portal image reference and Quay pull
+  credentials itself, with the same values the v1 launcher used. `AMCE_PRELOADED_IMAGE_REF`
+  (or the legacy `APME_PRELOADED_IMAGE_REF`) overrides the image, accepts a `@sha256:`
+  digest or an architecture-pinned immutable tag, and an empty value selects the local
+  build. `AMCE_QUAY_USERNAME` / `AMCE_QUAY_PULL_TOKEN` (or `APME_*`) configure the
+  read-only pull credentials, `AMCE_PRELOADED_IMAGE_AUTH_FILE` reuses an existing
+  auth.json, and `AMCE_PRELOADED_IMAGE_PULL_SECRET` names the pull secret. An
+  architecture-suffixed tag that does not match the cluster nodes fails before any
+  cluster change. See [ADR-058](docs/adr/058-amce-operator-based-deployment.md).
+
+
 - The package metadata and the docs now list the project's maintainers, the main reviewers of the
   project. They show on the PyPI project page and in
   [Maintainers](docs/reference/maintainers.md). From #540.

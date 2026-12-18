@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -25,6 +26,8 @@ def _env(app_ctx) -> None:
         "APME_EAP_CLUSTER_DOMAIN": "apps.example.test",
         "APME_EAP_AAP_HOST": "https://aap.apps.example.test",
         "APME_EAP_AAP_PASSWORD": "redacted-password",  # pragma: allowlist secret
+        "APME_QUAY_USERNAME": "test-robot+reader",
+        "APME_QUAY_PULL_TOKEN": "test-quay-token",  # pragma: allowlist secret
     }
 
 
@@ -69,6 +72,208 @@ def _registry_ready(app_ctx) -> None:
         ["kubectl", "get", "route", "registry", "-n", "aap-demo-registry"],
         stdout="registry-aap-demo-registry.apps.example.test",
     )
+
+
+def _playbook_call(app_ctx):
+    def normalized(path: str) -> str:
+        return path.replace("\\", "/").removesuffix(".exe")
+
+    return next(
+        call
+        for call in app_ctx.runner.calls
+        if normalized(call.argv[0]).endswith("/ansible-playbook")
+    )
+
+
+def _extra_vars(call) -> dict:
+    merged = {}
+    for index, arg in enumerate(call.argv):
+        if arg == "-e" and index + 1 < len(call.argv):
+            value = call.argv[index + 1]
+            if value.startswith("{"):
+                merged.update(json.loads(value))
+    return merged
+
+
+def test_effective_preloaded_image_ref_precedence(app_ctx) -> None:
+    root = apme_eap._addon_root()
+
+    app_ctx.env = {}
+    assert (
+        apme_eap.effective_preloaded_image_ref(app_ctx, root, {})
+        == "quay.io/ansible-automation-platform-dev-preview/automation-portal:latest"
+    )
+    assert (
+        apme_eap.effective_preloaded_image_ref(app_ctx, root, {"apme_preloaded_image_ref": "x/y:1"})
+        == "x/y:1"
+    )
+
+    app_ctx.env = {"APME_PRELOADED_IMAGE_REF": "quay.io/org/repo@sha256:" + "a" * 64}
+    assert (
+        apme_eap.effective_preloaded_image_ref(app_ctx, root, {"apme_preloaded_image_ref": "x/y:1"})
+        == "quay.io/org/repo@sha256:" + "a" * 64
+    )
+
+    # An explicit empty value selects the local build, beating user vars.
+    app_ctx.env = {"APME_PRELOADED_IMAGE_REF": ""}
+    assert (
+        apme_eap.effective_preloaded_image_ref(app_ctx, root, {"apme_preloaded_image_ref": "x/y:1"})
+        == ""
+    )
+    # AMCE_* wins over the legacy APME_* name.
+    app_ctx.env = {"AMCE_PRELOADED_IMAGE_REF": "amce/y:2", "APME_PRELOADED_IMAGE_REF": "apme/z:3"}
+    assert apme_eap.effective_preloaded_image_ref(app_ctx, root, {}) == "amce/y:2"
+
+
+def test_preloaded_image_auth_vars_local_build_and_mirror(app_ctx) -> None:
+    app_ctx.env = {}
+    assert apme_eap._preloaded_image_auth_vars(app_ctx, "", {}) == {}
+
+    # A mirror registry takes credentials from the caller, never from Quay env.
+    app_ctx.env = {"APME_QUAY_PULL_TOKEN": "unused"}  # pragma: allowlist secret
+    assert apme_eap._preloaded_image_auth_vars(app_ctx, "mirror.example.test/org/repo:1", {}) == {}
+
+
+def test_preloaded_image_auth_vars_quay_credentials(app_ctx) -> None:
+    _env(app_ctx)
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+
+    overrides = apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
+    auth_path = app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json"
+    assert overrides["apme_preloaded_image_auth_file"] == str(auth_path)
+    assert overrides["apme_preloaded_image_pull_secret"] == "automation-portal-pull-secret"
+    if sys.platform != "win32":
+        assert auth_path.stat().st_mode & 0o777 == 0o600
+    payload = json.loads(auth_path.read_text(encoding="utf-8"))
+    entry = payload["auths"]["quay.io"]
+    assert entry["username"] == "test-robot+reader"
+    assert entry["auth"] == base64.b64encode(b"test-robot+reader:test-quay-token").decode()
+
+    # A custom pull-secret name and robot username flow through.
+    app_ctx.env = {
+        **app_ctx.env,
+        "AMCE_QUAY_USERNAME": "robot+custom",
+        "AMCE_PRELOADED_IMAGE_PULL_SECRET": "custom-pull-secret",
+    }
+    overrides = apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
+    assert overrides["apme_preloaded_image_pull_secret"] == "custom-pull-secret"
+
+
+def test_preloaded_image_auth_vars_missing_auth_file(app_ctx) -> None:
+    app_ctx.env = {"AMCE_PRELOADED_IMAGE_AUTH_FILE": "/nonexistent/auth.json"}
+    with pytest.raises(AddonError, match="does not exist"):
+        apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
+
+
+def test_preloaded_image_auth_vars_saved_file_is_reused(app_ctx) -> None:
+    _env(app_ctx)
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+    saved = app_ctx.paths.legacy_dir / "saved-auth.json"
+    saved.write_text("{}", encoding="utf-8")
+
+    overrides = apme_eap._preloaded_image_auth_vars(
+        app_ctx,
+        "quay.io/org/repo:latest",
+        {"apme_preloaded_image_auth_file": str(saved)},
+    )
+    assert overrides["apme_preloaded_image_auth_file"] == str(saved)
+    # The saved file is reused; no new credential file is written.
+    assert not (app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json").exists()
+
+
+def test_architecture_check_refuses_mismatched_immutable_tag(app_ctx) -> None:
+    app_ctx.runner.ok(
+        ["kubectl", "get", "nodes", "-o", "jsonpath={.items[0].status.nodeInfo.architecture}"],
+        stdout="amd64",
+    )
+    mismatched = "quay.io/org/repo:apme-" + "b" * 40 + "-" + "c" * 12 + "-" + "d" * 12 + "-arm64"
+    with pytest.raises(AddonError, match="published for arm64"):
+        apme_eap._check_image_architecture(app_ctx, mismatched)
+
+    matched = mismatched[: -len("arm64")] + "amd64"
+    apme_eap._check_image_architecture(app_ctx, matched)
+
+    # The multi-arch manifest and digest references never query the nodes.
+    app_ctx.runner.calls.clear()
+    apme_eap._check_image_architecture(
+        app_ctx, "quay.io/org/repo:apme-" + "b" * 40 + "-" + "c" * 12 + "-" + "d" * 12
+    )
+    apme_eap._check_image_architecture(app_ctx, "quay.io/org/repo@sha256:" + "e" * 64)
+    assert not app_ctx.runner.calls
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+def test_enable_passes_image_overrides_to_playbook(app_ctx, monkeypatch) -> None:
+    _env(app_ctx)
+    app_ctx.env["AMCE_PRELOADED_IMAGE_REF"] = "quay.io/org/repo@sha256:" + "a" * 64
+    monkeypatch.setattr(
+        "aap_demo.addons.apme_eap.shutil.which",
+        lambda name: f"/usr/bin/{name}",
+    )
+    _cached_venv(app_ctx)
+    _registry_ready(app_ctx)
+    _namespace_missing(app_ctx)
+    _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
+    app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    extra = _extra_vars(_playbook_call(app_ctx))
+    assert extra["apme_preloaded_image_ref"] == "quay.io/org/repo@sha256:" + "a" * 64
+    assert extra["apme_preloaded_image_pull_secret"] == "automation-portal-pull-secret"
+    auth_path = Path(extra["apme_preloaded_image_auth_file"])
+    assert auth_path.is_file()
+    payload = json.loads(auth_path.read_text(encoding="utf-8"))
+    assert "quay.io" in payload["auths"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+def test_enable_missing_quay_token_fails_before_cluster_changes(app_ctx, monkeypatch) -> None:
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
+    monkeypatch.setattr(
+        "aap_demo.addons.apme_eap.shutil.which",
+        lambda name: f"/usr/bin/{name}",
+    )
+    _cached_venv(app_ctx)
+
+    with pytest.raises(AddonError, match="Quay pull token"):
+        get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
+
+    assert not app_ctx.runner.calls
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+def test_enable_explicit_empty_ref_selects_local_build(app_ctx, monkeypatch) -> None:
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
+    app_ctx.env.pop("APME_QUAY_USERNAME")
+    app_ctx.env["APME_PRELOADED_IMAGE_REF"] = ""
+    monkeypatch.setattr(
+        "aap_demo.addons.apme_eap.shutil.which",
+        lambda name: f"/usr/bin/{name}",
+    )
+    _cached_venv(app_ctx)
+    _registry_ready(app_ctx)
+    _namespace_missing(app_ctx)
+    _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
+    app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    extra = _extra_vars(_playbook_call(app_ctx))
+    assert extra["apme_preloaded_image_ref"] == ""
+    assert "apme_preloaded_image_pull_secret" not in extra
+    assert "apme_preloaded_image_auth_file" not in extra
+    assert not (app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json").exists()
 
 
 def test_apme_eap_is_a_public_native_addon() -> None:
