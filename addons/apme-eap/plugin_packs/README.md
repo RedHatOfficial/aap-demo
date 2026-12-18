@@ -1,4 +1,4 @@
-# APME plugin artifact staging
+# AMCE plugin artifact staging (formerly APME)
 
 Plugin packs are resolved at image-build time from the configured external source
 (by default `ansible/ansible-rhdh-plugins`). The resolver validates the GitHub Actions
