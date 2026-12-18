@@ -111,6 +111,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+    outputs:
+      created_tag: ${{ steps.create.outputs.tag }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -137,6 +139,7 @@ jobs:
         run: python .github/scripts/pypi_release_files.py "$VERSION" release-dist
 
       - name: Create the tag and prerelease
+        id: create
         if: steps.existing.outputs.exists == 'false'
         run: |
           # The commit on main that set this version, not the commit this run
@@ -152,3 +155,20 @@ jobs:
             --title "aap-demo $VERSION" \
             --notes "Pre-release. Install with: pipx install 'aap-demo==$VERSION'. PyPI: https://pypi.org/project/aap-demo/$VERSION/" \
             --generate-notes
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+  # Releases created with GITHUB_TOKEN do not trigger release.published.
+  # A skipped publish can still produce a new release during recovery.
+  notify:
+    needs: release
+    if: >-
+      !cancelled()
+      && needs.release.result == 'success'
+      && needs.release.outputs.created_tag != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-notify.yaml
+    with:
+      tag: ${{ needs.release.outputs.created_tag }}
+    secrets:
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
