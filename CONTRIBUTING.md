@@ -68,10 +68,10 @@ Keep secrets out of the commit. `detect-secrets` compares the tree with
 
 ## Workflow changes
 
-Every `actions/checkout` step in `.github/workflows/` sets
-`persist-credentials: false`. Keep it when you add or edit a workflow. A
-unit test (`tests/unit/test_workflow_checkouts.py`) checks the tree and
-fails the pull request workflow otherwise.
+Set `persist-credentials: false` on every `actions/checkout` step in
+`.github/workflows/`. Changes to either `.yaml` or `.yml` workflows trigger
+the Python unit tests. If a checkout omits the setting or enables persistence,
+`tests/unit/test_workflow_checkouts.py` reports the file, job and step.
 
 ## Commit
 
