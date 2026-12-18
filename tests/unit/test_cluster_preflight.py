@@ -38,12 +38,27 @@ def test_missing_kubectl_is_a_prerequisite_error(app_ctx: AppContext) -> None:
         preflight.setup_kubeconfig(app_ctx, which=lambda name: None)
 
 
-def test_windows_accepts_the_openshift_cli_as_kubectl() -> None:
+def test_accepts_the_openshift_cli_as_kubectl() -> None:
     def which(name: str) -> str | None:
         return "C:/OpenShift/oc.exe" if name == "oc" else None
 
-    assert preflight.has_kubectl(which, windows=True)
-    assert not preflight.has_kubectl(which, windows=False)
+    assert preflight.has_kubectl(which)
+
+
+def test_preflight_accepts_crc_bundled_oc_off_path(app_ctx, tmp_path, monkeypatch):
+    home = tmp_path / "crc home"
+    client = home / ".crc" / "bin" / "oc" / ("oc.exe" if os.name == "nt" else "oc")
+    client.parent.mkdir(parents=True)
+    client.touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    app_ctx.env.update(HOME=str(home), USERPROFILE=str(home), PATH=str(tmp_path))
+    assert preflight.setup_kubeconfig(app_ctx, for_write=True) == app_ctx.kubeconfig
+
+
+def test_reports_missing_when_neither_kubectl_nor_oc_exists() -> None:
+    assert not preflight.has_kubectl(lambda name: None)
 
 
 @pytest.mark.parametrize(
@@ -66,6 +81,8 @@ def test_missing_kubectl_hint_has_platform_install_instructions(
     assert hint is not None
     assert expected in hint
     assert "kubectl version --client" in hint
+    assert "oc version --client" in hint
+    assert "Once kubectl is available" not in hint
     assert "one minor version" in hint
 
 

@@ -30,21 +30,40 @@ from typing import (
 )
 
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
+from aap_demo.exec.oc import resolve_oc
+
+
+def kubectl_client(
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    which: Optional[Callable[[str], Optional[str]]] = None,
+) -> Optional[str]:
+    """Prefer kubectl, then use the same oc lookup as the native oc command."""
+    if which is not None:
+        return "kubectl" if which("kubectl") is not None else which("oc")
+    child = os.environ if env is None else env
+    path = child.get("PATH", os.defpath)
+    if path == os.environ.get("PATH"):
+        if shutil.which("kubectl") is not None:
+            return "kubectl"
+    else:
+        # A child PATH override does not affect Windows executable lookup.
+        kubectl = shutil.which("kubectl", path=path)
+        if kubectl:
+            return kubectl
+    return resolve_oc(child)
 
 
 def command_argv_for_platform(
     argv: Sequence[str],
     *,
-    windows: Optional[bool] = None,
-    which: Callable[[str], Optional[str]] = shutil.which,
+    env: Optional[Mapping[str, str]] = None,
+    which: Optional[Callable[[str], Optional[str]]] = None,
 ) -> List[str]:
-    """Run kubectl through ``oc`` on Windows when only the OpenShift CLI exists."""
+    """Run native kubectl commands through oc when kubectl is unavailable."""
     command = [str(arg) for arg in argv]
-    is_windows = os.name == "nt" if windows is None else windows
-    if command and is_windows and command[0].lower() == "kubectl" and which("kubectl") is None:
-        oc = which("oc")
-        if oc:
-            command[0] = oc
+    if command and command[0].lower() == "kubectl":
+        command[0] = kubectl_client(env, which=which) or command[0]
     return command
 
 
@@ -157,7 +176,8 @@ class SubprocessRunner:
         cwd: Optional[str],
         detach: bool = False,
     ) -> CompletedCommand:
-        command = command_argv_for_platform(args)
+        env = self._env_for(env)
+        command = command_argv_for_platform(args, env=env)
         stdin_file = None
         stdout_file = None
         try:
@@ -184,7 +204,7 @@ class SubprocessRunner:
                 stderr=subprocess.PIPE if capture and stdout_file is not None else None,
                 text=True,
                 timeout=timeout,
-                env=self._env_for(env),
+                env=env,
                 cwd=cwd,
                 start_new_session=detach,
             )
@@ -219,7 +239,8 @@ class SubprocessRunner:
     ) -> CompletedCommand:
         """Line-by-line stdout/stderr as ``kind="log"`` events."""
         lines: List[str] = []
-        command = command_argv_for_platform(args)
+        env = self._env_for(env)
+        command = command_argv_for_platform(args, env=env)
         try:
             proc = subprocess.Popen(  # noqa: S603 - argv list, never shell=True
                 command,
@@ -228,7 +249,7 @@ class SubprocessRunner:
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
-                env=self._env_for(env),
+                env=env,
                 cwd=cwd,
                 start_new_session=detach,
             )

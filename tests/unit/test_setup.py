@@ -465,15 +465,14 @@ def test_uninstall_preserves_user_managed_pipx_app(tmp_path: Path) -> None:
     ]
 
 
-def test_windows_oc_satisfies_kubectl_prerequisite(tmp_path: Path) -> None:
-    setup = pytest.importorskip("aap_demo.setup")
+def test_oc_satisfies_kubectl_prerequisite(tmp_path: Path) -> None:
+    pytest.importorskip("aap_demo.setup")
     manager = _manager(
         tmp_path,
-        which=lambda name: "C:/oc.exe" if name == "oc" else None,
+        which=lambda name: "/usr/local/bin/oc" if name == "oc" else None,
     )
 
-    with patch.object(setup.os, "name", "nt"):
-        assert manager._has_kubectl_client() is True
+    assert manager._has_kubectl_client() is True
 
 
 def test_uninstall_removes_the_path_entry_owned_by_the_previous_pipx_location(
