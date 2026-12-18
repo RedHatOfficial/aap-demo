@@ -33,6 +33,13 @@ OPENSHIFT_API_URL=https://api.invalid CLUSTER_DOMAIN=apps.invalid AAP_HOST=aap.i
 """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APME_", "GITHUB_", "QUAY_"))}
     env["HOME"] = tmp_path.as_posix()
+    # Git Bash falls back to the real user profile (USERPROFILE, or
+    # HOMEDRIVE/HOMEPATH) when HOME is not the form it expects, and
+    # deploy.sh derives every config path from ~ — pin all of them to the
+    # temp directory so nothing touches the real profile (#509).
+    env["USERPROFILE"] = tmp_path.as_posix()
+    env["HOMEDRIVE"] = tmp_path.drive
+    env["HOMEPATH"] = str(tmp_path)[len(tmp_path.drive) :]
     env["APME_PYTHON_BIN"] = Path(sys.executable).as_posix()
     subprocess.run(
         [bash, "-c", script, "test", addon.as_posix(), mode],
