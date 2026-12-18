@@ -1,25 +1,21 @@
-"""Operation tracking and ``aap-demo cancel`` (#511).
-
-The tests never kill a real process: ``signal.kill`` is patched, and every
-``ps`` call goes through the FakeRunner, which fails on unregistered commands.
-"""
+"""Operation tracking and cancellation with mocked process handles."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import signal
 from pathlib import Path
-from typing import Any, List
+from unittest.mock import Mock
 
+import psutil
 import pytest
 
 from aap_demo.cli import ops as ops_mod
 from aap_demo.cli.main import run
 from aap_demo.core import operations
 from aap_demo.core.context import AppContext
-from aap_demo.exec.runner import CompletedCommand, FakeRunner
+from aap_demo.exec.runner import FakeRunner
 
 LIVE_ARGS = "python -m aap_demo create --ocp-version 4.20"
 
@@ -29,7 +25,15 @@ def _record(ctx: AppContext, pid: int, command: str = "create") -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{pid}.json"
     path.write_text(
-        json.dumps({"pid": pid, "command": command, "started": 1.0}), encoding="utf-8"
+        json.dumps(
+            {
+                "pid": pid,
+                "command": command,
+                "started": 1.0,
+                "invocation": operations.fingerprint(LIVE_ARGS.split()),
+            }
+        ),
+        encoding="utf-8",
     )
     return path
 
@@ -87,67 +91,70 @@ def test_cancel_never_kills_its_own_pid(app_ctx: AppContext) -> None:
     assert operations.read_operations(app_ctx.paths) != []
 
 
-def test_cancel_removes_a_record_whose_process_is_gone(app_ctx: AppContext) -> None:
-    path = _record(app_ctx, 424242)
-    app_ctx.runner.fail("ps -p 424242 -o args=", returncode=1)
+@pytest.fixture
+def process(monkeypatch):
+    root = Mock(pid=424242)
+    root.cmdline.return_value = LIVE_ARGS.split()
+    root.create_time.return_value = 1.0
+    root.children.return_value = []
+    monkeypatch.setattr(operations.psutil, "Process", Mock(return_value=root))
+    monkeypatch.setattr(operations, "_wait", Mock(return_value=[]))
+    return root
+
+
+@pytest.mark.parametrize(
+    "argv", [["python.exe", "report.py"], ["sleep", "99"], ["python", "-m", "aap_demo", "stop"]]
+)
+def test_cancel_rejects_unrelated_commands(app_ctx, process, argv):
+    path = _record(app_ctx, process.pid)
+    process.cmdline.return_value = argv
     assert _cancel(app_ctx) == 0
+    process.terminate.assert_not_called()
     assert not path.exists()
-    assert "record was gone; removed" in "\n".join(app_ctx.console.stdout_lines)
 
 
-def test_cancel_treats_a_recycled_pid_as_stale(app_ctx: AppContext) -> None:
-    path = _record(app_ctx, 424242)
-    app_ctx.runner.ok("ps -p 424242 -o args=", stdout="sleep 999")
+def test_cancel_rejects_reused_pid(app_ctx, process):
+    _record(app_ctx, process.pid)
+    process.create_time.return_value = 2.0
     assert _cancel(app_ctx) == 0
-    assert not path.exists()
-    assert "record was reused; removed" in "\n".join(app_ctx.console.stdout_lines)
+    process.terminate.assert_not_called()
 
 
-def test_cancel_kills_a_live_operation_its_children(app_ctx: AppContext, monkeypatch) -> None:
-    path = _record(app_ctx, 424242)
-    calls = {"ps": 0}
-
-    def ps_then_gone(argv: Any) -> CompletedCommand:
-        calls["ps"] += 1
-        # First probe (the state check) sees the live command; every probe
-        # after SIGTERM sees it exited.
-        if calls["ps"] == 1:
-            return CompletedCommand(argv=tuple(argv), returncode=0, stdout=LIVE_ARGS)
-        return CompletedCommand(argv=tuple(argv), returncode=1, stdout="")
-
-    app_ctx.runner.register("ps -p 424242 -o args=", ps_then_gone)
-    app_ctx.runner.ok("ps -ax -o pid= -o ppid=", stdout="")
-    sent: List[Any] = []
-    monkeypatch.setattr(ops_mod.os, "kill", lambda pid, sig: sent.append((pid, sig)))
-
+def test_cancel_descendants_and_recheck_before_kill(app_ctx, process):
+    path = _record(app_ctx, process.pid)
+    child, grandchild = Mock(), Mock()
+    process.children.return_value = [child, grandchild]
+    operations._wait.side_effect = [[child], [], [], []]
+    child.is_running.side_effect = [True, False]
     assert _cancel(app_ctx) == 0
-    assert sent == [(424242, signal.SIGTERM)]
+    process.children.assert_called_once_with(recursive=True)
+    for p in (child, grandchild, process):
+        p.terminate.assert_called_once()
+    child.kill.assert_not_called()
     assert not path.exists()
-    lines = "\n".join(app_ctx.console.stdout_lines)
-    assert "cancelled create (pid 424242)" in lines
-    assert "aap-demo status" in lines  # partial-state hint
+    assert "aap-demo status" in app_ctx.console.stdout
 
 
-def test_cancel_reports_when_it_cannot_signal(app_ctx: AppContext, monkeypatch) -> None:
-    path = _record(app_ctx, 424242)
-
-    def denied(pid: int, sig: int) -> None:
-        raise PermissionError("not allowed")
-
-    app_ctx.runner.ok("ps -p 424242 -o args=", stdout=LIVE_ARGS)
-    app_ctx.runner.ok("ps -ax -o pid= -o ppid=", stdout="")
-    monkeypatch.setattr(ops_mod.os, "kill", denied)
-
+def test_cancel_permission_failure_keeps_record(app_ctx, process):
+    path = _record(app_ctx, process.pid)
+    process.terminate.side_effect = psutil.AccessDenied(process.pid)
     assert _cancel(app_ctx) == 1
+    assert path.exists()
+    process.terminate.side_effect = None
+    assert _cancel(app_ctx) == 0
     assert not path.exists()
-    assert "could not cancel create (pid 424242): pid 424242: not allowed" in "\n".join(
-        app_ctx.console.stdout_lines
-    )
 
 
-def test_cancel_reports_state_as_json(app_ctx: AppContext) -> None:
+@pytest.mark.parametrize("pid", [-1, 0, 1, True, 2**40])
+def test_invalid_pid_never_signaled(app_ctx, process, pid):
+    _record(app_ctx, pid)
+    assert _cancel(app_ctx) == 0
+    process.terminate.assert_not_called()
+
+
+def test_cancel_reports_state_as_json(app_ctx, process):
     _record(app_ctx, 424242)
-    app_ctx.runner.fail("ps -p 424242 -o args=", returncode=1)
+    process.cmdline.side_effect = psutil.NoSuchProcess(424242)
     app_ctx.output = "json"
     assert _cancel(app_ctx) == 0
     payload = json.loads(app_ctx.console.stdout_lines[0])
@@ -167,9 +174,7 @@ def test_cancel_is_a_documented_command() -> None:
     assert "cancel" in help_text
 
 
-@pytest.mark.parametrize(
-    "broken", ["crc: [\n", "- a list\n"], ids=["syntax", "top-level list"]
-)
+@pytest.mark.parametrize("broken", ["crc: [\n", "- a list\n"], ids=["syntax", "top-level list"])
 def test_cancel_runs_past_a_broken_config(
     tmp_path: Path, broken: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -185,3 +190,18 @@ def test_cancel_runs_past_a_broken_config(
     assert rc == 0
     assert str(config) in captured.err  # the config problem is still reported
     assert "no running aap-demo operations" in captured.out
+
+
+def test_zombie_does_not_block_parent_cancellation():
+    child = Mock()
+    child.status.return_value = psutil.STATUS_ZOMBIE
+    assert operations._wait([child], 0) == []
+
+
+def test_cancel_does_not_escalate_after_exec(app_ctx, process):
+    _record(app_ctx, process.pid)
+    process.cmdline.side_effect = [LIVE_ARGS.split()] * 3 + [["python", "other.py"]]
+    operations._wait.side_effect = [[], [], [process]]
+    assert _cancel(app_ctx) == 0
+    process.terminate.assert_called_once()
+    process.kill.assert_not_called()

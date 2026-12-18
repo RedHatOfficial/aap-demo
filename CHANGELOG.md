@@ -4,7 +4,7 @@
 
 - `aap-demo cancel`: stop an `aap-demo` command that is running in another terminal. Every command
   except the display-only ones records its process id while it runs; `cancel` terminates those
-  processes and their children (SIGTERM, then SIGKILL after a grace period), reports what it
+  processes and their descendants after verifying process identity, reports what it
   stopped, and cleans up records whose process already exited or whose pid was recycled. It works
   even with a broken configuration, and points at `status`, `diagnose`, and `repair` when an
   interrupted command may have left a partial deployment. From #511.
