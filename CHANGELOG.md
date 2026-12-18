@@ -15,7 +15,10 @@
   read-only pull credentials, `AMCE_PRELOADED_IMAGE_AUTH_FILE` reuses an existing
   auth.json, and `AMCE_PRELOADED_IMAGE_PULL_SECRET` names the pull secret. An
   architecture-suffixed tag that does not match the cluster nodes fails before any
-  cluster change. See [ADR-058](docs/adr/058-amce-operator-based-deployment.md).
+  cluster change. A missing Quay token is prompted for at a terminal (or with
+  `AAP_DEMO_INTERACTIVE=1`) and stored in the 0600 auth file, matching the v1
+  launcher; non-interactive runs keep the explicit error. See
+  [ADR-058](docs/adr/058-amce-operator-based-deployment.md).
 
 
 - The package metadata and the docs now list the project's maintainers, the main reviewers of the
