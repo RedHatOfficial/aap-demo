@@ -19,6 +19,7 @@ the project published on [PyPI](https://pypi.org/project/aap-demo/).
 | Allan Gilley    | [@agilleyrh](https://github.com/agilleyrh)          |
 | Chris Hammer    | [@hammer-redhat](https://github.com/hammer-redhat)  |
 | Adam Knochowski | [@aknochow](https://github.com/aknochow)            |
+| Brian Grimmett  | [@BBGrimmett2](https://github.com/BBGrimmett2)      |
 
 The same list lives in the `maintainers` field of `pyproject.toml`, so it also
 shows on the PyPI project page.

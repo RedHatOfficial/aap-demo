@@ -17,6 +17,7 @@ maintainers = [
     { name = "Allan Gilley", email = "52507741+agilleyrh@users.noreply.github.com" },
     { name = "Chris Hammer", email = "chrhamme@redhat.com" },
     { name = "Adam Knochowski", email = "aknochow@redhat.com" },
+    { name = "Brian Grimmett", email = "brian.grimmett@redhat.com" },
 ]
 keywords = ["ansible", "aap", "openshift", "crc", "microshift"]
 classifiers = [
