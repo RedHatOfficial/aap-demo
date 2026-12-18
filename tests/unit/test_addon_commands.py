@@ -55,9 +55,9 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
     assert "macOS/Linux only" in rows["eda-playground"]["note"]
     assert rows["portal"]["disable"] == "aap-demo disable portal"
     assert rows["registry"]["disable"] == "bash ./addons/registry/deploy.sh --delete"
-    assert rows["apme-eap"]["status"] == "aap-demo status apme-eap"
-    assert "WSL2" in rows["apme-eap"]["note"]
-    for alias, canonical in (("ao-eap", "ao"), ("prometheus", "monitoring")):
+    assert rows["amce"]["status"] == "aap-demo status amce"
+    assert "WSL2" in rows["amce"]["note"]
+    for alias, canonical in (("ao-eap", "ao"), ("prometheus", "monitoring"), ("apme-eap", "amce")):
         rc, result = catalog_cli("addon", "info", alias, "--output", "yaml")
         assert rc == 0, result.err
         assert yaml.safe_load(result.out) == rows[canonical]
