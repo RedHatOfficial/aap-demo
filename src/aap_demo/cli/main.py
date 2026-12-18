@@ -62,7 +62,7 @@ REQUIREMENTS:
     - On Linux: libvirt-daemon, libvirt-daemon-driver-storage, qemu-kvm
 
     For all deployments:
-    - kubectl
+    - kubectl or the OpenShift CLI (oc)
     - Pull secret from https://console.redhat.com/openshift/install/pull-secret
       Save it as ~/.config/aap-demo/pull-secret.txt and it is used automatically.
       pull-secret.json there, or either name in ~/.local/state/aap-demo, also works.

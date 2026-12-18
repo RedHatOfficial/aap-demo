@@ -41,8 +41,18 @@ To try a release candidate after that, name it, as in `pipx install 'aap-demo==2
 
 ## Install kubectl if it is missing
 
-Install `kubectl` separately before running a cluster command. The v2 CLI requires `kubectl` on
-`PATH` even if the OpenShift `oc` client is installed.
+If you already have the OpenShift CLI (`oc`), you can skip this step for core v2 cluster commands.
+Both the Python and Bash CLIs prefer `kubectl` and can use `oc` on macOS, Linux, and Windows.
+Some add-ons call `kubectl` directly. Install it on `PATH` for APME Early Access or EDA Playground.
+
+When `kubectl` is missing, v2 looks for `oc` the same way as `aap-demo oc`. On macOS and Linux
+it checks `PATH` first, then the client bundled with OpenShift Local. On Windows it checks the
+bundled client first, then absolute directories on `PATH`. You can use the bundled client
+without running `crc oc-env` in your shell.
+
+Bash tests `kubectl version --client` before choosing a client. Python checks for an executable
+so it can avoid an extra process on each command. If `kubectl` is installed but broken, repair
+it or remove it from `PATH` to use `oc`.
 
 These commands install a client for the default MicroShift 4.22 cluster, which runs Kubernetes 1.35.
 For other clusters, choose a client within one minor version of the API server. See the

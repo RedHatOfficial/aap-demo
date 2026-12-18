@@ -13,12 +13,12 @@ from the same discovery order the tool itself uses.
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 from typing import Optional
 
 import pytest
 
+from aap_demo.cluster.preflight import has_kubectl
 from aap_demo.core import config as config_mod
 from aap_demo.core.console import RecordingConsole
 from aap_demo.core.context import AppContext
@@ -49,8 +49,8 @@ def _kubeconfig() -> Optional[Path]:
 
 @pytest.fixture(scope="session")
 def live_kubeconfig() -> Path:
-    if shutil.which("kubectl") is None:
-        pytest.skip("kubectl is not installed")
+    if not has_kubectl():
+        pytest.skip("neither kubectl nor oc is available")
     path = _kubeconfig()
     if path is None:
         pytest.skip("no kubeconfig found — set AAP_DEMO_TEST_KUBECONFIG")

@@ -2,7 +2,7 @@
 ``verify_cluster_type``.
 
 Bash runs ``setup_kubeconfig`` from the dispatch block *before* every command
-that touches a cluster: it checks ``kubectl`` exists,
+that touches a cluster: it checks for ``kubectl`` or ``oc``,
 exports ``KUBECONFIG`` to the ``--kubeconfig`` override or the resolved
 default, re-extracts the kubeconfig over SSH when ``kubectl cluster-info``
 fails, and applies ``--context`` with ``kubectl config use-context``. The
@@ -22,18 +22,19 @@ script.
 from __future__ import annotations
 
 import ipaddress
+import os
 import platform
 import shlex
 import shutil
 from pathlib import Path
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Mapping, Optional
 from urllib.parse import urlsplit
 
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.exec import ssh as ssh_mod
-from aap_demo.exec.runner import EnvRunner
+from aap_demo.exec.runner import EnvRunner, kubectl_client
 from aap_demo.infra import crc as infra_crc
 
 #: Bash uses a 2-second connect timeout for the refresh attempt specifically,
@@ -93,7 +94,7 @@ fi"""
     else:
         return (
             f"Unsupported platform: {name}. See {install_docs}\n"
-            "Make sure kubectl is on PATH, then run aap-demo again."
+            "Make sure kubectl or oc is on PATH, then run aap-demo again."
         )
 
     shell_note = "Run these commands in Bash.\n" if name == "Linux" else ""
@@ -103,10 +104,11 @@ fi"""
         f"{shell_note}\n"
         f"{commands}\n\n"
         "The OpenShift CLI (oc) is an acceptable substitute for kubectl.\n"
-        f"{terminal_note}Verify the client is on PATH: kubectl (or oc) version --client\n"
+        f"{terminal_note}Verify the installed client with "
+        "kubectl version --client or oc version --client.\n"
         "For another cluster, choose a client within one minor version of its API server.\n"
         f"Other installation options: {install_docs}\n"
-        "Once kubectl is available, run aap-demo again."
+        "Once either client is available, run aap-demo again."
     )
 
 
@@ -119,10 +121,11 @@ def _export(ctx: AppContext) -> None:
 
 def has_kubectl(
     which: Optional[Callable[[str], Optional[str]]] = None,
+    *,
+    env: Optional[Mapping[str, str]] = None,
 ) -> bool:
     """OpenShift's ``oc`` client also supplies the kubectl commands used here."""
-    finder = shutil.which if which is None else which
-    return finder("kubectl") is not None or finder("oc") is not None
+    return kubectl_client(env, which=which) is not None
 
 
 def _refresh_from_vm(ctx: AppContext, path: Path) -> bool:
@@ -326,9 +329,9 @@ def setup_kubeconfig(
     later on PATH — would never be seen.
     """
     finder = shutil.which if which is None else which
-    if not has_kubectl(finder):
+    if not has_kubectl(which, env={**os.environ, **ctx.env}):
         raise PrerequisiteError(
-            "kubectl not found",
+            "kubectl not found and no OpenShift CLI (oc) is available",
             hint=kubectl_install_hint(),
         )
     if for_write:

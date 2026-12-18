@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -48,10 +49,10 @@ def test_regex_token_matches() -> None:
 
 def test_kubectl_uses_oc_when_kubectl_is_missing() -> None:
     def which(name: str) -> str | None:
-        return "C:/OpenShift/oc.exe" if name == "oc" else None
+        return "C:/Program Files/OpenShift/oc.exe" if name == "oc" else None
 
     assert command_argv_for_platform(["kubectl", "get", "pods"], which=which) == [
-        "C:/OpenShift/oc.exe",
+        "C:/Program Files/OpenShift/oc.exe",
         "get",
         "pods",
     ]
@@ -73,6 +74,45 @@ def test_non_kubectl_commands_are_left_alone() -> None:
         return "/usr/local/bin/oc" if name == "oc" else None
 
     assert command_argv_for_platform(["crc", "start"], which=which) == ["crc", "start"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("source", ["path", "bundle", "both", "two_oc"])
+def test_kubectl_resolution_uses_child_environment(tmp_path, monkeypatch, stream, source):
+    parent = tmp_path / "parent"
+    child = tmp_path / "child bin"
+    bundle = tmp_path / ".crc" / "bin" / "oc"
+    for directory in (parent, child, bundle):
+        directory.mkdir(parents=True)
+    kubectl, oc = ("kubectl.exe", "oc.exe") if os.name == "nt" else ("kubectl", "oc")
+    (parent / kubectl).touch(mode=0o755)
+    if source in ("bundle", "two_oc"):
+        (bundle / oc).touch(mode=0o755)
+    if source != "bundle":
+        (child / oc).touch(mode=0o755)
+    if source == "both":
+        (child / kubectl).touch(mode=0o755)
+    expected = {
+        "bundle": bundle / oc,
+        "path": child / oc,
+        "both": child / kubectl,
+        "two_oc": (bundle if os.name == "nt" else child) / oc,
+    }
+    launch = Mock(return_value=Mock(returncode=0, stdout=[] if stream else "", stderr=""))
+    monkeypatch.setattr(subprocess, "Popen" if stream else "run", launch)
+    monkeypatch.setenv("PATH", str(parent))
+    runner = SubprocessRunner(
+        base_env={"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "PATH": str(parent)}
+    )
+    result = runner.run(
+        ["kubectl", "get", "pods"],
+        env={"PATH": str(child)},
+        sink=EventEmitter(sink=ListSink()) if stream else None,
+    )
+    assert result.ok
+    executable, *args = launch.call_args.args[0]
+    assert Path(executable) == expected[source]
+    assert args == ["get", "pods"]
 
 
 def test_callable_result_sees_the_argv() -> None:

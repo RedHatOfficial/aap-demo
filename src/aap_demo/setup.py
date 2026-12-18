@@ -91,7 +91,7 @@ class SetupManager:
             joined = ", ".join(missing)
             raise SetupError(
                 f"Missing required tools: {joined}. "
-                "Install OpenShift Local (crc), oc, and kubectl (or use oc on Windows), then retry."
+                "Install OpenShift Local (crc) and the OpenShift CLI (oc), then retry."
             )
 
         self._ensure_pipx()

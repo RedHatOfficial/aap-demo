@@ -18,7 +18,7 @@ You will need three things:
 - Python 3.9 or newer, and [pipx](https://pipx.pypa.io/). pipx keeps this
   command in its own corner, away from your other Python tools.
 - [OpenShift Local](https://console.redhat.com/openshift/create/local), so you
-  have the `crc` command, plus `kubectl`.
+  have the `crc` command, plus either `kubectl` or the OpenShift CLI (`oc`).
 - A pull secret from the
   [Red Hat console](https://console.redhat.com/openshift/install/pull-secret).
   The cluster uses it to download Red Hat images.
