@@ -19,6 +19,7 @@ from aap_demo.cli import day2, lifecycle, observe, ops
 from aap_demo.cli import gui as gui_cli
 from aap_demo.cli import plugins as plugins_mod
 from aap_demo.cli._schema_args import add_schema_arguments, collect_overrides
+from aap_demo.cli.addon_writer import addon_writer
 from aap_demo.cluster import preflight
 from aap_demo.cluster import pull_secret as pull_secret_mod
 from aap_demo.core import bash_v1, migration, schema
@@ -943,7 +944,7 @@ def run(
     try:
         command = str(getattr(args, "command", "") or "")
         _announce_version(ctx, command)
-        with operations_mod.tracked(ctx, command):
+        with addon_writer(command, config_path, file_data), operations_mod.tracked(ctx, command):
             _preflight(ctx, command, args)
             return int(func(ctx, args) or 0)
     except AapDemoError as exc:
