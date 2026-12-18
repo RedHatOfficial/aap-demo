@@ -220,15 +220,23 @@
         plaibook_primary_target: >-
           {{ (plaibook_result.targets | default([]) | first) | default({}, true) }}
 
-    # Plaibook 0.1.35 reports the first seven characters of the cloned commit.
+    # Plaibook can report the short SHA on the run instead of the target.
+    # A run-level SHA is unambiguous only for a single target.
     - name: Verify Plaibook reviewed the requested revision
       ansible.builtin.assert:
         that:
           - reviewed_commit is match('^[a-f0-9]{7,40}$')
           - requested_sha.startswith(reviewed_commit)
+          - >-
+            plaibook_result.commit is not defined or plaibook_result.targets | length != 1
+            or (run_commit is match('^[a-f0-9]{7,40}$') and requested_sha.startswith(run_commit))
         fail_msg: The reviewed commit does not match the requested PR head.
       vars:
-        reviewed_commit: "{{ plaibook_primary_target.commit | default('') | lower }}"
+        run_commit: "{{ plaibook_result.commit | default('') | lower }}"
+        reviewed_commit: >-
+          {{ plaibook_primary_target.commit
+             | default(run_commit if plaibook_result.targets | length == 1 else '')
+             | lower }}
       when:
         - ao_pr_repository is defined
         - plaibook_result.targets | default([]) | length > 0
@@ -395,7 +403,9 @@
                  'status': plaibook_result.status | default('failed'),
                  'verdict': review_effective_verdict | default('BLOCKED'),
                  'score': plaibook_primary_target.score | default('n/a'),
-                 'commit': plaibook_primary_target.commit | default('n/a'),
+                 'commit': plaibook_primary_target.commit | default(
+                   plaibook_result.commit | default('n/a')
+                   if plaibook_result.targets | default([]) | length == 1 else 'n/a'),
                  'current_findings': review_current_findings | default([]),
                  'stale_findings': review_stale_findings | default([]),
                  'review_metadata': {
