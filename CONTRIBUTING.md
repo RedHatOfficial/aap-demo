@@ -66,6 +66,13 @@ it yet. `make lint-markdown` checks every tracked Markdown file.
 Keep secrets out of the commit. `detect-secrets` compares the tree with
 `.secrets.baseline`.
 
+## Workflow changes
+
+Set `persist-credentials: false` on every `actions/checkout` step in
+`.github/workflows/`. Changes to either `.yaml` or `.yml` workflows trigger
+the Python unit tests. If a checkout omits the setting or enables persistence,
+`tests/unit/test_workflow_checkouts.py` reports the file, job and step.
+
 ## Commit
 
 Use [Conventional Commits](https://www.conventionalcommits.org/). The subject
