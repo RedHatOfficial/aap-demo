@@ -78,7 +78,7 @@ install crc: installed (the pinned release, verified and installed)
 
 If you already have the OpenShift CLI (`oc`), you can skip this step for core v2 cluster commands.
 Both the Python and Bash CLIs prefer `kubectl` and can use `oc` on macOS, Linux, and Windows.
-Some add-ons call `kubectl` directly. Install it on `PATH` for APME Early Access or EDA Playground.
+Some add-ons call `kubectl` directly. Install it on `PATH` for AMCE (formerly APME) or EDA Playground.
 
 When `kubectl` is missing, v2 looks for `oc` the same way as `aap-demo oc`. On macOS and Linux
 it checks `PATH` first, then the client bundled with OpenShift Local. On Windows it checks the

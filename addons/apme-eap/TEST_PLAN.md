@@ -1,8 +1,9 @@
-# APME Playbook Addon - Test Plan
+# AMCE Playbook Addon - Test Plan
 
 ## Overview
 
-This test plan validates the AAP-native execution approach for the APME addon, which uses
+This test plan validates the AAP-native execution approach for the AMCE (formerly APME)
+addon, which uses
 Ansible playbooks with `ansible.builtin.uri` to interact with AAP's REST API.
 
 ## Test Environment
@@ -31,9 +32,9 @@ Ansible playbooks with `ansible.builtin.uri` to interact with AAP's REST API.
 
 **Prerequisites**:
 
-- Fresh AAP deployment (no prior APME addon runs)
+- Fresh AAP deployment (no prior AMCE addon runs)
 - No `aap-api-token` secret exists
-- No APME resources in AAP
+- No AMCE resources in AAP
 
 **Steps**:
 
@@ -54,7 +55,7 @@ Ansible playbooks with `ansible.builtin.uri` to interact with AAP's REST API.
   - Job Template: `Deploy APME`
 - ✅ Job launched in AAP
 - ✅ Console displays AAP Web UI link
-- ✅ APME namespace created with pods running
+- ✅ AMCE namespace created with pods running
 
 **Validation Commands**:
 
@@ -65,12 +66,12 @@ kubectl get secret aap-api-token -n aap-operator
 # Check venv
 ls ~/.aap-demo/apme-eap-venv/
 
-# Check APME deployment
+# Check AMCE deployment
 kubectl get pods -n apme
 kubectl get route -n apme
 ```
 
-**Pass Criteria**: All resources created, job completes successfully, APME portal accessible
+**Pass Criteria**: All resources created, job completes successfully, AMCE portal accessible
 
 ---
 
@@ -157,7 +158,7 @@ curl -k -H "Authorization: Bearer $AAP_TOKEN" "$AAP_HOST/api/controller/v2/me/" 
 
 **Prerequisites**:
 
-- Clean AAP (no APME resources)
+- Clean AAP (no AMCE resources)
 - Token exists
 
 **Steps**:

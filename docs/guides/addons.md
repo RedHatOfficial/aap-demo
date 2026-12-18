@@ -59,21 +59,21 @@ but only 40 GiB on the root filesystem. Growing that filesystem to 56 GiB
 used free space in the existing volume group. Leave room for persistent
 volumes when planning storage.
 
-## APME Early Access portal
+## AMCE portal (formerly APME)
 
 Run the following commands on macOS or Linux. On Windows, run enable from a WSL2
 Linux environment with the CLI, kubectl, and access to the same cluster.
 
 ```bash
-aap-demo enable apme-eap
-aap-demo status apme-eap
-aap-demo disable apme-eap
+aap-demo enable amce
+aap-demo status amce
+aap-demo disable amce
 ```
 
 Enable installs Ansible in a private environment and deploys the portal and gateway
 to the `apme` namespace. Disable removes the owned namespace and leaves the shared
-registry available. Use `disable apme-eap --purge-creds` to remove the saved GitHub
-credentials and private key. See the [APME guide](../../addons/apme-eap/README.md)
+registry available. Use `disable amce --purge-creds` to remove the saved GitHub
+credentials and private key. See the [AMCE guide](../../addons/apme-eap/README.md)
 for registry, pull-secret, and portal configuration.
 
 ## Monitoring

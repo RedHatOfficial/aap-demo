@@ -42,7 +42,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `addon list` | List add-ons and their installer commands. Use `--output json` or `--output yaml` for structured output. |
 | `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
 | `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. The Automation Portal is a native Python/operator addon. Bundled Bash installers run on macOS and Linux only. |
-| `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
+| `status monitoring` / `status amce` (formerly `apme-eap`) | Show the add-on's own status report. Use `status` for the overall report. |
 | `enable ao-pr-testing` | Install the [developer PR validation workflow](../../addons/ao-pr-testing/README.md) on an existing AO deployment. Requires Helm. |
 | `disable ao-pr-testing` | Remove the workflow and its OpenShift MCP resources. Shared Controller templates remain available. |
 | `enable fleet` | Add the practice machines. `--no-import` skips registering them in AAP. |
