@@ -27,7 +27,7 @@ import platform
 import shlex
 import shutil
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional
 from urllib.parse import urlsplit
 
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
@@ -53,7 +53,7 @@ SERVER_JSONPATH = "jsonpath={.clusters[0].cluster.server}"
 ALL_SERVERS_JSONPATH = 'jsonpath={range .clusters[*]}{.cluster.server}{"\\n"}{end}'
 
 
-def _default_client_versions() -> Optional[Tuple[str, str]]:
+def _default_client_versions() -> Optional[tuple[str, str]]:
     """The default ``create`` cluster as (MicroShift minor, Kubernetes version).
 
     Read from the same profile data as ``--ocp-version`` (ADR-041) so the
@@ -97,9 +97,17 @@ def kubectl_install_hint(system: Optional[str] = None) -> str:
         )
     elif name == "Windows":
         install_docs += "install-kubectl-windows/"
-        # WinGet does not reliably offer older minors, so this stays
-        # unpinned; the skew note below covers other clusters.
-        commands = "winget install --id Kubernetes.kubectl --exact"
+        # WinGet may have a different patch release from the Linux mirror.
+        commands = r"""$minor = "@minor@"
+$versions = winget show --id Kubernetes.kubectl --exact --versions --source winget
+$match = $versions | ForEach-Object { $_.Trim() } |
+  Where-Object { $_ -like "$minor.*" -and $_ -match '^\d+\.\d+\.\d+$' } |
+  Sort-Object { [version]$_ } -Descending | Select-Object -First 1
+if ($match) {
+  winget install --id Kubernetes.kubectl --exact --source winget --version $match
+} else {
+  Write-Warning "No matching kubectl $minor package. See https://kubernetes.io/docs/tasks/tools/install-kubectl-windows/"
+}""".replace("@minor@", minor)
     elif name == "Linux":
         install_docs += "install-kubectl-linux/"
         commands = f"""KUBECTL_ARCH="$(uname -m)"

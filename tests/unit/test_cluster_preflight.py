@@ -88,6 +88,7 @@ def test_kubectl_hint_pins_track_the_ocp_version_profiles(
     monkeypatch.setattr(preflight.ocp_version, "load_profiles", lambda: profiles)
 
     darwin = preflight.kubectl_install_hint("Darwin")
+    assert '$minor = "9.8"' in preflight.kubectl_install_hint("Windows")
     assert "MicroShift 4.30" in darwin
     assert "kubernetes-cli@9.8" in darwin
     assert "v9.8.7" in preflight.kubectl_install_hint("Linux")
@@ -484,3 +485,23 @@ def test_managed_kubeconfig_symlink_is_not_replaced_after_failed_probe(
     assert managed.is_symlink()
     assert target.read_text() == "apiVersion: v1\ncontexts: [other]\n"
     assert not fake_runner.called("ssh")
+
+
+def test_windows_kubectl_hint_matches_install_guide():
+    guide = Path(__file__).resolve().parents[2] / "docs/guides/install.md"
+    commands = (
+        guide.read_text(encoding="utf-8")
+        .split(
+            "```powershell\
+",
+            1,
+        )[1]
+        .split(
+            "\
+```",
+            1,
+        )[0]
+    )
+    assert commands in preflight.kubectl_install_hint("Windows")
+    assert "--version $match" in commands
+    assert "No matching kubectl" in commands

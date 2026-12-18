@@ -56,10 +56,19 @@ brew install kubernetes-cli@1.35 &&
   export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"
 ```
 
-On Windows with WinGet:
+On Windows, use PowerShell to select the newest WinGet patch for the cluster’s Kubernetes minor.
 
 ```powershell
-winget install --id Kubernetes.kubectl --exact
+$minor = "1.35"
+$versions = winget show --id Kubernetes.kubectl --exact --versions --source winget
+$match = $versions | ForEach-Object { $_.Trim() } |
+  Where-Object { $_ -like "$minor.*" -and $_ -match '^\d+\.\d+\.\d+$' } |
+  Sort-Object { [version]$_ } -Descending | Select-Object -First 1
+if ($match) {
+  winget install --id Kubernetes.kubectl --exact --source winget --version $match
+} else {
+  Write-Warning "No matching kubectl $minor package. See https://kubernetes.io/docs/tasks/tools/install-kubectl-windows/"
+}
 ```
 
 Open a new terminal after using WinGet so it picks up the updated `PATH`.
