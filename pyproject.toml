@@ -10,6 +10,15 @@ license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dynamic = ["version"]
 authors = [{ name = "Red Hat" }]
+# Main reviewers of the project, from approved reviews on recent merged PRs
+# (see issue #540). Shown as maintainers on the PyPI project page.
+maintainers = [
+    { name = "Chad Ferman", email = "cferman@redhat.com" },
+    { name = "Allan Gilley", email = "52507741+agilleyrh@users.noreply.github.com" },
+    { name = "Chris Hammer", email = "chrhamme@redhat.com" },
+    { name = "Adam Knochowski", email = "aknochow@redhat.com" },
+    { name = "Brian Grimmett", email = "brian.grimmett@redhat.com" },
+]
 keywords = ["ansible", "aap", "openshift", "crc", "microshift"]
 classifiers = [
     "Development Status :: 3 - Alpha",

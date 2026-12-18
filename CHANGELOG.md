@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The package metadata and the docs now list the project's maintainers, the main reviewers of the
+  project. They show on the PyPI project page and in
+  [Maintainers](docs/reference/maintainers.md). From #540.
 - `aap-demo doctor` reports, in one read-only pass, every tool `create` needs (`kubectl` or `oc`,
   `crc`, `podman`, and the `crc oc-env` PATH hand-off), with copy-pasteable install guidance for
   your OS, and exits non-zero when a blocking prerequisite is missing. From #513.
