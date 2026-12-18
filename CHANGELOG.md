@@ -7,6 +7,13 @@
   by the completion-file variable instead of the whole line, so upstream template changes
   (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
   From #599.
+- `amce`: the preloaded-image Helm values replacement no longer requires the
+  portal image block to be exactly six lines. Configuring the registry pull
+  secret expands `pullSecrets: []` into a two-line list before the
+  replacement runs, which broke the fixed-count regular expression and left
+  the chart's default repository in place, failing the rendered-values
+  assertion (found during local testing).
+
 - `amce`: the V2 launcher now fails before any cluster change when `skopeo`,
   `helm`, or `podman` is missing, with per-platform install guidance (macOS:
   `podman machine init && podman machine start` after `brew install`). The
