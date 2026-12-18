@@ -97,11 +97,16 @@ class CredentialInfo:
     namespace: str
     username: str
     password: str
+    route: Optional[str] = None
+    """Where to log in, for credentials whose endpoint is not obvious from the namespace."""
 
     def as_dict(self) -> Dict[str, Any]:
         # Emitting credentials in status is intentional parity with the bash tool
         # for developer login to the local development web UI.
-        return {"namespace": self.namespace, "username": self.username, "password": self.password}
+        result = {"namespace": self.namespace, "username": self.username, "password": self.password}
+        if self.route is not None:
+            result["route"] = self.route
+        return result
 
 
 @dataclass
@@ -322,6 +327,14 @@ def _admin_password(runner: Any, namespace: str) -> Optional[str]:
     return None
 
 
+def _grafana_route(runner: Any, namespace: str) -> Optional[str]:
+    result = runner.run(
+        ["kubectl", "get", "route", "grafana", "-n", namespace, "-o", "jsonpath={.spec.host}"]
+    )
+    host = result.stdout.strip() if result.ok else ""
+    return f"https://{host}" if host else None
+
+
 def _credential_namespaces(runner: Any) -> List[str]:
     result = runner.run(["kubectl", "get", "aap", "-A", "--no-headers"])
     if not result.ok:
@@ -451,10 +464,15 @@ def gather(ctx: AppContext) -> StatusReport:
         from aap_demo.addons import monitoring
 
         grafana = monitoring.grafana_credentials(ctx)
-        if grafana and monitoring.show_password(ctx):
+        if grafana:
+            # The entry is always listed so the Grafana login is discoverable from the
+            # overall status (#520); the password stays behind AAP_MONITORING_SHOW_PASSWORD.
             report.credentials.append(
                 CredentialInfo(
-                    namespace=monitoring.NAMESPACE, username=grafana[0], password=grafana[1]
+                    namespace=monitoring.NAMESPACE,
+                    username=grafana[0],
+                    password=grafana[1] if monitoring.show_password(ctx) else "",
+                    route=_grafana_route(runner, monitoring.NAMESPACE),
                 )
             )
 
@@ -567,7 +585,11 @@ def render_text(console: Any, report: StatusReport) -> None:
         console.out("Credentials:")
         console.out("------------")
         for cred in report.credentials:
-            console.out(f"  {cred.namespace + ':':<20} {cred.username} / {cred.password}")
+            # An empty password means hidden behind an opt-in, never a blank login.
+            password = cred.password or "(hidden; set AAP_MONITORING_SHOW_PASSWORD=1 to show)"
+            console.out(f"  {cred.namespace + ':':<20} {cred.username} / {password}")
+            if cred.route:
+                console.out(f"  {'':<20} {cred.route}")
 
     console.out("")
     console.out("Addons:")

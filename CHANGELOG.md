@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `aap-demo status` lists the Grafana route and username under Credentials while the monitoring
+  addon is enabled, so the Grafana login is discoverable from the overall status. The password
+  still appears only with `AAP_MONITORING_SHOW_PASSWORD=1`. From #520.
+
 - CI: the host trust tests for the Fedora/RHEL import path run on `fedora:latest`, UBI 9 and UBI 10
   instead of Fedora 42, which reached end of life in May 2026.
 - CI: an OpenSSF Scorecard workflow runs weekly and on every push to `main`, publishes the results

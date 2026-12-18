@@ -215,16 +215,35 @@ def test_gather_marks_monitoring_enabled_from_config(
     assert addon_names["monitoring"] is True
 
 
-def test_gather_lists_grafana_credentials_when_monitoring_enabled(
+GRAFANA_ROUTE_CMD = [
+    "kubectl",
+    "get",
+    "route",
+    "grafana",
+    "-n",
+    "aap-monitoring",
+    "-o",
+    "jsonpath={.spec.host}",
+]
+
+
+def _enable_monitoring_with_password(
     app_ctx: AppContext, fake_runner: FakeRunner, tmp_path: Path
 ) -> None:
     _register_running_cluster(fake_runner)
     app_ctx.env = {"HOME": str(tmp_path)}
-    app_ctx.env["AAP_MONITORING_SHOW_PASSWORD"] = "1"
     app_ctx.config.data.setdefault("addons", {})["enabled"] = ["monitoring"]
     state_dir = app_ctx.paths.addon_dir("monitoring")
     state_dir.mkdir(parents=True)
     (state_dir / "grafana-admin-password").write_text("grafana-pw\n", encoding="utf-8")
+    fake_runner.ok(GRAFANA_ROUTE_CMD, stdout="grafana-aap-monitoring.apps-crc.testing\n")
+
+
+def test_gather_lists_grafana_credentials_when_monitoring_enabled(
+    app_ctx: AppContext, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    _enable_monitoring_with_password(app_ctx, fake_runner, tmp_path)
+    app_ctx.env["AAP_MONITORING_SHOW_PASSWORD"] = "1"
 
     report = status_mod.gather(app_ctx)
 
@@ -232,8 +251,44 @@ def test_gather_lists_grafana_credentials_when_monitoring_enabled(
         c.namespace == "aap-monitoring"
         and c.username == "admin"
         and c.password == "grafana-pw"  # pragma: allowlist secret
+        and c.route == "https://grafana-aap-monitoring.apps-crc.testing"
         for c in report.credentials
     )
+
+
+def test_gather_lists_grafana_route_and_user_with_password_hidden_by_default(
+    app_ctx: AppContext, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    """#520: the login is discoverable from the overall status; the password is not."""
+    _enable_monitoring_with_password(app_ctx, fake_runner, tmp_path)
+
+    report = status_mod.gather(app_ctx)
+
+    grafana = next(c for c in report.credentials if c.namespace == "aap-monitoring")
+    assert grafana.username == "admin"
+    assert grafana.password == ""
+    assert grafana.route == "https://grafana-aap-monitoring.apps-crc.testing"
+    # The hidden password stays out of both renderings.
+    assert "grafana-pw" not in str(report.as_dict())  # pragma: allowlist secret
+    status_mod.render_text(app_ctx.console, report)
+    assert "AAP_MONITORING_SHOW_PASSWORD" in app_ctx.console.stdout
+    assert "https://grafana-aap-monitoring.apps-crc.testing" in app_ctx.console.stdout
+    assert "grafana-pw" not in app_ctx.console.stdout  # pragma: allowlist secret
+
+
+def test_gather_omits_grafana_credentials_when_monitoring_disabled(
+    app_ctx: AppContext, fake_runner: FakeRunner, tmp_path: Path
+) -> None:
+    _register_running_cluster(fake_runner)
+    app_ctx.env = {"HOME": str(tmp_path)}
+    state_dir = app_ctx.paths.addon_dir("monitoring")
+    state_dir.mkdir(parents=True)
+    (state_dir / "grafana-admin-password").write_text("grafana-pw\n", encoding="utf-8")
+
+    report = status_mod.gather(app_ctx)
+
+    assert not any(c.namespace == "aap-monitoring" for c in report.credentials)
+    assert not fake_runner.called("kubectl get route grafana")
 
 
 def test_gather_picks_up_vm_stats_when_ssh_key_present(
