@@ -293,17 +293,29 @@ for the cache format, catalog pinning, and rewrite behavior.
 
 ## Everything else
 
-Portal and the other extras are not in the new command yet.
-Asking the new command for one of them stops with a short error, and your cluster is left as it was.
-
-Use [the older command](older-command.md) for those. For example, after you have renamed it:
+The Automation Portal is now a native Python/operator add-on:
 
 ```bash
-aap-demo-v1 enable portal
+aap-demo enable portal
+aap-demo status portal
+aap-demo disable portal
 ```
 
-Each of those extras will move to the new command on its own. Until a page says otherwise, the older command
-is the way to install them. Nothing you already run with the older command is being removed in this release candidate.
+The portal add-on defaults to RHDH 1.10 to match the Automation Portal Operator's
+generated Backstage configuration. The tested Red Hat catalog marks its RHDH
+operator as amd64-only. On ARM, choosing a different Portal image alone cannot
+make that operator run.
+
+The [temporary ARM profile](../adr/057-portal-v2-operator-deployment.md)
+requires a custom catalog, community RHDH 2.1 and a Portal Operator whose
+AutomationPortal CRD supports `spec.plugins.ociPluginImage`, `tag` and
+`catalogIndexImage`. Enable checks these fields before creating AAP credentials.
+When retrying, keep the same RHDH channel and catalog. To switch profiles,
+disable Portal first.
+
+The remaining extras still use [the older command](older-command.md) until their
+individual guide says otherwise. Nothing you already run with the older command
+is being removed in this release candidate.
 
 ### EDA Playground (experimental)
 

@@ -16,9 +16,9 @@ sources:
 
 # The older command
 
-Some jobs still belong to the original bash command: the self-service portal, Automation Orchestrator,
-and a handful of others. That command keeps working. Use it for those jobs, and use the new command for
-create, deploy, day-to-day cluster care, and product demos (`aap-demo enable product-demos`).
+Some jobs still belong to the original bash command: Automation Orchestrator and a handful of other
+legacy operations. That command keeps working. Use it for those jobs, and use the new command for
+create, deploy, day-to-day cluster care, the Automation Portal, and product demos (`aap-demo enable product-demos`).
 
 ## Install it from a checkout
 
@@ -53,7 +53,7 @@ Then:
 
 ```bash
 aap-demo deploy
-aap-demo-v1 enable portal
+aap-demo enable portal
 ```
 
 If you would rather call the script directly, `./aap-demo.sh` in a checkout is the same program.

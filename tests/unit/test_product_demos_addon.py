@@ -14,7 +14,6 @@ from test_product_demos_base import fake_apd_api as fake_apd_api
 from aap_demo.addons import OLDER_COMMAND_GUIDE, get, needs_cluster
 from aap_demo.addons.shell import BUNDLED_ADDON_DIRS, scripts_root
 from aap_demo.cli.main import _addon_needs_cluster
-from aap_demo.core.errors import AddonError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCT_DEMO_ADDONS = (
@@ -119,23 +118,15 @@ def test_pyproject_ships_the_opa_fallback_and_native_playbooks() -> None:
     )
 
 
-def test_product_demos_preflight_uses_the_cluster_and_portal_does_not() -> None:
+def test_product_demos_and_portal_preflight_use_the_cluster() -> None:
     assert _addon_needs_cluster("enable", argparse.Namespace(addon="product-demos"))
     assert _addon_needs_cluster("disable", argparse.Namespace(addon="product-demo-linux"))
     assert _addon_needs_cluster("fleet", argparse.Namespace())
-    assert not _addon_needs_cluster("enable", argparse.Namespace(addon="portal"))
+    assert _addon_needs_cluster("enable", argparse.Namespace(addon="portal"))
     assert not _addon_needs_cluster("enable", argparse.Namespace(addon=None))
     assert needs_cluster("product-demos")
-    assert not needs_cluster("portal")
+    assert needs_cluster("portal")
     assert not needs_cluster(None)
-
-
-def test_portal_stays_an_addon_error(app_ctx) -> None:
-    with pytest.raises(AddonError, match="portal uses a different command") as excinfo:
-        get("portal")
-    assert "aap-demo-v1 enable portal" in (excinfo.value.hint or "")
-    assert OLDER_COMMAND_GUIDE in (excinfo.value.hint or "")
-    assert app_ctx.runner.calls == []
 
 
 def test_installers_keep_the_collection_async_waits() -> None:

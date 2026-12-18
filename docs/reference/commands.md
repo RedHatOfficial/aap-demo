@@ -40,7 +40,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `ocp-version-list` | List the MicroShift versions `create --ocp-version` can build on this host, newest first: the stable version for each OpenShift release, which one is the default, and whether CRC ships it or `create` downloads it. `--all` adds versions aap-demo doesn't support. Needs no cluster. |
 | `addon list` | List add-ons and their installer commands. Use `--output json` or `--output yaml` for structured output. |
 | `addon info NAME` | Show how to enable or remove an add-on and where to check its status. |
-| `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. Bundled Bash installers run on macOS and Linux only. |
+| `enable NAME` / `disable NAME` | Run a native Python handler or a bundled Bash installer. The Automation Portal is a native Python/operator addon. Bundled Bash installers run on macOS and Linux only. |
 | `status monitoring` / `status apme-eap` | Show the add-on's own status report. Use `status` for the overall report. |
 | `enable ao-pr-testing` | Install the [developer PR validation workflow](../../addons/ao-pr-testing/README.md) on an existing AO deployment. Requires Helm. |
 | `disable ao-pr-testing` | Remove the workflow and its OpenShift MCP resources. Shared Controller templates remain available. |
@@ -73,7 +73,6 @@ and verifies discovery from each selected consumer.
 ## Commands provided by the older CLI
 
 Use `aap-demo-v1` for `wire`, `storage`, and `keycloak configure`.
-Use `aap-demo addon info portal` to see the legacy Portal commands.
 See [The older command](../guides/older-command.md) for installation and examples.
 
 See [ADR-053](../adr/053-addon-command-catalog.md) for how the catalog follows

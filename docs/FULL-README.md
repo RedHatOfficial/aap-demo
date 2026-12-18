@@ -191,7 +191,8 @@ Enabled Addons:
 
 ### Self-Service Portal (AAP 2.7)
 
-Deploy the Ansible Automation Portal (Red Hat Developer Hub + AAP plugins) as a Helm addon:
+Deploy the Ansible Automation Portal (Red Hat Developer Hub + AAP plugins) through the
+native Python add-on and Automation Portal Operator:
 
 ```bash
 aap-demo enable portal       # Auto-detects cluster CPU (amd64 vs arm64)
@@ -199,12 +200,17 @@ aap-demo disable portal
 aap-demo status portal       # Portal route URL
 ```
 
-**Requirements:** AAP deployed and `registry.redhat.io` credentials for OCI plugins.
-Helm 3.10+ is installed automatically if missing.
+**Requirements:** AAP deployed with the existing cluster pull secret. amd64 uses
+the Red Hat Portal operator and plugin images; the ARM profile uses the pinned
+public plugin bundle and still needs any credentials required by the selected
+custom operator catalog. No additional pull secret is created for the public
+ARM bundle.
 
-**Profiles:** x86 clusters use Red Hat RHDH chart images; arm64 clusters (e.g. CRC on Apple
-Silicon) use community multi-arch RHDH overrides. See
-[ADR-002](adr/002-portal-helm-deployment.md) and [addons/portal/README.md](../addons/portal/README.md).
+**Profiles:** amd64 clusters use the stock Red Hat RHDH operator catalog and images;
+arm64 clusters (e.g. CRC on Apple Silicon) require the temporary community RHDH image
+and a compatible ARM-capable operator catalog. See
+[ADR-057](adr/057-portal-v2-operator-deployment.md) and
+[addons/portal/README.md](../addons/portal/README.md).
 
 ## Overview
 

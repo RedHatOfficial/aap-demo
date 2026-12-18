@@ -47,6 +47,7 @@ def test_kinds_and_listed_names() -> None:
         "mcp-server",
         "monitoring",
         "opa",
+        "portal",
         "product-demo-satellite",
         "product-demos",
     ]
@@ -78,14 +79,15 @@ def test_get_returns_the_registered_instance() -> None:
     assert get("product-demos") is get("product-demos")
 
 
-@pytest.mark.parametrize("name", [None, "", "portal"])
+@pytest.mark.parametrize("name", [None, ""])
 def test_needs_cluster_is_false_for_no_name_or_an_unknown_one(name) -> None:
     assert needs_cluster(name) is False
 
 
-def test_portal_error_points_to_legacy_install() -> None:
-    with pytest.raises(AddonError, match="portal uses a different command"):
-        get("portal")
+def test_portal_is_native_and_operator_alias_is_supported() -> None:
+    assert get("portal").kind == "native"
+    assert get("portal").needs_cluster is True
+    assert get("portal-operator") is get("portal")
 
 
 def test_common_does_not_import_any_one_addon() -> None:

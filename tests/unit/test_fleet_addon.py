@@ -384,6 +384,7 @@ def test_registry_lists_fleet_and_product_demos() -> None:
         "mcp-server",
         "monitoring",
         "opa",
+        "portal",
         "product-demo-satellite",
         "product-demos",
     ]
@@ -397,10 +398,9 @@ def test_fleet_parser_accepts_the_kubernetes_native_backend() -> None:
     assert after_action.backend == "kube-native"
 
 
-def test_enable_portal_is_an_addon_error(app_ctx) -> None:
-    with pytest.raises(AddonError, match="portal uses a different command"):
-        addons_cli.enable(app_ctx, argparse.Namespace(addon="portal"))
-    assert app_ctx.runner.calls == []
+def test_portal_is_registered_as_a_native_addon() -> None:
+    assert get("portal").kind == "native"
+    assert get("portal").needs_cluster
 
 
 def test_enable_fleet_needs_the_execution_environment(app_ctx, monkeypatch) -> None:
@@ -918,6 +918,7 @@ def test_enable_without_a_name_json_lists_addons(app_ctx) -> None:
         "mcp-server",
         "monitoring",
         "opa",
+        "portal",
         "product-demo-satellite",
         "product-demos",
     ]
