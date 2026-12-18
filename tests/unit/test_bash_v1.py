@@ -190,7 +190,10 @@ def test_bash_disk_percent_supports_current_and_legacy_crc_fields(
 ) -> None:
     bash = shutil.which("bash")
     assert bash is not None
-    tools = ("sed", "head", "awk") if backend == "posix" else (backend,)
+    # json-utils.sh never calls grep, but Fedora ships /usr/bin/grep as a
+    # shell wrapper around /usr/libexec/grepconf.sh; keeping grep on the
+    # isolated PATH stops distro wrappers from failing mid-run (#508).
+    tools = ("grep",) + (("sed", "head", "awk") if backend == "posix" else (backend,))
     for tool in tools:
         executable = sys.executable if tool.startswith("python") else shutil.which(tool)
         if executable is None:
@@ -207,6 +210,9 @@ def test_bash_disk_percent_supports_current_and_legacy_crc_fields(
         ],
         cwd=REPO_ROOT,
         env={**os.environ, "PATH": str(tmp_path)},
+        # The POSIX awk fallback has no input redirect; an inherited stdin
+        # that never reaches EOF would block it until the timeout (#508).
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,

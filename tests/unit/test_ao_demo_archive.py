@@ -64,6 +64,20 @@ def test_extractall_uses_data_filter_when_available(monkeypatch, tmp_path) -> No
     assert calls[0]["filter"] == "data"
 
 
+class _LegacyTarfile:
+    """Stands in for a Python older than 3.12: no ``data_filter`` symbol.
+
+    Deleting ``tarfile.data_filter`` from the real module does not work on
+    Python 3.14+, where ``TarFile.extractall()`` resolves the module-level
+    symbol itself even when the caller omits ``filter`` (#508).
+    """
+
+    def __getattr__(self, name: str):
+        if name == "data_filter":
+            raise AttributeError(name)
+        return getattr(tarfile, name)
+
+
 def test_safe_archive_uses_legacy_extractall_without_filter_support(monkeypatch, tmp_path) -> None:
     source = tmp_path / "upstream.tar.gz"
     _archive(source)
@@ -74,7 +88,7 @@ def test_safe_archive_uses_legacy_extractall_without_filter_support(monkeypatch,
         calls.append(kwargs.copy())
         return original_extractall(self, *args, **kwargs)
 
-    monkeypatch.delattr(import_demos.tarfile, "data_filter", raising=False)
+    monkeypatch.setattr(import_demos, "tarfile", _LegacyTarfile())
     monkeypatch.setattr(tarfile.TarFile, "extractall", record_extractall)
     with warnings.catch_warnings():
         # Some system Python builds warn when this legacy compatibility path
