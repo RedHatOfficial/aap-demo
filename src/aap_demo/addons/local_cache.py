@@ -186,15 +186,18 @@ class LocalCacheAddon:
             result = _remote(ctx, key, command, output_path=temporary, timeout=900)
             if not result.ok:
                 temporary.unlink(missing_ok=True)
+                ctx.console.warn(f"Export failed for {ref}")
                 failed += 1
                 continue
             if not _valid_oci_archive(temporary):
                 temporary.unlink(missing_ok=True)
+                ctx.console.warn(f"Invalid OCI archive for {ref}")
                 failed += 1
                 continue
             local_ref = _archive_digest(ctx, temporary, ref)
             if not local_ref:
                 temporary.unlink(missing_ok=True)
+                ctx.console.warn(f"Could not determine the archive digest for {ref}")
                 failed += 1
                 continue
             ref_tmp = cache / f".{stem.name}.ref.tmp"
@@ -231,7 +234,7 @@ class LocalCacheAddon:
         if saved or skipped:
             _remember_enabled(ctx)
         _say(ctx, f"Saved {saved} images, {skipped} already cached, {failed} failed")
-        return 0 if saved or skipped else 1
+        return 1 if failed else 0
 
     def _load(self, ctx: AppContext, key: Path) -> int:
         archives = sorted(_cache_dir(ctx).glob("*.tar"))

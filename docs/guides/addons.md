@@ -287,6 +287,10 @@ aap-demo enable local-cache clear   # one-shot clear; keeps the enabled setting
 aap-demo disable local-cache        # clear and remove the enabled setting
 ```
 
+If an image fails to save, the command reports its reference and returns a nonzero
+exit code. Check that reference in CRC and retry the save. A successful `validate`
+checks the archives on disk. It cannot detect images absent from the cache.
+
 The cache is stored per configured CRC preset under `~/.aap-demo/local-cache/`. See the
 [local-cache README](../../addons/local-cache/README.md) and [ADR-021](../adr/021-local-cache-addon.md)
 for the cache format, catalog pinning, and rewrite behavior.

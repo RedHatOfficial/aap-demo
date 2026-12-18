@@ -206,3 +206,31 @@ def test_save_recovers_missing_digest_sidecar_before_pruning(app_ctx) -> None:
     assert archive.is_file()
     assert archive.with_suffix(".ref").is_file()
     assert archive.with_suffix(".local-ref").is_file()
+
+
+def test_partial_save_names_failed_digest_and_preserves_cached_image(app_ctx) -> None:
+    cache = app_ctx.paths.legacy_dir / "local-cache" / "microshift"
+    cache.mkdir(parents=True)
+    reference = "registry.redhat.io/aap@sha256:abc"
+    missing = "registry.redhat.io/redhat/redhat-operator-index@sha256:def"
+    stem = cache / hashlib.md5(reference.encode(), usedforsecurity=False).hexdigest()
+    digest = _valid_archive(stem.with_suffix(".tar"))
+    stem.with_suffix(".ref").write_text(reference)
+    stem.with_suffix(".local-ref").write_text(f"registry.redhat.io/aap@sha256:{digest}")
+    (cache / ".format-version").write_text("4")
+
+    def ssh_result(argv):
+        if "skopeo copy" in " ".join(argv):
+            assert missing in " ".join(argv)
+            return CompletedCommand(argv=tuple(argv), returncode=1, stderr="export failed")
+        images = [{"repoDigests": [reference]}, {"repoDigests": [missing]}]
+        return CompletedCommand(
+            argv=tuple(argv), returncode=0, stdout=json.dumps({"images": images})
+        )
+
+    app_ctx.runner.register("ssh", ssh_result)
+    addon = get("local-cache")
+    assert addon._save(app_ctx, Path("/tmp/key")) == 1
+    assert missing in app_ctx.console.stderr
+    assert "1 already cached, 1 failed" in app_ctx.console.stdout
+    assert addon.enable(app_ctx, _args("validate")) == 0
