@@ -91,11 +91,19 @@ class PortalAddon:
         source_namespace = _prepare_catalog_source(ctx, namespace, aap_namespace, state)
         _ensure_rhdh_namespace(ctx, source_namespace, state)
         _install_operator(ctx, namespace, source_namespace, state, sleep=self.sleep)
-        _configure_rhdh_subscription(ctx, source_namespace, state, channel=channel)
-        if source_namespace != "openshift-marketplace":
-            _wait_for_rhdh_bundle(ctx, state, sleep=self.sleep)
-
         route_host = _route_host(ctx, aap_url)
+        document = _portal_document(
+            ctx,
+            namespace=namespace,
+            route_host=route_host,
+            check_ssl=_bool_env(ctx, "PORTAL_CHECK_SSL", True),
+        )
+        _check_plugin_schema(ctx, document)
+        _configure_rhdh_subscription(ctx, source_namespace, state, channel=channel)
+        _wait_for_rhdh_bundle(
+            ctx, state, sleep=self.sleep, local_catalog=source_namespace != "openshift-marketplace"
+        )
+
         organization = _ensure_organization(ctx, aap_url, admin_password)
         credentials = _ensure_credentials(
             ctx,
@@ -106,12 +114,6 @@ class PortalAddon:
             state=state,
         )
         _apply_portal_secrets(ctx, namespace, aap_url, credentials, state)
-        document = _portal_document(
-            ctx,
-            namespace=namespace,
-            route_host=route_host,
-            check_ssl=_bool_env(ctx, "PORTAL_CHECK_SSL", True),
-        )
         _apply_owned_document(
             ctx,
             state,
@@ -799,40 +801,35 @@ def _allow_catalog_uid(
     )
 
 
-def _wait_for_rhdh_bundle(ctx: AppContext, state: Dict[str, Any], *, sleep: Sleep) -> None:
+def _csv_ready(ctx: AppContext, sub: Mapping[str, Any], namespace: str) -> bool:
+    status = sub.get("status") or {}
+    csv = status.get("installedCSV")
+    if not csv or (status.get("currentCSV") and status["currentCSV"] != csv):
+        return False
+    return (
+        kubectl.jsonpath(ctx.runner, "csv", csv, "-n", namespace, path="{.status.phase}")
+        == "Succeeded"
+    )
+
+
+def _wait_for_rhdh_bundle(
+    ctx: AppContext, state: Dict[str, Any], *, sleep: Sleep, local_catalog: bool
+) -> None:
     def resolved(_attempt: int) -> bool:
         sub = kube.read_object(ctx, "subscription", RHDH_SUBSCRIPTION, namespace=RHDH_NAMESPACE)
         entry = state["resources"][_resource_key("subscription", RHDH_SUBSCRIPTION, RHDH_NAMESPACE)]
         if not sub or _uid(sub) != entry["uid"]:
             raise AddonError("the RHDH Subscription changed during installation")
-        csv = kubectl.jsonpath(
-            ctx.runner,
-            "subscription",
-            RHDH_SUBSCRIPTION,
-            "-n",
-            RHDH_NAMESPACE,
-            path="{.status.installedCSV}",
-        )
-        if not csv:
-            return False
-        return (
-            kubectl.jsonpath(ctx.runner, "csv", csv, "-n", RHDH_NAMESPACE, path="{.status.phase}")
-            == "Succeeded"
-        )
+        return _csv_ready(ctx, sub, RHDH_NAMESPACE)
 
     key = _resource_key("rolebinding", RHDH_UNPACK_BINDING, RHDH_NAMESPACE)
     try:
         if resolved(0):
             return
-        _allow_catalog_uid(
-            ctx,
-            state,
-            RHDH_UNPACK_BINDING,
-            "default",
-            namespace=RHDH_NAMESPACE,
-        )
+        if local_catalog:
+            _allow_catalog_uid(ctx, state, RHDH_UNPACK_BINDING, "default", namespace=RHDH_NAMESPACE)
         if not waiting.wait_for(resolved, timeout=DEFAULT_TIMEOUT, interval=3, sleep=sleep).ok:
-            raise AddonError("OLM did not unpack the RHDH operator bundle")
+            raise AddonError("RHDH operator did not become ready")
     finally:
         if key in state["resources"]:
             _delete_owned_resource(ctx, state, key)
@@ -1037,20 +1034,8 @@ def _install_operator(
         def ready(_attempt: int) -> bool:
             if not kubectl.exists(ctx.runner, "crd", PORTAL_CRD):
                 return False
-            csv = kubectl.jsonpath(
-                ctx.runner,
-                "subscription",
-                package,
-                "-n",
-                namespace,
-                path="{.status.installedCSV}",
-            )
-            if not csv:
-                return False
-            return (
-                kubectl.jsonpath(ctx.runner, "csv", csv, "-n", namespace, path="{.status.phase}")
-                == "Succeeded"
-            )
+            sub = kube.read_object(ctx, "subscription", package, namespace=namespace)
+            return sub is not None and _csv_ready(ctx, sub, namespace)
 
         result = waiting.wait_for(
             ready,
@@ -1294,7 +1279,7 @@ def _registry_auth(ctx: AppContext, namespace: str) -> str:
         raise AddonError("AAP registry pull secret is not valid JSON") from None
     if not isinstance(auth, dict):
         raise AddonError("AAP registry pull secret is not valid JSON")
-    if _plugin_bundle_image(ctx) == ARM_PLUGIN_IMAGE:
+    if _plugin_bundle(ctx) == (ARM_PLUGIN_IMAGE, ARM_PLUGIN_TAG):
         # shortcut: public temporary ARM bundle; remove Quay credentials until upstream replaces it
         auths = auth.get("auths")
         if isinstance(auths, dict):
@@ -1383,12 +1368,9 @@ def _portal_document(
     catalog_index_image = str(ctx.env.get("PORTAL_PLUGIN_CATALOG_INDEX_IMAGE") or "").strip()
     if catalog_index_image:
         spec["plugins"]["catalogIndexImage"] = catalog_index_image
-    plugin_image = _plugin_bundle_image(ctx)
+    plugin_image, plugin_tag = _plugin_bundle(ctx)
     if plugin_image:
         spec["plugins"]["ociPluginImage"] = plugin_image
-    plugin_tag = str(ctx.env.get("PORTAL_PLUGIN_TAG") or "").strip()
-    if not plugin_tag and plugin_image == ARM_PLUGIN_IMAGE:
-        plugin_tag = ARM_PLUGIN_TAG
     if plugin_tag:
         spec["plugins"]["tag"] = plugin_tag
     if _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
@@ -1440,11 +1422,39 @@ def _cluster_arch(ctx: AppContext) -> str:
     raise AddonError("unsupported cluster architecture", hint=architecture)
 
 
-def _plugin_bundle_image(ctx: AppContext) -> str:
-    configured = str(ctx.env.get("PORTAL_PLUGIN_OCI_IMAGE") or "").strip()
-    if configured:
-        return configured
-    return ARM_PLUGIN_IMAGE if _cluster_arch(ctx) == "arm64" else ""
+def _plugin_bundle(ctx: AppContext) -> tuple[str, str]:
+    image = str(ctx.env.get("PORTAL_PLUGIN_OCI_IMAGE") or "").strip()
+    if not image and _cluster_arch(ctx) == "arm64":
+        image = ARM_PLUGIN_IMAGE
+    tag = str(ctx.env.get("PORTAL_PLUGIN_TAG") or "").strip()
+    if not tag and image == ARM_PLUGIN_IMAGE:
+        tag = ARM_PLUGIN_TAG
+    return image, tag
+
+
+def _check_plugin_schema(ctx: AppContext, document: Dict[str, Any]) -> None:
+    # Older CRDs can silently prune the digest and pull an unintended version.
+    requested = {"ociPluginImage", "tag", "catalogIndexImage"}.intersection(
+        document["spec"]["plugins"]
+    )
+    if not requested:
+        return
+    crd = kube.read_object(ctx, "crd", PORTAL_CRD) or {}
+    versions = crd.get("spec", {}).get("versions", [])
+    version = document["apiVersion"].split("/")[-1]
+    schema: Dict[str, Any] = next(
+        (v["schema"]["openAPIV3Schema"] for v in versions if v["name"] == version and v["served"]),
+        {},
+    )
+    for field in ("spec", "plugins"):
+        schema = schema.get("properties", {}).get(field, {})
+    missing = requested.difference(schema.get("properties", {}))
+    if missing:
+        raise AddonError(
+            "AutomationPortal CRD does not support "
+            + ", ".join(f"spec.plugins.{key}" for key in sorted(missing)),
+            hint="Use a compatible Portal Operator and CRD as described in ADR-057.",
+        )
 
 
 def _image_config(ctx: AppContext) -> Dict[str, str]:
@@ -1683,12 +1693,7 @@ def _configure_rhdh_subscription(
     entry = state["resources"][key]
     if not entry["created"]:
         raise AddonError("refusing to claim an existing shared RHDH Subscription")
-    current = kube.read_object(ctx, "subscription", RHDH_SUBSCRIPTION, namespace=RHDH_NAMESPACE)
-    if current is not None:
-        if not entry["uid"] or entry["uid"] != _uid(current) or not _is_owned(current):
-            raise AddonError("refusing to claim an unowned shared RHDH Subscription")
-        return
-    document = {
+    document: Dict[str, Any] = {
         "apiVersion": "operators.coreos.com/v1alpha1",
         "kind": "Subscription",
         "metadata": {
@@ -1708,6 +1713,18 @@ def _configure_rhdh_subscription(
             ),
         },
     }
+    current = kube.read_object(ctx, "subscription", RHDH_SUBSCRIPTION, namespace=RHDH_NAMESPACE)
+    if current is not None:
+        if not entry["uid"] or entry["uid"] != _uid(current) or not _is_owned(current):
+            raise AddonError("refusing to claim an unowned shared RHDH Subscription")
+        actual = current.get("spec") or {}
+        for field in ("name", "channel", "source", "sourceNamespace"):
+            if actual.get(field) != document["spec"][field]:
+                raise AddonError(
+                    f"existing RHDH Subscription has a different {field}",
+                    hint="Restore the prior catalog and channel or disable and re-enable Portal.",
+                )
+        return
     result = ctx.runner.run(
         ["kubectl", "create", "-f", "-", "-o", "json"], input=json.dumps(document)
     )

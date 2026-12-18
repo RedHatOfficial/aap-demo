@@ -291,12 +291,17 @@ aap-demo status portal
 aap-demo disable portal
 ```
 
-The portal add-on uses RHDH 1.10 to match the Automation Portal Operator's
+The portal add-on defaults to RHDH 1.10 to match the Automation Portal Operator's
 generated Backstage configuration. The tested Red Hat catalog marks its RHDH
 operator as amd64-only. On ARM, choosing a different Portal image alone cannot
 make that operator run.
-See [the Portal deployment decision](../adr/057-portal-v2-operator-deployment.md)
-for shared resource ownership and cleanup.
+
+The [temporary ARM profile](../adr/057-portal-v2-operator-deployment.md)
+requires a custom catalog, community RHDH 2.1 and a Portal Operator whose
+AutomationPortal CRD supports `spec.plugins.ociPluginImage`, `tag` and
+`catalogIndexImage`. Enable checks these fields before creating AAP credentials.
+When retrying, keep the same RHDH channel and catalog. To switch profiles,
+disable Portal first.
 
 The remaining extras still use [the older command](older-command.md) until their
 individual guide says otherwise. Nothing you already run with the older command

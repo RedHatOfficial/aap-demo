@@ -89,10 +89,10 @@ def test_portal_document_uses_the_pinned_public_arm_plugin_bundle(app_ctx) -> No
     assert document["spec"]["plugins"]["tag"] == portal.ARM_PLUGIN_TAG
 
 
-def test_registry_auth_omits_stale_quay_credentials_for_public_arm_bundle(
-    app_ctx, monkeypatch
-) -> None:
+@pytest.mark.parametrize("tag", ["", portal.ARM_PLUGIN_TAG, "private"])
+def test_registry_auth_filters_quay_only_for_pinned_arm_bundle(app_ctx, monkeypatch, tag) -> None:
     app_ctx.env = {"PORTAL_ARCH": "arm64"}
+    app_ctx.env["PORTAL_PLUGIN_TAG"] = tag
     payload = {
         "auths": {
             "quay.io": {"auth": "stale"},
@@ -108,7 +108,10 @@ def test_registry_auth_omits_stale_quay_credentials_for_public_arm_bundle(
 
     auth = json.loads(portal._registry_auth(app_ctx, "aap-operator"))
 
-    assert "quay.io" not in auth["auths"]
+    if tag == "private":
+        assert auth == payload
+    else:
+        assert "quay.io" not in auth["auths"]
     assert auth["auths"]["registry.redhat.io"] == {"auth": "entitled"}
 
 
@@ -186,6 +189,7 @@ def test_portal_waits_for_initial_rollout_before_patching_host_aliases(
         "_ensure_organization": lambda *_args: "1",
         "_ensure_credentials": lambda *_args, **_kwargs: {"oauth_app_id": "1"},
         "_apply_portal_secrets": lambda *_args, **_kwargs: None,
+        "_check_plugin_schema": Mock(),
         "_portal_document": lambda *_args, **_kwargs: {"kind": "AutomationPortal"},
         "_apply_owned_document": lambda *_args, **_kwargs: None,
         "_wait_for_deployment": lambda *_args, **_kwargs: "backstage-portal",
@@ -590,7 +594,7 @@ def test_replacement_never_receives_old_deletes(clean_cluster, monkeypatch, chan
 
 
 @pytest.mark.parametrize("race", ["existing", "late", "create", "owned"])
-def test_shared_subscription_requires_create_receipt(app_ctx, race):
+def test_shared_subscription_requires_create_receipt(app_ctx, race, monkeypatch):
     key = portal._resource_key("subscription", "rhdh", portal.RHDH_NAMESPACE)
     entry = {
         "kind": "subscription",
@@ -612,6 +616,15 @@ def test_shared_subscription_requires_create_receipt(app_ctx, race):
         runner.ok("kubectl create", '{"metadata":{"uid":"created"}}')
         portal._configure_rhdh_subscription(app_ctx, "aap-operator", state, channel="fast-2.1")
         assert portal._load_state(app_ctx)["resources"][key]["uid"] == "created"
+        saved = json.loads(runner.calls[-1].input)
+        saved["metadata"]["uid"] = "created"
+        app_ctx.env = {"PORTAL_OPERATOR_SOURCE": "changed"}
+        monkeypatch.setattr(portal.kube, "read_object", Mock(return_value=saved))
+        with pytest.raises(AddonError, match="source"):
+            portal._configure_rhdh_subscription(app_ctx, "aap-operator", state, channel="fast-2.1")
+        app_ctx.env = {}
+        with pytest.raises(AddonError, match="channel"):
+            portal._configure_rhdh_subscription(app_ctx, "aap-operator", state, channel="fast-1.10")
         return
     if race == "create":
         runner.fail("kubectl create", stderr="AlreadyExists")
@@ -769,7 +782,10 @@ def test_unsupported_operator_preflight_is_read_only(clean_cluster, monkeypatch)
 def test_olm_unpack_binding_removed_even_if_subscription_changes(app_ctx, monkeypatch, replaced):
     key = portal._resource_key("subscription", "rhdh", portal.RHDH_NAMESPACE)
     state = {"resources": {key: {"uid": "sub"}}}
-    sub = {"metadata": {"uid": "sub"}, "status": {"currentCSV": "rhdh.v1"}}
+    sub = {
+        "metadata": {"uid": "sub"},
+        "status": {"currentCSV": "rhdh.v2", "installedCSV": "rhdh.v1"},
+    }
     updated = {
         "metadata": {"uid": "other" if replaced else "sub"},
         "status": {"currentCSV": "rhdh.v2", "installedCSV": "rhdh.v2"},
@@ -778,11 +794,11 @@ def test_olm_unpack_binding_removed_even_if_subscription_changes(app_ctx, monkey
     monkeypatch.setattr(
         portal.kube, "read_object", Mock(side_effect=[sub, None, None, updated, binding])
     )
-    monkeypatch.setattr(portal.kubectl, "jsonpath", Mock(side_effect=["", "rhdh.v2", "Succeeded"]))
+    monkeypatch.setattr(portal.kubectl, "jsonpath", Mock(return_value="Succeeded"))
     app_ctx.runner.ok("kubectl create", "binding").ok("kubectl delete rolebinding")
 
     def wait():
-        portal._wait_for_rhdh_bundle(app_ctx, state, sleep=lambda _: None)
+        portal._wait_for_rhdh_bundle(app_ctx, state, sleep=lambda _: None, local_catalog=True)
 
     if replaced:
         with pytest.raises(AddonError, match="Subscription changed"):
@@ -956,10 +972,21 @@ def test_portal_lifecycle_with_simulated_olm_and_gateway(app_ctx, oauth, monkeyp
     runner.ok("kubectl delete")
     addon = portal.PortalAddon()
     assert addon.status(app_ctx, None) == 1
+
+    def observe(ctx, kind, name, **kw):
+        if kind == "subscription" and name == "rhdh" and (kind, name) not in objects:
+            created = next((call for call in runner.calls if call.argv[1] == "create"), None)
+            if created:
+                sub = json.loads(created.input)
+                sub["metadata"]["uid"] = "sub"
+                sub["status"] = {"installedCSV": "rhdh.v1"}
+                objects[kind, name] = sub
+        return objects.get((kind, name))
+
+    monkeypatch.setattr(portal.kube, "read_object", observe)
+    runner.ok("kubectl get csv", "Succeeded")
     assert addon.enable(app_ctx, None) == 0
-    objects["subscription", "rhdh"] = {
-        "metadata": {"uid": "sub", "labels": {portal.OWNER_LABEL: portal.OWNER}}
-    }
+    assert runner.called(["kubectl", "get", "csv", "rhdh.v1"])
     assert addon.status(app_ctx, None) == 0
     assert addon.enable(app_ctx, None) == 0
     assert sum(call.argv[1] == "create" for call in runner.calls) == 1
@@ -981,3 +1008,38 @@ def test_portal_lifecycle_with_simulated_olm_and_gateway(app_ctx, oauth, monkeyp
     ]
     assert not portal._load_credentials(app_ctx)
     assert not portal._load_state(app_ctx)
+
+
+def test_plugin_schema_requires_support_for_requested_overrides(app_ctx, monkeypatch):
+    app_ctx.env = {
+        "PORTAL_ARCH": "arm64",
+        "PORTAL_PLUGIN_CATALOG_INDEX_IMAGE": "example.test/index:2",
+    }
+    document = portal._portal_document(
+        app_ctx, namespace="portal", route_host="portal.test", check_ssl=False
+    )
+    fields = {"ociPluginImage": {}}
+    plugins = {"properties": fields}
+    root = {"properties": {"spec": {"properties": {"plugins": plugins}}}}
+    version = {"name": "v1alpha1", "served": True, "schema": {"openAPIV3Schema": root}}
+    monkeypatch.setattr(
+        portal.kube, "read_object", Mock(return_value={"spec": {"versions": [version]}})
+    )
+    with pytest.raises(AddonError, match=r"catalogIndexImage.*plugins.tag"):
+        portal._check_plugin_schema(app_ctx, document)
+    fields.update(tag={}, catalogIndexImage={})
+    portal._check_plugin_schema(app_ctx, document)
+
+
+def test_marketplace_waits_without_granting_unpack_permissions(app_ctx, monkeypatch):
+    key = portal._resource_key("subscription", "rhdh", portal.RHDH_NAMESPACE)
+    state = {"resources": {key: {"uid": "sub"}}}
+    sub = {"metadata": {"uid": "sub"}, "status": {"installedCSV": "rhdh.v2"}}
+    monkeypatch.setattr(portal.kube, "read_object", Mock(return_value=sub))
+    phase = Mock(side_effect=["Installing", "Succeeded"])
+    monkeypatch.setattr(portal.kubectl, "jsonpath", phase)
+    grant = Mock()
+    monkeypatch.setattr(portal, "_allow_catalog_uid", grant)
+    portal._wait_for_rhdh_bundle(app_ctx, state, sleep=lambda _: None, local_catalog=False)
+    assert phase.call_count == 2
+    grant.assert_not_called()
