@@ -13,6 +13,45 @@ resource: https://github.com/RedHatOfficial/aap-demo
 Add-ons are optional extras on top of AAP: monitoring, a self-service portal, demo job
 templates, a local model, and practice machines.
 
+## Check capacity before installing several add-ons
+
+The [default cluster size](../reference/settings.md#cluster-size) is a starting
+point. A rolling update can temporarily need both the old and new pods.
+Check that your context points to the local cluster before inspecting the node.
+
+```bash
+kubectl config current-context
+kubectl describe node
+kubectl get pods -A --field-selector=status.phase=Pending
+kubectl get events -A --field-selector=reason=FailedScheduling
+crc status
+```
+
+If events show `Insufficient cpu`, check CPU requests under **Allocated resources**.
+Wait for active jobs to finish before resizing. On one ARM64 MicroShift lab
+with AAP 2.7, AO, Portal and other add-ons, requests reached 98% of eight CPUs.
+Twelve CPUs and 24 GiB of RAM allowed the updates to finish. Check that your
+host can spare the extra CPUs. To apply that example to an existing local VM,
+finish active jobs first. The restart interrupts all services.
+
+```bash
+crc config set cpus 12
+aap-demo config set crc.cpus 12
+aap-demo stop
+aap-demo start
+kubectl get nodes -o custom-columns=NAME:.metadata.name,CPU:.status.capacity.cpu
+kubectl get deployments,statefulsets -A
+aap-demo status
+```
+
+Wait for the application replicas to become ready before signing in.
+For image pull or disk pressure problems, check the filesystem that holds
+the images. On the MicroShift VM, run `df -h /var/lib/containers` and
+`sudo vgs` from the VM shell. The example lab had a 120 GB virtual disk
+but only 40 GiB on the root filesystem. Growing that filesystem to 56 GiB
+used free space in the existing volume group. Leave room for persistent
+volumes when planning storage.
+
 ## APME Early Access portal
 
 Run the following commands on macOS or Linux. On Windows, run enable from a WSL2
