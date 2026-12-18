@@ -43,8 +43,8 @@ def test_doctor_lists_every_missing_prerequisite_at_once(app_ctx, host) -> None:
 def test_doctor_exits_zero_when_everything_is_present(app_ctx, host, fake_runner) -> None:
     host.update(PRESENT)
     fake_runner.ok(f"{PRESENT['kubectl']} version --client", "Client Version: v1.35.12")
-    fake_runner.ok("crc version", "crc version 2.64.0")
-    fake_runner.ok("podman --version", "podman version 4.9.4")
+    fake_runner.ok("/usr/local/bin/crc version", "crc version 2.64.0")
+    fake_runner.ok("/usr/bin/podman --version", "podman version 4.9.4")
 
     assert ops.doctor(app_ctx, argparse.Namespace()) == 0
 
@@ -60,19 +60,30 @@ def test_doctor_notes_the_bundled_oc_handoff(app_ctx, host, fake_runner, monkeyp
     monkeypatch.setattr(oc_mod, "resolve_oc", lambda env: bundled)
     monkeypatch.setattr(oc_mod, "bundled_oc", lambda env: bundled)
     fake_runner.ok(f"{PRESENT['kubectl']} version --client", "Client Version: v1.35.12")
-    fake_runner.ok("crc version", "crc version 2.64.0")
-    fake_runner.ok("podman --version", "podman version 4.9.4")
+    fake_runner.ok("/usr/local/bin/crc version", "crc version 2.64.0")
+    fake_runner.ok("/usr/bin/podman --version", "podman version 4.9.4")
 
     assert ops.doctor(app_ctx, argparse.Namespace()) == 0
     assert "oc PATH hand-off (crc oc-env): present" in app_ctx.console.stdout
     assert "eval $(crc oc-env)' is not required" in app_ctx.console.stdout
 
 
+@pytest.mark.parametrize("client", ["/opt/bin/oc", "/home/tester/.crc/bin/oc/oc"])
+def test_doctor_uses_resolved_oc_without_kubectl(app_ctx, host, fake_runner, monkeypatch, client):
+    host.update(crc=PRESENT["crc"], podman=PRESENT["podman"])
+    monkeypatch.setattr(oc_mod, "resolve_oc", lambda env: client)
+    fake_runner.ok([client, "version", "--client"], "oc version")
+    fake_runner.ok("/usr/local/bin/crc version")
+    fake_runner.ok("/usr/bin/podman --version")
+    assert ops.doctor(app_ctx, argparse.Namespace()) == 0
+    assert "kubectl or oc: present (oc version)" in app_ctx.console.stdout
+
+
 def test_doctor_tolerates_a_failing_version_call(app_ctx, host, fake_runner) -> None:
     host.update(PRESENT)
     fake_runner.fail(f"{PRESENT['kubectl']} version --client")
-    fake_runner.ok("crc version", "crc version 2.64.0")
-    fake_runner.ok("podman --version", "podman version 4.9.4")
+    fake_runner.ok("/usr/local/bin/crc version", "crc version 2.64.0")
+    fake_runner.ok("/usr/bin/podman --version", "podman version 4.9.4")
 
     assert ops.doctor(app_ctx, argparse.Namespace()) == 0
 
