@@ -36,6 +36,7 @@ from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import EnvRunner, kubectl_client
 from aap_demo.infra import crc as infra_crc
+from aap_demo.infra import ocp_version
 
 #: Bash uses a 2-second connect timeout for the refresh attempt specifically,
 #: not ``CRC_SSH_OPTS``' 10 seconds.
@@ -52,22 +53,64 @@ SERVER_JSONPATH = "jsonpath={.clusters[0].cluster.server}"
 ALL_SERVERS_JSONPATH = 'jsonpath={range .clusters[*]}{.cluster.server}{"\\n"}{end}'
 
 
+def _default_client_versions() -> Optional[tuple[str, str]]:
+    """The default ``create`` cluster as (MicroShift minor, Kubernetes version).
+
+    Read from the same profile data as ``--ocp-version`` (ADR-041) so the
+    install hints track the default cluster instead of drifting on their own
+    (#515). Bump ``kubernetes`` in the profile when ``stable`` moves.
+    """
+    try:
+        profile = ocp_version.default_profile(ocp_version.load_profiles())
+    except AapDemoError:
+        return None
+    if not profile.kubernetes:
+        return None
+    stable = ocp_version.parse(profile.stable)
+    return f"{stable[0]}.{stable[1]}", profile.kubernetes
+
+
 def kubectl_install_hint(system: Optional[str] = None) -> str:
-    """Return copy-pasteable kubectl installation guidance for an OS."""
+    """Return copy-pasteable kubectl installation guidance for an OS.
+
+    The pinned commands track the default cluster's Kubernetes version from
+    the ``--ocp-version`` profile data instead of hardcoded pins that drift
+    (#515). With no profile version, fall back to the official docs only.
+    """
     name = system or platform.system()
     install_docs = "https://kubernetes.io/docs/tasks/tools/"
+    versions = _default_client_versions()
+    if versions is None:
+        return (
+            f"See {install_docs} for kubectl installation options.\n"
+            "Choose a client within one minor version of the cluster's API server,\n"
+            "make sure kubectl is on PATH, then run aap-demo again."
+        )
+    microshift, kubernetes = versions
+    minor = kubernetes.rsplit(".", 1)[0]
+    cluster = f"Install kubectl for the default MicroShift {microshift} cluster:"
     if name == "Darwin":
         install_docs += "install-kubectl-macos/"
         commands = (
-            "brew install kubernetes-cli@1.35 &&\n"
-            '  export PATH="$(brew --prefix kubernetes-cli@1.35)/bin:$PATH"'
+            f"brew install kubernetes-cli@{minor} &&\n"
+            f'  export PATH="$(brew --prefix kubernetes-cli@{minor})/bin:$PATH"'
         )
     elif name == "Windows":
         install_docs += "install-kubectl-windows/"
-        commands = "winget install --id Kubernetes.kubectl --exact --version 1.36.4"
+        # WinGet may have a different patch release from the Linux mirror.
+        commands = r"""$minor = "@minor@"
+$versions = winget show --id Kubernetes.kubectl --exact --versions --source winget
+$match = $versions | ForEach-Object { $_.Trim() } |
+  Where-Object { $_ -like "$minor.*" -and $_ -match '^\d+\.\d+\.\d+$' } |
+  Sort-Object { [version]$_ } -Descending | Select-Object -First 1
+if ($match) {
+  winget install --id Kubernetes.kubectl --exact --source winget --version $match
+} else {
+  Write-Warning "No matching kubectl $minor package. See https://kubernetes.io/docs/tasks/tools/install-kubectl-windows/"
+}""".replace("@minor@", minor)
     elif name == "Linux":
         install_docs += "install-kubectl-linux/"
-        commands = """KUBECTL_ARCH="$(uname -m)"
+        commands = f"""KUBECTL_ARCH="$(uname -m)"
 case "$KUBECTL_ARCH" in
   x86_64) KUBECTL_ARCH=amd64 ;;
   aarch64|arm64) KUBECTL_ARCH=arm64 ;;
@@ -76,12 +119,12 @@ esac
 if [ -z "$KUBECTL_ARCH" ]; then
   echo "See the official kubectl installation options." >&2
 elif KUBECTL_TMP="$(mktemp -d)"; then
-  KUBECTL_URL="https://dl.k8s.io/release/v1.35.12/bin/linux/$KUBECTL_ARCH/kubectl"
+  KUBECTL_URL="https://dl.k8s.io/release/v{kubernetes}/bin/linux/$KUBECTL_ARCH/kubectl"
   if curl -fLsS -o "$KUBECTL_TMP/kubectl" "$KUBECTL_URL" &&
     curl -fLsS -o "$KUBECTL_TMP/kubectl.sha256" "$KUBECTL_URL.sha256" &&
     KUBECTL_SHA256="$(cat "$KUBECTL_TMP/kubectl.sha256")" &&
     KUBECTL_ACTUAL="$(sha256sum < "$KUBECTL_TMP/kubectl")" &&
-    [ "${KUBECTL_ACTUAL%% *}" = "$KUBECTL_SHA256" ] &&
+    [ "${{KUBECTL_ACTUAL%% *}}" = "$KUBECTL_SHA256" ] &&
     install -Dm755 "$KUBECTL_TMP/kubectl" "$HOME/.local/bin/kubectl"; then
     export PATH="$HOME/.local/bin:$PATH"
   else
@@ -100,7 +143,7 @@ fi"""
     shell_note = "Run these commands in Bash.\n" if name == "Linux" else ""
     terminal_note = "Open a new terminal after installing. " if name == "Windows" else ""
     return (
-        "Install kubectl for the default MicroShift 4.22 cluster:\n"
+        f"{cluster}\n"
         f"{shell_note}\n"
         f"{commands}\n\n"
         "The OpenShift CLI (oc) is an acceptable substitute for kubectl.\n"

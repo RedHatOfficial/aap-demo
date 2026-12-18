@@ -10,3 +10,6 @@ supported: true
 crc_bundle: "4.22.13"
 aap_channels: [stable-2.6, stable-2.6-cluster-scoped, stable-2.7, stable-2.7-cluster-scoped]
 operators: [automation-orchestrator, automation-portal]
+# Kubernetes version of the default cluster this profile builds. The kubectl
+# install hints pin to it; bump together with "stable" when it moves (#515).
+kubernetes: "1.35.12"
