@@ -584,3 +584,47 @@ def test_bash_fleet_delegation_tries_the_installed_cli_before_the_checkout_venv(
     body = source.split("_fleet_delegate_v2() {", 1)[1].split("\n}\n", 1)[0]
     assert body.index("_fleet_is_python_entry_point") < body.index(".venv/bin/python")
     assert "grep -qi bash" not in body
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="aap-demo.sh requires a POSIX Bash environment")
+@pytest.mark.parametrize("fallback", [True, False])
+def test_bash_v2_skips_python_with_yaml_but_no_psutil(tmp_path: Path, fallback: bool) -> None:
+    env, record = _bash_delegation_env(tmp_path)
+    root = _bare_checkout(tmp_path)
+    (root / "src/aap_demo").mkdir(parents=True)
+    bindir = tmp_path / "bin"
+    env["PATH"] = f"{bindir}:/usr/bin:/bin"
+    # Isolate the interpreter from site packages and simulate an older checkout.
+    (root / "yaml.py").touch()
+    (root / "psutil.py").write_text("raise ImportError('missing psutil')\n", encoding="utf-8")
+    stale = bindir / "python3"
+    stale.write_text('#!/bin/sh\nexec "$TEST_PYTHON" -S "$@"\n', encoding="utf-8")
+    stale.chmod(0o755)
+    env["TEST_PYTHON"] = sys.executable
+    env["AAP_DEMO_PYTHON"] = str(stale)
+    venv = root / ".venv/bin"
+    venv.mkdir(parents=True)
+    shutil.copy2(stale, venv / "python")
+    if fallback:
+        (venv / "python3").write_text(
+            '#!/bin/sh\nif [ "$1" = "-c" ]; then exit 0; fi\n'
+            'printf "%s\\n" "$@" > "$AAP_DEMO_RECORD"\n',
+            encoding="utf-8",
+        )
+        (venv / "python3").chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(root / "aap-demo.sh"), "v2", "enable", "fleet", "--help"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if fallback:
+        assert result.returncode == 0, result.stderr
+        assert _recorded_python_args(record) == ["-m", "aap_demo", "enable", "fleet", "--help"]
+    else:
+        assert result.returncode != 0
+        assert "psutil" in result.stdout + result.stderr
+        assert "AAP_DEMO_PYTHON" in result.stdout + result.stderr
+        assert "Traceback" not in result.stderr

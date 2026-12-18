@@ -3385,6 +3385,12 @@ _fleet_is_python_entry_point() {
   return 1
 }
 
+# Older checkout environments may have PyYAML but lack the process library
+# imported by the v2 CLI at startup.
+_fleet_python_ready() {
+  "$1" -c 'import yaml, psutil' >/dev/null 2>&1
+}
+
 _fleet_delegate_v2() {
   local python_bin=""
   local candidate
@@ -3398,7 +3404,7 @@ _fleet_delegate_v2() {
   fi
 
   if [ -n "${AAP_DEMO_PYTHON:-}" ] && command -v "$AAP_DEMO_PYTHON" >/dev/null 2>&1; then
-    if "$AAP_DEMO_PYTHON" -c 'import yaml' >/dev/null 2>&1; then
+    if _fleet_python_ready "$AAP_DEMO_PYTHON"; then
       python_bin="$AAP_DEMO_PYTHON"
     fi
   fi
@@ -3416,19 +3422,20 @@ _fleet_delegate_v2() {
   fi
 
   for candidate in "${SCRIPT_DIR}/.venv/bin/python" "${SCRIPT_DIR}/.venv/bin/python3"; do
-    if [ -z "$python_bin" ] && [ -x "$candidate" ] && "$candidate" -c 'import yaml' >/dev/null 2>&1; then
+    if [ -z "$python_bin" ] && [ -x "$candidate" ] && _fleet_python_ready "$candidate"; then
       python_bin="$candidate"
     fi
   done
 
   if [ -z "$python_bin" ] && command -v python3 >/dev/null 2>&1 \
-    && python3 -c 'import yaml' >/dev/null 2>&1; then
+    && _fleet_python_ready python3; then
     python_bin="$(command -v python3)"
   fi
 
   if [ -z "$python_bin" ]; then
-    _err "Python is required for the v2 CLI"
-    echo "  Install the project dependencies or set AAP_DEMO_PYTHON=/path/to/python3"
+    _err "The v2 CLI requires Python with PyYAML and psutil"
+    echo "  From the checkout, run python3 -m pip install . in a virtual environment"
+    echo "  or set AAP_DEMO_PYTHON to a Python interpreter with the project dependencies."
     return 1
   fi
   if [ ! -d "${SCRIPT_DIR}/src/aap_demo" ]; then
