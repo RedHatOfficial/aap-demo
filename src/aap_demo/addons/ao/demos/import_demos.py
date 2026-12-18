@@ -33,7 +33,11 @@ _CONTEXT: "ssl.SSLContext | None" = None
 
 
 def archive_url(repository: str, ref: str) -> str:
-    return f"{repository.rstrip('/').removesuffix('.git')}/archive/{ref}.tar.gz"
+    source = repository.rstrip("/").removesuffix(".git")
+    if source == UPSTREAM_REPOSITORY:
+        # Fetch the public tarball directly when the github.com redirect is unreachable.
+        return f"https://codeload.github.com/ansible-tmm/aap-orchestrator-demos/tar.gz/{ref}"
+    return f"{source}/archive/{ref}.tar.gz"
 
 
 def download_archive(url: str, destination: Path) -> None:
@@ -56,6 +60,7 @@ def download_archive(url: str, destination: Path) -> None:
                 "--show-error",
                 "--retry",
                 "3",
+                "--retry-connrefused",
                 "--output",
                 str(destination),
                 url,
@@ -66,6 +71,8 @@ def download_archive(url: str, destination: Path) -> None:
             env=download_env,
             timeout=DOWNLOAD_TIMEOUT,
         )
+        if not destination.is_file() or destination.stat().st_size == 0:
+            raise RuntimeError("curl returned no demo archive")
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             f"downloading {url} took longer than {DOWNLOAD_TIMEOUT}s; check the network and retry"
