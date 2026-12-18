@@ -27,7 +27,7 @@ PROJECT_URL = "https://github.com/RedHatOfficial/aap-demo.git"
 
 
 # Pin the reviewed playbook tree separately from the installer that consumes it.
-PROJECT_COMMIT = "2b47b90620247998208d40d2f9b34781b0fd992e"  # pragma: allowlist secret
+PROJECT_COMMIT = "866d1bc6280ed603167bd17a84548c5ba3279e4e"  # pragma: allowlist secret
 SOURCE_COMMIT = "8ed95473dc37ac580369d68fca0851fc95d8b653"  # pragma: allowlist secret
 EE_IMAGE = (
     "ghcr.io/aknochow/plaibook-ee@sha256:"
