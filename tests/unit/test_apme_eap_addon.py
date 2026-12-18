@@ -1,4 +1,4 @@
-"""Native V2 lifecycle contract for the APME EAP addon."""
+"""Native V2 lifecycle contract for the AMCE (formerly APME EAP) addon."""
 
 from __future__ import annotations
 
@@ -327,12 +327,61 @@ def test_enable_explicit_empty_ref_selects_local_build(app_ctx, monkeypatch) -> 
 def test_apme_eap_is_a_public_native_addon() -> None:
     addon = get("apme-eap")
 
-    assert addon.name == "apme-eap"
+    # ADR-059: amce is the canonical id; apme-eap keeps resolving as an alias.
+    assert get("amce") is addon
+    assert addon.name == "amce"
     assert addon.kind == "native"
     assert addon.public is True
     assert addon.needs_cluster is True
-    assert "apme-eap" in names()
+    assert "amce" in names()
+    assert "apme-eap" not in names()
     assert needs_cluster("apme-eap") is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+def test_enable_migrates_the_legacy_enabled_entry(app_ctx, monkeypatch) -> None:
+    _env(app_ctx)
+    monkeypatch.setattr(
+        "aap_demo.addons.apme_eap.shutil.which",
+        lambda name: f"/usr/bin/{name}",
+    )
+    _cached_venv(app_ctx)
+    _registry_ready(app_ctx)
+    _namespace_missing(app_ctx)
+    _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
+    app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
+    app_ctx.config.set("addons.enabled", ["apme-eap", "fleet"])
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    # The pre-rebrand enabled entry is replaced by the canonical id in place.
+    assert app_ctx.config.get("addons.enabled") == ["fleet", "amce"]
+
+
+def test_amce_env_aliases_replace_apme_names(app_ctx) -> None:
+    # Every APME_* knob has an AMCE_* alias, and the AMCE_* name wins when both
+    # are set (ADR-059). With all values supplied, discovery makes no kubectl calls.
+    app_ctx.env = {
+        "AMCE_EAP_OPENSHIFT_API_URL": "https://api.alias.test:6443",
+        "APME_EAP_OPENSHIFT_API_URL": "https://api.legacy.test:6443",
+        "AMCE_EAP_AAP_PASSWORD": "alias-password",  # pragma: allowlist secret
+        "AMCE_EAP_AAP_HOST": "aap.apps.alias.test",
+        "AMCE_EAP_CLUSTER_DOMAIN": "apps.alias.test",
+        "AMCE_EAP_REGISTRY_HOST": "registry.alias.test",
+    }
+
+    values = apme_eap._discover_vars(app_ctx)
+
+    assert values["openshift_api_url"] == "https://api.alias.test:6443"
+    assert values["aap_password"] == "alias-password"
+    assert values["aap_host"] == "https://aap.apps.alias.test"
+    assert values["aap_host_url"] == "https://aap.apps.alias.test"
+    assert values["oci_registry"] == "registry.alias.test/apme"
+    assert app_ctx.runner.calls == []
 
 
 def test_missing_registry_is_bootstrapped_before_apme(app_ctx) -> None:
@@ -400,7 +449,7 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     )
     assert Path(call.env["PATH"].split(os.pathsep)[0]) == Path(call.argv[0]).parent
     assert normalized(call.cwd).endswith("addons/apme-eap")
-    assert app_ctx.config.get("addons.enabled") == ["apme-eap"]
+    assert app_ctx.config.get("addons.enabled") == ["amce"]
     assert not (app_ctx.paths.addon_dir("apme-eap") / "vars.yml").exists()
     assert "redacted-password" not in app_ctx.console.stdout
 
@@ -424,7 +473,7 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
     app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
 
-    with pytest.raises(AddonError, match="enable apme-eap failed"):
+    with pytest.raises(AddonError, match="enable amce failed"):
         get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
 
     assert app_ctx.config.get("addons.enabled") == []
@@ -449,7 +498,7 @@ def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> 
     app_ctx.runner.ok(["kubectl", "delete", "--raw", "/api/v1/namespaces/apme", "-f", "-"])
     app_ctx.runner.ok(["kubectl", "wait", "--for=delete", "namespace/apme"])
 
-    with pytest.raises(AddonError, match="enable apme-eap failed"):
+    with pytest.raises(AddonError, match="enable amce failed"):
         get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap"))
 
     assert app_ctx.runner.called(

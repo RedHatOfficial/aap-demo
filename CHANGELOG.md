@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- AMCE rebrand (ADR-059): the `apme-eap` addon is now `amce`. `aap-demo enable amce` is the
+  canonical command; `apme-eap` keeps working as a deprecated alias that prints a rename
+  notice, and an existing enabled list migrates in place on the next enable. Every `APME_*`
+  environment variable keeps working alongside an `AMCE_*` alias that takes precedence
+  (`AMCE_EAP_AAP_PASSWORD`, `AMCE_EAP_OPENSHIFT_API_URL`, ...). The namespace (`apme`),
+  state directory, owner labels, and addon files keep their pre-rebrand names, so an
+  upgraded installation reuses its venv, vars file, and namespace UID record. `aap-demo
+  status`, `addon list`, and `addon info` report the new name.
+
 - `apme-eap`: the native launcher resolves the portal image reference and Quay pull
   credentials itself, with the same values the v1 launcher used. `AMCE_PRELOADED_IMAGE_REF`
   (or the legacy `APME_PRELOADED_IMAGE_REF`) overrides the image, accepts a `@sha256:`

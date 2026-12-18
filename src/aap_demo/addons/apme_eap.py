@@ -1,4 +1,4 @@
-"""Native V2 execution for the APME Early Access addon."""
+"""Native V2 execution for the AMCE (formerly APME) Early Access addon."""
 
 from __future__ import annotations
 
@@ -28,7 +28,12 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.core.output import is_structured, render
 
-NAME = "apme-eap"
+NAME = "amce"
+#: Pre-rebrand identifiers kept stable by ADR-059: the addon files directory,
+#: the on-disk state directory, the v1 auth file, and the legacy enabled-list
+#: entry. Cluster-facing identifiers (namespace ``apme``, owner label) never
+#: change with the name.
+_LEGACY_NAME = "apme-eap"
 NAMESPACE = "apme"
 
 # Portal image selection and Quay pull credentials, shared with the v1 launcher
@@ -54,17 +59,19 @@ _NAMESPACE_DELETE_TIMEOUT = 300
 def _addon_root() -> Path:
     package = Path(aap_demo.__file__).resolve().parent
     checkout = package.parents[1]
-    checkout_root = checkout / "addons" / NAME
+    checkout_root = checkout / "addons" / _LEGACY_NAME
     if (checkout / "pyproject.toml").is_file() and (checkout_root / "defaults.yml").is_file():
         return checkout_root
-    bundled_root = package / "bundled" / "addons" / NAME
+    bundled_root = package / "bundled" / "addons" / _LEGACY_NAME
     if (bundled_root / "defaults.yml").is_file():
         return bundled_root
-    raise AddonError("APME addon files are not included in this aap-demo installation")
+    raise AddonError("AMCE addon files are not included in this aap-demo installation")
 
 
 def _state_dir(ctx: AppContext) -> Path:
-    return ctx.paths.addon_dir(NAME)
+    # The state directory keeps the pre-rebrand name so an upgraded install
+    # reuses its venv, vars file, and namespace UID record (ADR-059).
+    return ctx.paths.addon_dir(_LEGACY_NAME)
 
 
 def _user_vars_path(ctx: AppContext) -> Path:
@@ -85,13 +92,23 @@ def _require_tools() -> None:
     missing = [tool for tool in _TOOLS if shutil.which(tool) is None]
     if missing:
         raise PrerequisiteError(
-            "apme-eap requires " + ", ".join(missing),
-            hint="Install the missing tools and run aap-demo enable apme-eap again.",
+            "amce requires " + ", ".join(missing),
+            hint="Install the missing tools and run aap-demo enable amce again.",
         )
 
 
+def _env_get(ctx: AppContext, name: str, default: str = "") -> str:
+    """Read ``name``, preferring the AMCE_* alias over the legacy APME_* name."""
+    if name.startswith("APME_"):
+        alias = "AMCE_" + name[len("APME_") :]
+        if alias in ctx.env:
+            return str(ctx.env[alias])
+    value = ctx.env.get(name)
+    return default if value is None else str(value)
+
+
 def _env_or_discover(ctx: AppContext, env_name: str, command: list[str]) -> str:
-    value = str(ctx.env.get(env_name, "") or "").strip()
+    value = _env_get(ctx, env_name).strip()
     if value:
         return value
     result = ctx.runner.run(command)
@@ -117,11 +134,11 @@ def _ensure_venv(ctx: AppContext, root: Path) -> Path:
         result = ctx.runner.run([sys.executable, "-m", "venv", str(venv_dir)])
         if not result.ok:
             raise AddonError(
-                "could not create the APME Python environment",
+                "could not create the AMCE Python environment",
                 hint=(result.stderr or result.stdout).strip() or None,
             )
     if not python.is_file():
-        raise AddonError("APME Python environment was not created")
+        raise AddonError("AMCE Python environment was not created")
     requirements = root / "requirements.txt"
     requirements_hash = _hash_file(requirements)
     requirements_stamp = venv_dir / ".requirements.sha256"
@@ -136,7 +153,7 @@ def _ensure_venv(ctx: AppContext, root: Path) -> Path:
         )
         if not result.ok:
             raise AddonError(
-                "could not install APME Python requirements",
+                "could not install AMCE Python requirements",
                 hint=(result.stderr or result.stdout).strip() or None,
             )
         requirements_stamp.write_text(requirements_hash + "\n", encoding="utf-8")
@@ -161,7 +178,7 @@ def _ensure_venv(ctx: AppContext, root: Path) -> Path:
         )
         if not result.ok:
             raise AddonError(
-                "could not install APME Ansible collections",
+                "could not install AMCE Ansible collections",
                 hint=(result.stderr or result.stdout).strip() or None,
             )
         collections_stamp.write_text(collections_hash + "\n", encoding="utf-8")
@@ -169,7 +186,7 @@ def _ensure_venv(ctx: AppContext, root: Path) -> Path:
 
 
 def _aap_namespace(ctx: AppContext) -> str:
-    return str(ctx.env.get("APME_EAP_AAP_NAMESPACE") or ctx.namespace)
+    return _env_get(ctx, "APME_EAP_AAP_NAMESPACE") or ctx.namespace
 
 
 def _discover_vars(ctx: AppContext) -> Dict[str, Any]:
@@ -179,8 +196,8 @@ def _discover_vars(ctx: AppContext) -> Dict[str, Any]:
         "APME_EAP_OPENSHIFT_API_URL",
         ["kubectl", "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"],
     )
-    password = str(ctx.env.get("APME_EAP_AAP_PASSWORD") or "")
-    aap_cr = str(ctx.env.get("APME_EAP_AAP_CR_NAME") or "").strip()
+    password = _env_get(ctx, "APME_EAP_AAP_PASSWORD")
+    aap_cr = _env_get(ctx, "APME_EAP_AAP_CR_NAME").strip()
     if not password and not aap_cr:
         names = _env_or_discover(
             ctx,
@@ -198,12 +215,12 @@ def _discover_vars(ctx: AppContext) -> Dict[str, Any]:
         if len(names) != 1:
             raise AddonError("select one AAP instance with APME_EAP_AAP_CR_NAME")
         aap_cr = names[0]
-    aap_route = str(ctx.env.get("APME_EAP_AAP_HOST") or "").strip()
+    aap_route = _env_get(ctx, "APME_EAP_AAP_HOST").strip()
     if not aap_route:
         aap_route = gateway.gateway_url(ctx, namespace=aap_namespace, platform_name=aap_cr)
     if not aap_route.startswith("http"):
         aap_route = "https://" + aap_route
-    domain = str(ctx.env.get("APME_EAP_CLUSTER_DOMAIN", "") or "").strip()
+    domain = _env_get(ctx, "APME_EAP_CLUSTER_DOMAIN").strip()
     if not domain:
         console = ctx.runner.run(
             [
@@ -256,7 +273,7 @@ def _discover_vars(ctx: AppContext) -> Dict[str, Any]:
         "openshift_api_url": api_url,
         "openshift_project_name": NAMESPACE,
         "openshift_cluster_domain": domain,
-        "openshift_validate_certs": str(ctx.env.get("APME_EAP_VALIDATE_CERTS", "true")).lower()
+        "openshift_validate_certs": _env_get(ctx, "APME_EAP_VALIDATE_CERTS", "true").lower()
         not in {"0", "false", "no"},
         "aap_host": aap_route,
         "aap_host_url": _portal_host_url(aap_route, domain),
@@ -268,7 +285,7 @@ def _discover_vars(ctx: AppContext) -> Dict[str, Any]:
 
 
 def _discover_registry_host(ctx: AppContext) -> str:
-    override = str(ctx.env.get("APME_EAP_REGISTRY_HOST") or "").strip()
+    override = _env_get(ctx, "APME_EAP_REGISTRY_HOST").strip()
     if override:
         return override
     result = ctx.runner.run(
@@ -478,9 +495,9 @@ def _load_user_vars(ctx: AppContext) -> Dict[str, Any]:
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
-        raise AddonError("could not read the APME vars file", hint=str(exc)) from exc
+        raise AddonError("could not read the AMCE vars file", hint=str(exc)) from exc
     if not isinstance(value, dict):
-        raise AddonError("the APME vars file must contain a YAML mapping")
+        raise AddonError("the AMCE vars file must contain a YAML mapping")
     return value
 
 
@@ -531,12 +548,13 @@ def _owned_uid(ctx: AppContext, namespace: dict) -> str:
     if uid_file.exists():
         if uid_file.read_text(encoding="utf-8").strip() == uid:
             return uid
-    elif NAME in enabled_names(ctx):
-        # Migrate an already enabled, labeled installation from before UID tracking.
+    elif {NAME, _LEGACY_NAME} & set(enabled_names(ctx)):
+        # Migrate an already enabled, labeled installation from before UID
+        # tracking; the enabled entry may still carry the pre-rebrand id.
         uid_file.parent.mkdir(parents=True, exist_ok=True)
         uid_file.write_text(uid, encoding="utf-8")
         return uid
-    raise AddonError("APME namespace UID does not match this installation")
+    raise AddonError("AMCE namespace UID does not match this installation")
 
 
 def _delete_namespace(ctx: AppContext, uid: str) -> None:
@@ -547,7 +565,7 @@ def _delete_namespace(ctx: AppContext, uid: str) -> None:
         ),
     )
     if not result.ok and not kube.is_missing(kube.output_of(result)):
-        raise AddonError("could not remove apme-eap namespace", hint=kube.output_of(result))
+        raise AddonError("could not remove the AMCE namespace", hint=kube.output_of(result))
     # Block until the namespace is gone so an immediate re-enable does not find
     # the old, still-terminating namespace.
     if not is_structured(ctx.output):
@@ -588,14 +606,14 @@ def _ensure_registry(ctx: AppContext, root: Path) -> None:
     if registry is None:
         manifest = root / "registry.yaml"
         if not manifest.is_file():
-            raise AddonError("APME local registry manifest is not included in this installation")
+            raise AddonError("AMCE local registry manifest is not included in this installation")
         resources = list(yaml.safe_load_all(manifest.read_text(encoding="utf-8")))
         if namespace is None:
             _create_namespace(ctx, resources[0])
         kube.apply_or_raise(
             ctx,
             yaml.safe_dump_all(resources[1:]),
-            message="could not deploy the APME local registry",
+            message="could not deploy the AMCE local registry",
         )
     kube.run_or_raise(
         ctx,
@@ -608,7 +626,7 @@ def _ensure_registry(ctx: AppContext, root: Path) -> None:
             REGISTRY_NAMESPACE,
             "--timeout=120s",
         ],
-        message="APME local registry did not become ready",
+        message="AMCE local registry did not become ready",
     )
 
 
@@ -629,13 +647,13 @@ class ApmeEapAddon:
         del args
         if sys.platform == "win32":
             raise PrerequisiteError(
-                "apme-eap requires a Unix-like environment (macOS or Linux)",
-                hint="Use WSL2 or a macOS/Linux machine to deploy APME.",
+                "amce requires a Unix-like environment (macOS or Linux)",
+                hint="Use WSL2 or a macOS/Linux machine to deploy AMCE.",
             )
         _require_tools()
         root = _addon_root()
         if not (root / "playbooks" / "deploy_apme_portal.yml").is_file():
-            raise AddonError("APME addon playbooks are not included in this installation")
+            raise AddonError("AMCE addon playbooks are not included in this installation")
         # Preflight image selection before venv setup, registry bootstrap, or any
         # cluster change: the reference, its architecture, and the pull
         # credentials all resolve locally.
@@ -702,17 +720,18 @@ class ApmeEapAddon:
                 finally:
                     vars_path.unlink(missing_ok=True)
             if not result.ok:
-                raise AddonError("enable apme-eap failed", hint=kube.output_of(result))
+                raise AddonError("enable amce failed", hint=kube.output_of(result))
         except (Exception, KeyboardInterrupt):
             if created_uid:
                 _delete_namespace(ctx, created_uid)
                 (_state_dir(ctx) / "namespace-uid").unlink(missing_ok=True)
             raise
-        names = enabled_names(ctx)
+        # Migrate the pre-rebrand enabled-list entry (ADR-059).
+        names = [name for name in enabled_names(ctx) if name != _LEGACY_NAME]
         if NAME not in names:
             names.append(NAME)
         set_enabled_names(ctx, names, save=True)
-        _say(ctx, "APME enabled", namespace=NAMESPACE)
+        _say(ctx, "AMCE enabled", namespace=NAMESPACE)
         return 0
 
     def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
@@ -720,14 +739,17 @@ class ApmeEapAddon:
         if namespace is not None:
             _delete_namespace(ctx, _owned_uid(ctx, namespace))
         (_state_dir(ctx) / "namespace-uid").unlink(missing_ok=True)
-        if getattr(args, "purge_creds", False) or ctx.env.get("APME_PURGE_CREDS") in {"true", "1"}:
+        if getattr(args, "purge_creds", False) or _env_get(ctx, "APME_PURGE_CREDS") in {
+            "true",
+            "1",
+        }:
             legacy = ctx.paths.legacy_dir
             (legacy / "apme-eap-github-creds.yml").unlink(missing_ok=True)
             key = Path(ctx.env.get("GITHUB_APP_PRIVATE_KEY_PATH") or legacy / "apme-github-app.pem")
             key.unlink(missing_ok=True)
-        names = [name for name in enabled_names(ctx) if name != NAME]
+        names = [name for name in enabled_names(ctx) if name not in (NAME, _LEGACY_NAME)]
         set_enabled_names(ctx, names, save=True)
-        _say(ctx, "APME disabled", namespace=NAMESPACE)
+        _say(ctx, "AMCE disabled", namespace=NAMESPACE)
         return 0
 
     def destroy(self, ctx: AppContext, args: argparse.Namespace) -> int:
@@ -737,7 +759,7 @@ class ApmeEapAddon:
         del args
         namespace = kube.read_object(ctx, "namespace", NAMESPACE)
         if namespace is None:
-            _say(ctx, "APME status", namespace=NAMESPACE, readiness="absent")
+            _say(ctx, "AMCE status", namespace=NAMESPACE, readiness="absent")
             return 1
         overrides = _load_user_vars(ctx)
         deployments = (
@@ -757,5 +779,5 @@ class ApmeEapAddon:
             ):
                 ready = False
                 break
-        _say(ctx, "APME status", namespace=NAMESPACE, readiness="ready" if ready else "not-ready")
+        _say(ctx, "AMCE status", namespace=NAMESPACE, readiness="ready" if ready else "not-ready")
         return 0 if ready else 1
