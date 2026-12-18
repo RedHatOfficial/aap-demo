@@ -804,6 +804,25 @@ def test_native_windows_enable_explains_wsl_before_using_cluster(app_ctx, monkey
     assert not app_ctx.runner.calls
 
 
+def test_require_tools_gates_playbook_binaries(monkeypatch) -> None:
+    # v1's deploy.sh auto-installed skopeo/helm; V2 must fail before any
+    # cluster change and name the missing binaries (found in local testing).
+    monkeypatch.setattr(
+        apme_eap.shutil,
+        "which",
+        lambda name: None if name in ("skopeo", "helm", "podman") else f"/usr/bin/{name}",
+    )
+    with pytest.raises(PrerequisiteError) as error:
+        apme_eap._require_tools()
+    assert "skopeo" in str(error.value)
+    assert "helm" in str(error.value)
+    assert "podman" in str(error.value)
+
+    # With both binaries present the gate is silent.
+    monkeypatch.setattr(apme_eap.shutil, "which", lambda name: f"/usr/bin/{name}")
+    apme_eap._require_tools()
+
+
 def test_disable_preserves_a_replacement_namespace(app_ctx):
     state = app_ctx.paths.addon_dir("apme-eap")
     state.mkdir(parents=True)
