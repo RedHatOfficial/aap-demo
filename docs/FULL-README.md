@@ -11,7 +11,8 @@ Deploy AAP in minutes on macOS, Linux, or Windows.
 
 A typical MicroShift and AAP 2.7 environment requires 24GB of RAM, 2 cores, and
 100 GB of storage. We recommend having a total of 32GB RAM available on your system.
-The 24GB default supports AAP plus EAP addons (AO, AMCE, formerly APME); use `CRC_MEMORY=16384` for 16GB if running AAP alone.
+The 24GB default supports AAP plus EAP addons (AO, AMCE, formerly APME); use
+`CRC_MEMORY=16384` for 16GB if running AAP alone.
 
 #### MacOS
 
