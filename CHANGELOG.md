@@ -44,7 +44,6 @@
   launcher; non-interactive runs keep the explicit error. See
   [ADR-058](docs/adr/058-amce-operator-based-deployment.md).
 
-
 - The package metadata and the docs now list the project's maintainers, the main reviewers of the
   project. They show on the PyPI project page and in
   [Maintainers](docs/reference/maintainers.md). From #540.

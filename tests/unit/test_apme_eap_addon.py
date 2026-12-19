@@ -141,7 +141,8 @@ def test_preloaded_image_auth_vars_quay_credentials(app_ctx) -> None:
     overrides = apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
     auth_path = app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json"
     assert overrides["apme_preloaded_image_auth_file"] == str(auth_path)
-    assert overrides["apme_preloaded_image_pull_secret"] == "automation-portal-pull-secret"
+    expected_pull_secret = "automation-portal-pull-secret"  # pragma: allowlist secret
+    assert overrides["apme_preloaded_image_pull_secret"] == expected_pull_secret
     if sys.platform != "win32":
         assert auth_path.stat().st_mode & 0o777 == 0o600
     payload = json.loads(auth_path.read_text(encoding="utf-8"))
@@ -153,10 +154,11 @@ def test_preloaded_image_auth_vars_quay_credentials(app_ctx) -> None:
     app_ctx.env = {
         **app_ctx.env,
         "AMCE_QUAY_USERNAME": "robot+custom",
-        "AMCE_PRELOADED_IMAGE_PULL_SECRET": "custom-pull-secret",
+        "AMCE_PRELOADED_IMAGE_PULL_SECRET": "custom-pull-secret",  # pragma: allowlist secret
     }
     overrides = apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
-    assert overrides["apme_preloaded_image_pull_secret"] == "custom-pull-secret"
+    custom_pull_secret = "custom-pull-secret"  # pragma: allowlist secret
+    assert overrides["apme_preloaded_image_pull_secret"] == custom_pull_secret
 
 
 def test_preloaded_image_auth_vars_missing_auth_file(app_ctx) -> None:
@@ -224,8 +226,11 @@ def test_preloaded_image_auth_vars_quay_token_prompted(app_ctx, monkeypatch) -> 
     payload = json.loads(auth_path.read_text(encoding="utf-8"))
     entry = payload["auths"]["quay.io"]
     assert entry["username"] == "test-robot+reader"
-    assert entry["password"] == "prompted-token"
-    assert entry["auth"] == base64.b64encode(b"test-robot+reader:prompted-token").decode()
+    assert entry["password"] == "prompted-token"  # pragma: allowlist secret
+    auth_b64 = base64.b64encode(
+        b"test-robot+reader:prompted-token"
+    ).decode()  # pragma: allowlist secret
+    assert entry["auth"] == auth_b64  # pragma: allowlist secret
 
 
 def test_preloaded_image_auth_vars_quay_prompt_unavailable(app_ctx, monkeypatch) -> None:
@@ -295,8 +300,9 @@ def test_enable_passes_image_overrides_to_playbook(app_ctx, monkeypatch) -> None
 
     extra = _extra_vars(_playbook_call(app_ctx))
     assert extra["apme_preloaded_image_ref"] == "quay.io/org/repo@sha256:" + "a" * 64
-    assert extra["apme_preloaded_image_pull_secret"] == "automation-portal-pull-secret"
-    auth_path = Path(extra["apme_preloaded_image_auth_file"])
+    default_pull_secret = "automation-portal-pull-secret"  # pragma: allowlist secret
+    assert extra["apme_preloaded_image_pull_secret"] == default_pull_secret
+    auth_path = Path(extra["apme_preloaded_image_auth_file"])  # pragma: allowlist secret
     assert auth_path.is_file()
     payload = json.loads(auth_path.read_text(encoding="utf-8"))
     assert "quay.io" in payload["auths"]
@@ -400,7 +406,7 @@ def test_amce_env_aliases_replace_apme_names(app_ctx) -> None:
     values = apme_eap._discover_vars(app_ctx)
 
     assert values["openshift_api_url"] == "https://api.alias.test:6443"
-    assert values["aap_password"] == "alias-password"
+    assert values["aap_password"] == "alias-password"  # pragma: allowlist secret
     assert values["aap_host"] == "https://aap.apps.alias.test"
     assert values["aap_host_url"] == "https://aap.apps.alias.test"
     assert values["oci_registry"] == "registry.alias.test/apme"

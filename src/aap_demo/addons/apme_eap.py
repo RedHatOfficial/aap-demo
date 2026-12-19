@@ -39,7 +39,7 @@ NAMESPACE = "apme"
 # Portal image selection and Quay pull credentials, shared with the v1 launcher
 # (addons/apme-eap/deploy.sh). AMCE_* names are preferred after the rebrand;
 # APME_* names keep working.
-_DEFAULT_PRELOADED_PULL_SECRET = "automation-portal-pull-secret"
+_DEFAULT_PRELOADED_PULL_SECRET = "automation-portal-pull-secret"  # pragma: allowlist secret
 _DEFAULT_ROBOT_USERNAME = "ansible-automation-platform-dev-preview+devtools-read"
 _PRELOADED_REF_VARS = ("AMCE_PRELOADED_IMAGE_REF", "APME_PRELOADED_IMAGE_REF")
 _QUAY_USERNAME_VARS = ("AMCE_QUAY_USERNAME", "APME_QUAY_USERNAME", "QUAY_USERNAME")
