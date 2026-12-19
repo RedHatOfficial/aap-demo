@@ -100,7 +100,7 @@ jobs:
             echo '::error::The upstream repository is not allowlisted.'
             exit 1
           }
-          bash addons/apme-eap/ci/fetch-plugin-artifact.sh "$RUNNER_TEMP/resolved"
+          python3 addons/apme-eap/ci/fetch-plugin-artifact.py "$RUNNER_TEMP/resolved"
           source "$RUNNER_TEMP/resolved/artifact.env"
           PLUGIN_PACK_SHA256="$APME_PACK_SHA256" PLUGIN_PACK_FORMAT="$APME_PACK_FORMAT" \
             python3 addons/apme-eap/ci/extract-plugin-pack.py \
@@ -178,7 +178,7 @@ jobs:
           REGISTRY_REDHAT_PASSWORD: ${{ matrix.architecture == 'amd64' && secrets.REGISTRY_REDHAT_PASSWORD || '' }}
         run: |
           set +x
-          bash addons/apme-eap/ci/build-image.sh --pack-dir "$RUNNER_TEMP/resolved" \
+          python3 addons/apme-eap/ci/build-image.py --pack-dir "$RUNNER_TEMP/resolved" \
             --architecture "$ARCHITECTURE" --output-dir "$RUNNER_TEMP/build-output" --push --reuse-existing
 
   manifest:
@@ -222,7 +222,7 @@ jobs:
           umask 077
           auth_dir="$(mktemp -d "$RUNNER_TEMP/apme-manifest.XXXXXX")"
           trap 'rm -rf -- "$auth_dir"' EXIT
-          # Match build-image.sh: credentials travel through pipes, never files.
+          # Match build-image.py: credentials travel through pipes, never files.
           mkdir "$auth_dir/bin"
           cat > "$auth_dir/bin/docker-credential-apme-env" <<'HELPER'
           #!/usr/bin/env bash
@@ -274,7 +274,7 @@ jobs:
                 apme-release "docker://$IMAGE:$IMMUTABLE_TAG-$arch"
             done
             # Recheck immediately before writing; a concurrent publisher must not be overwritten.
-            bash addons/apme-eap/ci/require-unpublished.sh "$IMAGE:$IMMUTABLE_TAG" \
+            python3 addons/apme-eap/ci/require-unpublished.py "$IMAGE:$IMMUTABLE_TAG" \
               --authfile "$REGISTRY_AUTH_FILE"
             podman manifest push --all --authfile "$REGISTRY_AUTH_FILE" \
               --digestfile "$auth_dir/manifest.digest" apme-release "docker://$IMAGE:$IMMUTABLE_TAG"

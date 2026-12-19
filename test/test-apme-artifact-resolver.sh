@@ -4,7 +4,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-resolver="${repo_root}/addons/apme-eap/ci/fetch-plugin-artifact.sh"
+resolver="${repo_root}/addons/apme-eap/ci/fetch-plugin-artifact.py"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
@@ -126,7 +126,7 @@ fail() {
 assert_equal() { [[ "$1" == "$2" ]] || fail "expected '$1', got '$2'"; }
 assert_log() { grep -Fq "$1" "$API_LOG" || fail "missing API request: $1"; }
 run_success() {
-  bash "$resolver" "$work/output with spaces" >"$work/stdout" 2>"$work/stderr" || {
+  python3 "$resolver" "$work/output with spaces" >"$work/stdout" 2>"$work/stderr" || {
     cat "$work/stderr" >&2
     fail 'resolver rejected a valid artifact'
   }
@@ -148,7 +148,7 @@ run_success() {
 }
 run_failure() {
   local expected="$1"
-  if bash "$resolver" "$work/output with spaces" >"$work/stdout" 2>"$work/stderr"; then
+  if python3 "$resolver" "$work/output with spaces" >"$work/stdout" 2>"$work/stderr"; then
     fail "resolver accepted invalid input ($expected)"
   fi
   grep -Fqi "$expected" "$work/stderr" || fail "missing diagnostic '$expected': $(cat "$work/stderr")"

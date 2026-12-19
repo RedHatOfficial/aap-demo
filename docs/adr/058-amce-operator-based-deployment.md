@@ -89,7 +89,7 @@ For the AMCE addon (`amce`, formerly `apme-eap`):
 ### Images: one verified source, pinned references
 
 - The verified plugin artifact from `ansible/ansible-rhdh-plugins` resolved by
-  `ci/fetch-plugin-artifact.sh` is the single source for both the baked portal image and the
+  `ci/fetch-plugin-artifact.py` is the single source for both the baked portal image and the
   OCI plugin bundle. Nothing else may feed a deployed AMCE portal.
 - Deployments prefer a digest or immutable tag reference. The mutable `latest` alias stays
   the documented default only until the first verified immutable tag is pinned in
