@@ -48,7 +48,11 @@ plan documents; this ADR supersedes both.
    the `bash.exe` discovery in `platform_tools` are deleted.
 5. Windows `enable` works from native Python with no Git Bash. The WSL2 note
    remains only where cluster tooling genuinely requires it; the AMCE
-   playbook runtime on Windows is tracked separately.
+   playbook runtime on Windows is tracked separately. Addon-internal
+   Ansible playbooks are out of scope and stay as they are: this ADR
+   retires the bash/sh *invocation paths* (the bundled-installer bridge,
+   `deploy.sh` execution, and Git Bash discovery), not playbook internals
+   or their host-binary prerequisites (`skopeo`, `podman`, `helm`).
 6. `setup-pah` stays on the frozen V1 CLI per ADR-054 until an explicit port
    decision. The `registry` standalone Bash route is inventoried and ported
    or explicitly deferred in a follow-up ADR.
