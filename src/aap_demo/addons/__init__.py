@@ -75,11 +75,7 @@ _REGISTRY: Dict[str, Addon] = {
     _PRODUCT_DEMOS.name: _PRODUCT_DEMOS,
     _PRODUCT_DEMOS_BASE.name: _PRODUCT_DEMOS_BASE,
     **_PRODUCT_DEMO_DOMAINS,
-    **{
-        name: _CUSTOM_SHELL.get(name) or ShellAddon(name)
-        for name in BUNDLED_ADDON_DIRS
-        if name not in {_AO.name, _MCP_NATIVE.name}
-    },
+    **{name: _CUSTOM_SHELL.get(name) or ShellAddon(name) for name in BUNDLED_ADDON_DIRS},
     _AO.name: _AO,
     _PR_TESTING.name: _PR_TESTING,
 }

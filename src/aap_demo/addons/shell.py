@@ -21,11 +21,10 @@ from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.core.output import is_structured, render
 
 #: Shell registration only. pyproject.toml lists the installers shipped in the wheel.
-BUNDLED_ADDON_DIRS: tuple = (
-    "eda-playground",
-    "ao",
-    "mcp-server",
-)
+#: ``ao`` and ``mcp-server`` left this list per ADR-060: native Python
+#: implementations own them, so only ``eda-playground`` still bridges to a
+#: bundled ``deploy.sh``. Their wheel payloads stay bundled as addon data.
+BUNDLED_ADDON_DIRS: tuple = ("eda-playground",)
 
 #: Names ``aap-demo enable`` prints when no addon is given.
 PUBLIC_SHELL_ADDONS: tuple = (
