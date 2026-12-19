@@ -8,6 +8,7 @@ from aap_demo.addons.ao import AoAddon
 from aap_demo.addons.ao_pr_testing import PrTestingAddon
 from aap_demo.addons.apme_eap import ApmeEapAddon
 from aap_demo.addons.base import Addon
+from aap_demo.addons.eda_playground import EdaPlaygroundAddon
 from aap_demo.addons.fleet import FleetAddon
 from aap_demo.addons.keycloak import KeycloakAddon
 from aap_demo.addons.local_cache import LocalCacheAddon
@@ -49,18 +50,12 @@ _PRODUCT_DEMO_DOMAINS = {
     domain.addon_name: ProductDemoDomainAddon(domain) for domain in DOMAINS.values()
 }
 _PORTAL = PortalAddon()
-_EDA_PLAYGROUND = ShellAddon(
-    "eda-playground",
-    required_tools=("bash", "curl", "jq", "kubectl", "base64"),
-    delete_tools=("bash", "curl", "jq", "kubectl", "base64"),
-    state_dir_env="EDA_PLAYGROUND_STATE_DIR",
-    prepare=_eda_playground_environment,
-)
+_EDA_PLAYGROUND = EdaPlaygroundAddon(default_image=_DEFAULT_EDA_PLAYGROUND_IMAGE)
 
 _AO = AoAddon()
 _PR_TESTING = PrTestingAddon()
 _OLLAMA = OllamaCleanup()
-_CUSTOM_SHELL = {a.name: a for a in (_EDA_PLAYGROUND,)}
+_CUSTOM_SHELL: dict = {}
 
 _REGISTRY: Dict[str, Addon] = {
     _APME_EAP.name: _APME_EAP,
@@ -71,6 +66,7 @@ _REGISTRY: Dict[str, Addon] = {
     _LOCAL_CACHE.name: _LOCAL_CACHE,
     _KEYCLOAK.name: _KEYCLOAK,
     _PORTAL.name: _PORTAL,
+    _EDA_PLAYGROUND.name: _EDA_PLAYGROUND,
     _OLLAMA.name: _OLLAMA,
     _PRODUCT_DEMOS.name: _PRODUCT_DEMOS,
     _PRODUCT_DEMOS_BASE.name: _PRODUCT_DEMOS_BASE,
