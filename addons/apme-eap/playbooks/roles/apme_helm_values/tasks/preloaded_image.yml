@@ -9,7 +9,9 @@
 - name: Replace portal image fields using parsed registry and repository
   ansible.builtin.replace:
     path: "{{ apme_portal_helm_values_path }}"
-    regexp: '(?m)^      image:\n        digest: ""\n(?:        [^\n]+\n){4}        tag: "[^\n]+"'
+    # Lazy line match: the pull-secret task may expand `pullSecrets: []`
+    # into a two-line list first, so the block is not a fixed length.
+    regexp: '(?m)^      image:\n        digest: ""\n(?:        [^\n]+\n)+?        tag: "[^\n]+"'
     replace: >-
       {{ {'image': {'digest': apme_preloaded_digest | default(''), 'pullPolicy': 'IfNotPresent',
       'pullSecrets': ([apme_preloaded_image_pull_secret]

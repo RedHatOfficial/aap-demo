@@ -34,6 +34,10 @@ configure_github_secrets: false
 
 # Portal image and plugin delivery
 # Set the image reference to empty to select the local build from the external plugin artifact.
+# Prefer pinning a verified immutable tag (apme-<source-sha>-<pack-sha>-<build-input>[-arch],
+# published by .github/workflows/apme-eap-image.yaml) or an @sha256: digest instead of the
+# mutable latest alias. The AMCE_PRELOADED_IMAGE_REF environment variable (or the legacy
+# APME_PRELOADED_IMAGE_REF) overrides this value without editing the file.
 apme_preloaded_image_ref: "quay.io/ansible-automation-platform-dev-preview/automation-portal:latest"
 apme_preloaded_image_pull_secret: ""
 apme_source_repo: "ansible/ansible-rhdh-plugins"

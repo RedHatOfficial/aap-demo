@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from aap_demo.addons import addon_info, catalog_names, get, names
+from aap_demo.addons import addon_info, catalog_names, deprecation_notice, get, names
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import NotImplementedYetError, UsageError
 from aap_demo.core.output import is_structured, render
@@ -24,6 +24,9 @@ def enable(ctx: AppContext, args: argparse.Namespace) -> int:
         for name in available:
             ctx.console.out(name)
         return 0
+    notice = deprecation_notice(addon_name)
+    if notice:
+        ctx.console.note(notice)
     return int(get(addon_name).enable(ctx, args) or 0)
 
 
@@ -34,6 +37,9 @@ def disable(ctx: AppContext, args: argparse.Namespace) -> int:
             "disable needs an addon name",
             hint="Implemented addons: " + ", ".join(names()),
         )
+    notice = deprecation_notice(addon_name)
+    if notice:
+        ctx.console.note(notice)
     return int(get(addon_name, action="disable").disable(ctx, args) or 0)
 
 

@@ -88,7 +88,32 @@ _ALIASES = {
     "prometheus": _MONITORING.name,
     "ao-eap": _AO.name,
     "portal-operator": _PORTAL.name,
+    "apme-eap": _APME_EAP.name,
 }
+
+#: Aliases that keep resolving after the AMCE rebrand but warn users to switch
+#: (ADR-059). Removed once no state or script references the old id.
+_DEPRECATED_ALIASES = {
+    "apme-eap": _APME_EAP.name,
+}
+
+
+def deprecation_notice(name: str | None) -> str | None:
+    """Return a warning when ``name`` is a deprecated addon id, else None."""
+    canonical = _DEPRECATED_ALIASES.get(name or "")
+    if canonical is None:
+        return None
+    return (
+        f"The addon id {name!r} was renamed to {canonical!r} after the AMCE "
+        "rebrand; it keeps working for now, but please switch."
+    )
+
+
+def canonical_name(name: str | None) -> str | None:
+    """Resolve an addon id or alias to its canonical registry name."""
+    return _ALIASES.get(name, name) if name else None
+
+
 AddonAction = Literal["enable", "disable", "status"]
 
 # These add-ons still require the v1 CLI.
@@ -178,7 +203,7 @@ def addon_info(name: str) -> Dict[str, str]:
         info["aliases"] = ", ".join(aliases)
     if name == _PR_TESTING.name:
         info["note"] = "Developer only. Requires Helm and a running AO installation."
-    elif name == "apme-eap":
+    elif name == _APME_EAP.name:
         info["note"] = "On Windows, run enable inside WSL2 with access to the cluster."
     elif installer == "Bundled Bash":
         info["note"] = (
