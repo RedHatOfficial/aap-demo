@@ -33,8 +33,9 @@ def test_kinds_and_listed_names() -> None:
     assert get("monitoring").kind == "native"
     assert get("prometheus") is get("monitoring")
     assert get("ao-eap") is get("ao")
-    assert isinstance(get("eda-playground"), ShellAddon)
-    assert get("eda-playground").kind == "legacy"
+    # ADR-060: eda-playground is native Python, never ShellAddon.
+    assert get("eda-playground").kind == "native"
+    assert not isinstance(get("eda-playground"), ShellAddon)
     # ADR-060: ao and mcp-server are native Python, never ShellAddon.
     assert get("ao").kind == "native"
     assert not isinstance(get("ao"), ShellAddon)
