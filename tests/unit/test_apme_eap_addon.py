@@ -34,10 +34,9 @@ def _env(app_ctx) -> None:
 def _cached_venv(app_ctx) -> None:
     root = Path(__file__).resolve().parents[2] / "addons" / "apme-eap"
     venv = app_ctx.paths.addon_dir("apme-eap") / "venv"
-    bin_dir = venv / ("Scripts" if sys.platform == "win32" else "bin")
-    python_name = "python.exe" if sys.platform == "win32" else "python"
+    bin_dir = venv / "bin"
     bin_dir.mkdir(parents=True)
-    (bin_dir / python_name).write_text("", encoding="utf-8")
+    (bin_dir / "python").write_text("", encoding="utf-8")
     (venv / ".requirements.sha256").write_text(
         hashlib.sha256((root / "requirements.txt").read_bytes()).hexdigest() + "\n",
         encoding="utf-8",
@@ -278,7 +277,7 @@ def test_architecture_check_refuses_mismatched_immutable_tag(app_ctx) -> None:
     assert not app_ctx.runner.calls
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_enable_passes_image_overrides_to_playbook(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     app_ctx.env["AMCE_PRELOADED_IMAGE_REF"] = "quay.io/org/repo@sha256:" + "a" * 64
@@ -308,7 +307,7 @@ def test_enable_passes_image_overrides_to_playbook(app_ctx, monkeypatch) -> None
     assert "quay.io" in payload["auths"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_enable_missing_quay_token_fails_before_cluster_changes(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
@@ -324,7 +323,7 @@ def test_enable_missing_quay_token_fails_before_cluster_changes(app_ctx, monkeyp
     assert not app_ctx.runner.calls
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_enable_explicit_empty_ref_selects_local_build(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     app_ctx.env.pop("APME_QUAY_PULL_TOKEN")
@@ -367,7 +366,7 @@ def test_apme_eap_is_a_public_native_addon() -> None:
     assert needs_cluster("apme-eap") is True
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_enable_migrates_the_legacy_enabled_entry(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -434,7 +433,7 @@ def test_missing_registry_is_bootstrapped_before_apme(app_ctx) -> None:
     )
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -483,7 +482,7 @@ def test_enable_runs_packaged_playbook_and_records_state(app_ctx, monkeypatch) -
     assert "redacted-password" not in app_ctx.console.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -508,7 +507,7 @@ def test_failed_enable_does_not_record_state(app_ctx, monkeypatch) -> None:
     assert app_ctx.config.get("addons.enabled") == []
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Ansible control node uses WSL on Windows")
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
 def test_failed_first_enable_removes_partial_namespace(app_ctx, monkeypatch) -> None:
     _env(app_ctx)
     monkeypatch.setattr(
@@ -543,8 +542,8 @@ def test_fresh_enable_bootstraps_the_dedicated_venv(app_ctx, monkeypatch) -> Non
         lambda name: f"/usr/bin/{name}",
     )
     venv_dir = app_ctx.paths.addon_dir("apme-eap") / "venv"
-    bin_dir = venv_dir / ("Scripts" if sys.platform == "win32" else "bin")
-    python_name = "python.exe" if sys.platform == "win32" else "python"
+    bin_dir = venv_dir / "bin"
+    python_name = "python"
 
     def create_venv(args):
         bin_dir.mkdir(parents=True)
@@ -553,8 +552,7 @@ def test_fresh_enable_bootstraps_the_dedicated_venv(app_ctx, monkeypatch) -> Non
 
     app_ctx.runner.register([sys.executable, "-m", "venv"], create_venv)
     app_ctx.runner.ok([str(bin_dir / python_name), "-m", "pip"])
-    galaxy_name = "ansible-galaxy.exe" if sys.platform == "win32" else "ansible-galaxy"
-    app_ctx.runner.ok([str(bin_dir / galaxy_name), "collection"])
+    app_ctx.runner.ok([str(bin_dir / "ansible-galaxy"), "collection"])
 
     assert apme_eap._ensure_venv(app_ctx, apme_eap._addon_root()) == bin_dir / python_name
     assert (venv_dir / ".requirements.sha256").is_file()
@@ -825,17 +823,42 @@ def test_status_requires_current_portal_and_gateway(app_ctx, gateway_replicas) -
     assert get("apme-eap").status(app_ctx, argparse.Namespace()) == (0 if gateway_replicas else 1)
 
 
-def test_native_windows_enable_explains_wsl_before_using_cluster(app_ctx, monkeypatch):
+def test_windows_enable_fails_with_a_platform_gate_before_using_cluster(app_ctx, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(PrerequisiteError) as error:
         get("apme-eap").enable(app_ctx, argparse.Namespace())
-    assert "WSL" in error.value.hint
+    assert "macOS or Linux" in str(error.value)
+    assert "WSL" not in str(error.value) + (error.value.hint or "")
     assert not app_ctx.runner.calls
 
 
+def test_portal_host_url_uses_http_only_for_crc_routes():
+    # CRC exposes AAP on the in-cluster HTTP service port; MicroShift's
+    # nip.io routes and external routers keep HTTPS (ported from the v1
+    # lib.sh OAuth URL regression tests).
+    assert (
+        apme_eap._portal_host_url("https://aap-aap-operator.apps.crc.testing", "apps.crc.testing")
+        == "http://aap-aap-operator.apps.crc.testing"
+    )
+    assert (
+        apme_eap._portal_host_url(
+            "https://aap-aap-operator.apps.127.0.0.1.nip.io", "apps.127.0.0.1.nip.io"
+        )
+        == "https://aap-aap-operator.apps.127.0.0.1.nip.io"
+    )
+    assert (
+        apme_eap._portal_host_url("https://aap.example.test", "apps.example.test")
+        == "https://aap.example.test"
+    )
+    assert (
+        apme_eap._portal_host_url("https://aap-aap-operator.apps.crc.testing/", "apps.crc.testing")
+        == "http://aap-aap-operator.apps.crc.testing"
+    )
+
+
 def test_require_tools_gates_playbook_binaries(monkeypatch) -> None:
-    # v1's deploy.sh auto-installed skopeo/helm; V2 must fail before any
-    # cluster change and name the missing binaries (found in local testing).
+    # The deleted v1 launcher auto-installed skopeo/helm; V2 must fail before
+    # any cluster change and name the missing binaries (found in local testing).
     monkeypatch.setattr(
         apme_eap.shutil,
         "which",

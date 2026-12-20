@@ -7,6 +7,15 @@
   by the completion-file variable instead of the whole line, so upstream template changes
   (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
   From #599.
+- `amce`: the v1 bash launcher (`addons/apme-eap/deploy.sh` + `lib.sh`) is removed;
+  `enable`/`disable`/`status` run natively in Python through the `aap-demo` CLI, and
+  the v1 `aap-demo.sh` now points `apme-eap` users at `aap-demo enable amce`. The
+  Windows gate no longer recommends WSL2: the Ansible control node in the deployment
+  playbooks is macOS/Linux only, and the gate says so directly. The AMCE test
+  harnesses (artifact resolver, plugin pack, delivery contract, Add repository + AI
+  static checks, helm bootstrap platform, CRC OAuth URL) are Python now; the OAuth URL
+  cases moved into the `tests/unit` suite.
+
 - `amce`: `enable amce` reuses the stored 0600 Quay read-only auth file when no
   token is supplied, instead of prompting again. v1 persisted the credential
   path in its vars file; the stored read-only robot file is the durable record

@@ -1,8 +1,8 @@
-#!/usr/bin/env bash
-# Exercise real archives and the extractor CLI without a container or network.
-set -euo pipefail
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-python3 - "$repo_root" <<'PY'
+#!/usr/bin/env python3
+"""Exercise real archives and the extractor CLI without a container or network.
+
+Ported verbatim from the bash harness's embedded Python suite.
+"""
 import hashlib
 import io
 import json
@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import unittest
 
-REPO = Path(sys.argv.pop())
+REPO = Path(__file__).resolve().parents[1]
 EXTRACTOR = REPO / 'addons/apme-eap/ci/extract-plugin-pack.py'
 PLUGINS = (
     'ansible-plugin-scaffolder-backend-module-backstage-rhaap',
@@ -214,4 +214,3 @@ class ExtractorTests(unittest.TestCase):
 
 
 unittest.main(verbosity=2)
-PY

@@ -786,7 +786,7 @@ def _addon_needs_cluster(command: str, args: argparse.Namespace) -> bool:
             and canonical_name(getattr(args, "addon", None)) == apme_eap.NAME
             and sys.platform == "win32"
         ):
-            # The addon explains how to run Ansible in WSL before kubeconfig setup.
+            # The addon explains its platform requirement before kubeconfig setup.
             return False
         if getattr(args, "addon", None) == "local-cache":
             if command == "disable":

@@ -61,8 +61,8 @@ volumes when planning storage.
 
 ## AMCE portal (formerly APME)
 
-Run the following commands on macOS or Linux. On Windows, run enable from a WSL2
-Linux environment with the CLI, kubectl, and access to the same cluster.
+Run the following commands on macOS or Linux with the CLI, kubectl, and access to
+the same cluster.
 
 ```bash
 aap-demo enable amce

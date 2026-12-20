@@ -13,9 +13,14 @@ Validation tests for `aap-demo.sh` command-line interface.
 ./test/test-macos-ingress-ca-auth.sh
 ./test/test-macos-ingress-ca-trust-state.sh
 ./test/test-fix-ssl-command.sh
-./test/test-apme-eap-oauth.sh
-./test/test-apme-helm-bootstrap-platform.sh
-./test/test-apme-eap-add-repository-ai.sh
+python3 ./test/test-apme-artifact-resolver.py
+python3 ./test/test-apme-plugin-pack.py
+python3 ./test/test-apme-build-image.py
+python3 ./test/test-apme-image-workflow.py
+python3 ./test/test-apme-preloaded-image.py
+python3 ./test/test-apme-container-delivery.py
+python3 ./test/test-apme-helm-bootstrap-platform.py
+python3 ./test/test-apme-eap-add-repository-ai.py
 python3 ./test/test-ao-import-demos.py
 
 # AAP provisioning fast-path test

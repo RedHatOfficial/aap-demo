@@ -36,8 +36,8 @@ NAME = "amce"
 _LEGACY_NAME = "apme-eap"
 NAMESPACE = "apme"
 
-# Portal image selection and Quay pull credentials, shared with the v1 launcher
-# (addons/apme-eap/deploy.sh). AMCE_* names are preferred after the rebrand;
+# Portal image selection and Quay pull credentials. The variable names predate
+# the rebrand and the deleted v1 launcher; AMCE_* names are preferred, and
 # APME_* names keep working.
 _DEFAULT_PRELOADED_PULL_SECRET = "automation-portal-pull-secret"  # pragma: allowlist secret
 _DEFAULT_ROBOT_USERNAME = "ansible-automation-platform-dev-preview+devtools-read"
@@ -53,9 +53,9 @@ REGISTRY_DEPLOYMENT = "registry"
 _TOOLS = ("kubectl",)
 #: Host binaries the playbooks shell out to: skopeo inspects the preloaded
 #: portal image, podman validates the six-plugin contract (and builds local
-#: images), helm renders the chart values. v1's deploy.sh auto-installed
-#: skopeo/helm; V2 fails before any cluster change with install guidance
-#: instead. On macOS podman also needs a running podman machine.
+#: images), helm renders the chart values. The deleted v1 launcher
+#: auto-installed skopeo/helm; V2 fails before any cluster change with install
+#: guidance instead. On macOS podman also needs a running podman machine.
 _PLAYBOOK_TOOLS = ("skopeo", "helm", "podman")
 _OWNER_LABEL = "app.kubernetes.io/managed-by"
 _OWNER_VALUE = "aap-demo-apme-eap"
@@ -89,8 +89,6 @@ def _venv_dir(ctx: AppContext) -> Path:
 
 
 def _venv_python(ctx: AppContext) -> Path:
-    if sys.platform == "win32":
-        return _venv_dir(ctx) / "Scripts" / "python.exe"
     return _venv_dir(ctx) / "bin" / "python"
 
 
@@ -189,9 +187,7 @@ def _ensure_venv(ctx: AppContext, root: Path) -> Path:
         collections_stamp.read_text(encoding="utf-8").strip() if collections_stamp.exists() else ""
     )
     if installed_collections != collections_hash:
-        galaxy = python.parent / (
-            "ansible-galaxy.exe" if sys.platform == "win32" else "ansible-galaxy"
-        )
+        galaxy = python.parent / "ansible-galaxy"
         result = ctx.runner.run(
             [
                 str(galaxy),
@@ -681,7 +677,10 @@ class ApmeEapAddon:
         if sys.platform == "win32":
             raise PrerequisiteError(
                 "amce requires a Unix-like environment (macOS or Linux)",
-                hint="Use WSL2 or a macOS/Linux machine to deploy AMCE.",
+                hint=(
+                    "The AMCE deployment playbooks run on an Ansible control node,"
+                    " which does not support Windows. Run enable on macOS or Linux."
+                ),
             )
         ctx.console.addon_step("Check APME prerequisites")
         _require_tools()

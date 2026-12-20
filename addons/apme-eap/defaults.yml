@@ -13,7 +13,7 @@ portal_helm_chart_version: 2.2.10
 portal_helm_release_name: redhat-rhaap-portal
 portal_helm_install_timeout: 1800
 
-# RHDH hub image tag (portal ARM profile reads this file too; override in apme-eap-vars.yml)
+# RHDH hub image tag (portal ARM profile reads this file too; override in apme-eap/vars.yml)
 rhdh_image_tag: "1.10"
 
 # Helm chart configuration (APME gateway)
@@ -45,10 +45,10 @@ apme_source_ref: ""
 apme_source_artifact_name: ""
 apme_pack_format: "oci"
 
-# GitHub org for catalog ansibleGitContents crawl (Sync Now); overridden in apme-eap-vars.yml
+# GitHub org for catalog ansibleGitContents crawl (Sync Now); overridden in apme-eap/vars.yml
 apme_github_catalog_org: "Automation-Portal-ACME"
 
-# Portal app-config (ansible.apme) — override in ~/.aap-demo/apme-eap-vars.yml
+# Portal app-config (ansible.apme) — override in ~/.aap-demo/apme-eap/vars.yml
 apme_add_repository_button_enabled: true
 apme_enable_ai: true
 

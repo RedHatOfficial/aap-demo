@@ -204,7 +204,7 @@ def addon_info(name: str) -> Dict[str, str]:
     if name == _PR_TESTING.name:
         info["note"] = "Developer only. Requires Helm and a running AO installation."
     elif name == _APME_EAP.name:
-        info["note"] = "On Windows, run enable inside WSL2 with access to the cluster."
+        info["note"] = "Requires macOS or Linux."
     elif installer == "Bundled Bash":
         info["note"] = (
             "macOS/Linux only until ported (#441). Requires Bash and the installer's tools."

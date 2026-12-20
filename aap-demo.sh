@@ -3587,7 +3587,7 @@ cmd_fleet() {
 # ---------------------------------------------------------------------------
 # product-demos installs all APD domains (runs product-demos-base automatically).
 # product-demos-base and individual domain addons are hidden from status; enable directly if needed.
-AVAILABLE_ADDONS="fleet mcp-server portal portal-operator setup-pah ao ao-pr-testing apme-eap local-cache product-demos product-demo-satellite opa keycloak eda-playground"
+AVAILABLE_ADDONS="fleet mcp-server portal portal-operator setup-pah ao ao-pr-testing local-cache product-demos product-demo-satellite opa keycloak eda-playground"
 
 _normalize_addon_name() {
   case "$1" in
@@ -3731,6 +3731,11 @@ cmd_enable() {
   local addon="${1:-}"
   shift 2>/dev/null || true
   addon=$(_normalize_addon_name "$addon")
+  if [ "$addon" = "apme-eap" ]; then
+    _err "apme-eap has been renamed to amce and moved to the Python CLI."
+    echo "  Run: aap-demo enable amce"
+    return 1
+  fi
   if [ -z "$addon" ]; then
     echo "Usage: aap-demo enable <addon> [--force] [--refresh-catalog]"
     echo "       FORCE=1 aap-demo enable <addon>   # same as --force"
@@ -3888,6 +3893,11 @@ cmd_disable() {
   local addon="${1:-}"
   shift 2>/dev/null || true
   addon=$(_normalize_addon_name "$addon")
+  if [ "$addon" = "apme-eap" ]; then
+    _err "apme-eap has been renamed to amce and moved to the Python CLI."
+    echo "  Run: aap-demo disable amce"
+    return 1
+  fi
   if [ -z "$addon" ]; then
     echo "Usage: aap-demo disable <addon> [options]"
     echo ""
@@ -3895,7 +3905,6 @@ cmd_disable() {
     echo ""
     echo "Addon options:"
     echo "  ao:       --purge-data  Remove the AO database and saved admin credential"
-    echo "  apme-eap: --purge-creds   Remove saved GitHub credentials and private key"
     return 0
   fi
 
@@ -4153,7 +4162,7 @@ case "$COMMAND" in
     ;;
   disable)
     reject_windows_deferred_addon "${EXTRA_ARGS[0]:-}" || exit 1
-    cmd_disable "${EXTRA_ARGS[@]}"
+    cmd_disable "${EXTRA_ARGS[@]}" || exit
     ;;
   keycloak)
     cmd_keycloak "${EXTRA_ARGS[@]}"
