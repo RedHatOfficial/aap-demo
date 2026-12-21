@@ -182,9 +182,7 @@ def test_getpass_secret_never_falls_back_to_visible_input(monkeypatch) -> None:
     # fall back to reading with echo enabled; the warning-as-error guard must
     # surface that instead of capturing a visible secret.
     def warn_then_echo(prompt: str) -> str:
-        warnings.warn(
-            "Cannot control echo on the terminal.", getpass.GetPassWarning, stacklevel=2
-        )
+        warnings.warn("Cannot control echo on the terminal.", getpass.GetPassWarning, stacklevel=2)
         return "visible-secret"
 
     monkeypatch.setattr(apme_eap.getpass, "getpass", warn_then_echo)
