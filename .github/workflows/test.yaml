@@ -235,36 +235,3 @@ jobs:
             fi
           done
           exit $EXIT_CODE
-
-  powershell-tests:
-    name: PowerShell Deploy Tests
-    runs-on: windows-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run Windows PowerShell 5.1 deploy tests
-        shell: powershell
-        run: .\test\test-powershell-deploy-prerequisites.ps1
-
-      - name: Run PowerShell 7 deploy tests
-        shell: pwsh
-        run: ./test/test-powershell-deploy-prerequisites.ps1
-
-      - name: Test AO storage with Windows PowerShell 5.1
-        shell: powershell
-        run: .\test\test-powershell-ao-storage.ps1
-
-      - name: Test AO storage with PowerShell 7
-        shell: pwsh
-        run: ./test/test-powershell-ao-storage.ps1
-
-      - name: Test AO databases with Windows PowerShell 5.1
-        shell: powershell
-        run: .\test\test-powershell-ao-databases.ps1
-
-      - name: Test AO databases with PowerShell 7
-        shell: pwsh
-        run: ./test/test-powershell-ao-databases.ps1

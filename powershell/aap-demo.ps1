@@ -122,9 +122,9 @@ try {
   exit 1
 }
 
-# The legacy native dispatcher below remains available for module-level
-# development and future migration, but the Windows launcher exits through the
-# single Git Bash path above.
+# The launcher always exits through Git Bash above. install.ps1 installs the
+# Python command, which is the Windows CLI. The functions below are not that
+# command and are not on the path this script runs.
 
 
 
