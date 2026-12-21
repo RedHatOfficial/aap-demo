@@ -33,7 +33,8 @@ so one file can serve both commands.
 
 On Windows, that home is `%USERPROFILE%` when it is set.
 
-`src/aap_demo/__init__.py` sets `__version__ = "2.0.0rc5"`. The `VERSION` file is the frozen bash command, not this package.
+`src/aap_demo/__init__.py` sets `__version__ = "2.0.0rc5"`.
+The `VERSION` file is the frozen bash command, not this package.
 
 ## If a bash command is already named aap-demo
 
@@ -45,7 +46,8 @@ pipx install aap-demo
 aap-demo version
 ```
 
-`aap-demo version` prints the published package, such as `2.0.0rc5`. `aap-demo-v1 version` prints the frozen bash command.
+`aap-demo version` prints the published package, such as `2.0.0rc5`.
+`aap-demo-v1 version` prints the frozen bash command.
 
 Python `enable fleet` is Kubernetes-native: pods in namespace `fleet`.
 `--no-import` skips AAP registration.
