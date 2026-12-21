@@ -51,10 +51,17 @@
 # Native replacement for the retired setup-pah script bridge: the same Pulp
 # v3 calls (route + admin password, remote upsert, repository link, sync)
 # as includes/galaxy-auth.sh configure_pah_remotes, without the bash script.
+# A galaxy token configures rh-certified and rh-validated. pah-config.yml
+# configures external-pah on its own, including when no galaxy token exists.
 - name: Configure AAP Private Automation Hub remotes natively  # noqa: var-naming[no-role-prefix]
   when:
     - apme_pah_run_setup_pah | bool
-    - apme_pah_has_galaxy_token | bool
+    - >-
+      apme_pah_has_galaxy_token | bool
+      or (
+        (apme_pah_external_url | default('') | length > 0)
+        and (apme_pah_external_token | default('') | length > 0)
+      )
   block:
     - name: Read the Automation Hub offline token  # noqa: var-naming[no-role-prefix]
       ansible.builtin.slurp:
@@ -63,11 +70,13 @@
       delegate_to: localhost
       become: false
       no_log: true
+      when: apme_pah_has_galaxy_token | bool
 
     - name: Set the Automation Hub offline token fact  # noqa: var-naming[no-role-prefix]
       ansible.builtin.set_fact:
         apme_pah_galaxy_token: "{{ apme_pah_galaxy_token_slurp.content | b64decode | trim }}"
       no_log: true
+      when: apme_pah_has_galaxy_token | bool
 
     - name: Get the AAP route  # noqa: var-naming[no-role-prefix]
       kubernetes.core.k8s_info:
@@ -103,8 +112,21 @@
       register: apme_pah_admin_secret
       no_log: true
 
+    - name: Fail when the AAP admin password is missing  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.assert:
+        that:
+          - apme_pah_admin_secret.resources | default([]) | length > 0
+          - >-
+            (
+              apme_pah_admin_secret.resources | default([]) | first | default({})
+            ).data.password | default('') | length > 0
+        fail_msg: >-
+          Admin password not found in secret/aap-admin-password in namespace
+          {{ apme_pah_aap_namespace }}.
+
     - name: Set the Pulp API connection facts  # noqa: var-naming[no-role-prefix]
       ansible.builtin.set_fact:
+        apme_pah_route_host: "{{ apme_pah_route_check.resources[0].spec.host }}"
         apme_pah_api_base: >-
           https://{{ apme_pah_route_check.resources[0].spec.host }}/api/galaxy/pulp/api/v3
         apme_pah_admin_password: >-
@@ -112,6 +134,7 @@
       no_log: true
 
     - name: Configure console.redhat.com collection remotes  # noqa: var-naming[no-role-prefix]
+      when: apme_pah_has_galaxy_token | bool
       ansible.builtin.include_tasks: configure_remote.yml
       loop:
         - remote: rh-certified

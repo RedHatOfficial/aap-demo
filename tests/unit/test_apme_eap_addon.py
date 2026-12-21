@@ -653,6 +653,39 @@ def test_apme_helm_values_render_pull_secrets_as_chart_names() -> None:
     assert values["pullSecrets"] == ["redhat-operators-pull-secret"]
 
 
+def test_pah_remotes_are_configured_without_the_missing_include() -> None:
+    root = Path(__file__).resolve().parents[2]
+    tasks_dir = (
+        root / "addons" / "apme-eap" / "playbooks" / "roles" / "apme_pah_integration" / "tasks"
+    )
+    main = yaml.safe_load((tasks_dir / "main.yml").read_text(encoding="utf-8"))
+    remote = yaml.safe_load((tasks_dir / "configure_remote.yml").read_text(encoding="utf-8"))
+
+    configure = next(task for task in main if task.get("name", "").startswith("Configure AAP"))
+    included = next(
+        task
+        for task in configure["block"]
+        if task.get("ansible.builtin.include_tasks") == "configure_remote.yml"
+    )
+    external = next(
+        task
+        for task in configure["block"]
+        if task.get("name") == "Configure the external PAH remote"
+    )
+    names = [task.get("name") for task in remote]
+
+    assert included["when"] == "apme_pah_has_galaxy_token | bool"
+    assert "apme_pah_has_galaxy_token" not in str(external["when"])
+    assert "Look up the collection remote" in names
+    assert "Update the token on an existing collection remote" in names
+    assert "Link a newly created remote to its repository" in names
+    assert "Sync the collection repository" in names
+    assert any(
+        "Admin password not found" in str(task.get("ansible.builtin.assert", ""))
+        for task in configure["block"]
+    )
+
+
 def test_apme_pah_seed_conditions_are_strict_boolean_expressions() -> None:
     root = Path(__file__).resolve().parents[2]
     task_text = (

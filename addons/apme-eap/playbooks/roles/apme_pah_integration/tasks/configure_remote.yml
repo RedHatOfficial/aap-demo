@@ -1,0 +1,164 @@
+---
+# Upsert one console.redhat.com collection remote, link its repository, and sync.
+# pulp_href is a path from the gateway origin (/api/galaxy/...), not a suffix of
+# the Pulp v3 base. Joining those two doubles the prefix and the PATCH never lands.
+
+- name: Look up the collection remote  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.uri:
+    url: "{{ apme_pah_api_base }}/remotes/ansible/collection/?name={{ item.remote }}"
+    method: GET
+    user: admin
+    password: "{{ apme_pah_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ openshift_validate_certs | default(false) }}"
+    timeout: 10
+    status_code: [200]
+  register: apme_pah_remote_lookup
+  no_log: true
+
+- name: Remember an existing collection remote  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_remote_href: >-
+      {{
+        (apme_pah_remote_lookup.json.results | default([]) | first).pulp_href
+        | default('')
+      }}
+    apme_pah_remote_created: false
+
+- name: Build the collection remote URL  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_remote_url: >-
+      {{
+        apme_pah_remote_href
+        if apme_pah_remote_href is search('^https?://')
+        else (
+          'https://' ~ apme_pah_route_host ~ apme_pah_remote_href
+          if apme_pah_remote_href is search('^/api/')
+          else apme_pah_api_base ~ '/' ~ apme_pah_remote_href.lstrip('/')
+        )
+      }}
+
+- name: Update the token on an existing collection remote  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.uri:
+    url: "{{ apme_pah_remote_url }}"
+    method: PATCH
+    user: admin
+    password: "{{ apme_pah_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      token: "{{ apme_pah_galaxy_token }}"
+    validate_certs: "{{ openshift_validate_certs | default(false) }}"
+    timeout: 10
+    status_code: [200, 202]
+  when: apme_pah_remote_href | length > 0
+  no_log: true
+
+- name: Create the collection remote  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.uri:
+    url: "{{ apme_pah_api_base }}/remotes/ansible/collection/"
+    method: POST
+    user: admin
+    password: "{{ apme_pah_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      name: "{{ item.remote }}"
+      url: "{{ item.url }}"
+      token: "{{ apme_pah_galaxy_token }}"
+      tls_validation: true
+    validate_certs: "{{ openshift_validate_certs | default(false) }}"
+    timeout: 10
+    status_code: [201]
+  register: apme_pah_remote_create
+  when: apme_pah_remote_href | length == 0
+  no_log: true
+
+- name: Remember the created collection remote  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_remote_href: "{{ apme_pah_remote_create.json.pulp_href | default('') }}"
+    apme_pah_remote_created: true
+  when: apme_pah_remote_href | length == 0
+
+- name: Rebuild the collection remote URL after create  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_remote_url: >-
+      {{
+        apme_pah_remote_href
+        if apme_pah_remote_href is search('^https?://')
+        else (
+          'https://' ~ apme_pah_route_host ~ apme_pah_remote_href
+          if apme_pah_remote_href is search('^/api/')
+          else apme_pah_api_base ~ '/' ~ apme_pah_remote_href.lstrip('/')
+        )
+      }}
+  when: apme_pah_remote_created | bool
+
+- name: Look up the collection repository  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.uri:
+    url: "{{ apme_pah_api_base }}/repositories/ansible/ansible/?name={{ item.repository }}"
+    method: GET
+    user: admin
+    password: "{{ apme_pah_admin_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ openshift_validate_certs | default(false) }}"
+    timeout: 10
+    status_code: [200]
+  register: apme_pah_repo_lookup
+  no_log: true
+
+- name: Remember the collection repository  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_repo_href: >-
+      {{
+        (apme_pah_repo_lookup.json.results | default([]) | first).pulp_href
+        | default('')
+      }}
+
+- name: Build the collection repository URL  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    apme_pah_repo_url: >-
+      {{
+        apme_pah_repo_href
+        if apme_pah_repo_href is search('^https?://')
+        else (
+          'https://' ~ apme_pah_route_host ~ apme_pah_repo_href
+          if apme_pah_repo_href is search('^/api/')
+          else apme_pah_api_base ~ '/' ~ apme_pah_repo_href.lstrip('/')
+        )
+      }}
+
+- name: Link a newly created remote to its repository  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.uri:
+    url: "{{ apme_pah_repo_url }}"
+    method: PATCH
+    user: admin
+    password: "{{ apme_pah_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      remote: "{{ apme_pah_remote_href }}"
+    validate_certs: "{{ openshift_validate_certs | default(false) }}"
+    timeout: 10
+    status_code: [200, 202]
+  when:
+    - apme_pah_remote_created | bool
+    - apme_pah_remote_href | length > 0
+    - apme_pah_repo_href | length > 0
+  no_log: true
+
+- name: Sync the collection repository  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.uri:
+    url: "{{ apme_pah_repo_url }}sync/"
+    method: POST
+    user: admin
+    password: "{{ apme_pah_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      mirror: false
+    validate_certs: "{{ openshift_validate_certs | default(false) }}"
+    timeout: 10
+    status_code: [200, 202]
+  when: apme_pah_repo_href | length > 0
+  no_log: true
