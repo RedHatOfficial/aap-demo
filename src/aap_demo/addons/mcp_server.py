@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from typing import Callable
 
 import yaml
 
@@ -22,6 +23,15 @@ from aap_demo.core.errors import AddonError
 from aap_demo.core.output import is_structured, render
 
 
+_CHECK = "Check cluster access"
+_APPLY = "Apply the MCP Server resource"
+_WAIT = "Wait for the operator to create the MCP Deployment"
+_ROLLOUT = "Wait for the MCP Server rollout"
+_CA = "Configure the MCP ingress certificate"
+_CONNECT = "Check MCP integrations"
+_STEPS = (_CHECK, _APPLY, _WAIT, _ROLLOUT, _CA, _CONNECT)
+
+
 class McpServerAddon:
     name = "mcp-server"
     kind: AddonKind = "native"
@@ -29,18 +39,54 @@ class McpServerAddon:
     needs_cluster = True
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        console = ctx.console
+        visible = not (ctx.quiet or is_structured(ctx.output))
+        standalone = visible and not console.task_states()
+        if standalone:
+            console.tasks(_STEPS)
+
+        def stage(label: str) -> None:
+            if standalone:
+                console.step(label, timed=True)
+            elif visible:
+                console.progress(label)
+
+        try:
+            mcp_host = self._deploy(ctx, args, stage)
+        except BaseException:
+            if standalone:
+                console.finish()
+            raise
+        if standalone:
+            console.checkpoint("MCP integration checks finished")
+            console.finish_checklist()
+        _say(
+            ctx,
+            "MCP Server deployed",
+            addon=self.name,
+            enabled=True,
+            endpoint=f"https://{mcp_host}/mcp",
+        )
+        return 0
+
+    def _deploy(
+        self, ctx: AppContext, args: argparse.Namespace, stage: Callable[[str], None]
+    ) -> str:
+        stage(_CHECK)
         _cluster(ctx)
         rollout_timeout = _rollout_timeout(ctx)
         aap_host = _route(ctx, "aap") or f"aap-{ctx.namespace}.apps.127.0.0.1.nip.io"
         domain = aap_host.split(".", 1)[1] if "." in aap_host else "apps.127.0.0.1.nip.io"
         mcp_host = f"aap-mcp-{ctx.namespace}.{domain}"
         public_base = _public_base(ctx, aap_host)
+        stage(_APPLY)
         manifest = _manifest(ctx.namespace, aap_host, mcp_host, public_base)
         result = ctx.runner.run(["kubectl", "apply", "-f", "-"], input=manifest)
         if not result.ok:
             raise AddonError(
                 "could not apply MCP server resource", hint=result.stderr.strip() or None
             )
+        stage(_WAIT)
         for _ in range(18):
             if ctx.runner.run(
                 ["kubectl", "get", "deployment", "aap-mcp-server", "-n", ctx.namespace]
@@ -49,6 +95,7 @@ class McpServerAddon:
             time.sleep(10)
         else:
             raise AddonError("MCP server deployment was not created by the operator")
+        stage(_ROLLOUT)
         rollout = ctx.runner.run(
             [
                 "kubectl",
@@ -64,7 +111,9 @@ class McpServerAddon:
             raise AddonError(
                 "MCP server rollout did not complete", hint=rollout.stderr.strip() or None
             )
+        stage(_CA)
         _apply_ingress_ca(ctx, rollout_timeout=rollout_timeout)
+        stage(_CONNECT)
         if not getattr(args, "configure_claude", True):
             ctx.console.note("Skipping automatic Claude Code setup.")
         elif shutil.which("claude") is None:
@@ -82,14 +131,7 @@ class McpServerAddon:
             wiring.wire(ctx, ctx.namespace)
         except AddonError as exc:
             ctx.console.warn(f"AO integration wiring failed: {exc.message}")
-        _say(
-            ctx,
-            "MCP Server deployed",
-            addon=self.name,
-            enabled=True,
-            endpoint=f"https://{mcp_host}/mcp",
-        )
-        return 0
+        return mcp_host
 
     def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
         del args
@@ -349,6 +391,8 @@ def _apply_ingress_ca(ctx: AppContext, *, rollout_timeout: str = "") -> None:
                 raise AddonError(
                     "could not configure MCP ingress CA", hint=patched.stderr.strip() or None
                 )
+        if not ctx.quiet and not is_structured(ctx.output):
+            ctx.console.progress("Waiting for MCP Server to roll out the ingress certificate")
         rollout = ctx.runner.run(
             [
                 "kubectl",

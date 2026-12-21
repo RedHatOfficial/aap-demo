@@ -498,3 +498,47 @@ def test_token_request_treats_http_failure_as_no_token(app_ctx) -> None:
     request = next(call for call in app_ctx.runner.calls if call.argv[0] == "curl")
     assert "insecure" not in (request.input or "")
     assert "--cacert" not in request.argv
+
+
+def test_mcp_reports_timed_steps_during_operator_wait(app_ctx, monkeypatch):
+    runner = _runner(app_ctx)
+    monkeypatch.setattr(mcp_server.shutil, "which", lambda _: None)
+    pending = (("kubectl", "get", "deployment"), CompletedCommand((), 1))
+    runner._rules.insert(0, pending)
+    seen = []
+    step = app_ctx.console.step
+
+    def record(label, *, timed=False):
+        seen.append((label, timed))
+        step(label, timed=timed)
+
+    def release(seconds):
+        assert seconds == 10
+        assert seen[-1] == (mcp_server._WAIT, True)
+        runner._rules.remove(pending)
+
+    monkeypatch.setattr(app_ctx.console, "step", record)
+    monkeypatch.setattr(mcp_server.time, "sleep", release)
+    assert get("mcp-server").enable(app_ctx, argparse.Namespace()) == 0
+    assert seen == [(label, True) for label in mcp_server._STEPS]
+    assert not app_ctx.console.task_states()
+    assert "MCP Server deployed" in app_ctx.console.stdout
+
+
+def test_mcp_failed_rollout_keeps_failed_step(app_ctx):
+    runner = _runner(app_ctx)
+    runner._rules.insert(0, (("kubectl", "rollout"), CompletedCommand((), 1)))
+    with pytest.raises(AddonError, match="rollout"):
+        get("mcp-server").enable(app_ctx, argparse.Namespace())
+    assert (mcp_server._ROLLOUT, "failed") in app_ctx.console.task_states()
+    assert "MCP Server deployed" not in app_ctx.console.stdout
+
+
+def test_mcp_nested_enable_keeps_parent_checklist(app_ctx, monkeypatch):
+    _runner(app_ctx)
+    monkeypatch.setattr(mcp_server.shutil, "which", lambda _: None)
+    app_ctx.console.tasks(["AO dependencies"])
+    app_ctx.console.step("AO dependencies")
+    assert get("mcp-server").enable(app_ctx, argparse.Namespace()) == 0
+    assert app_ctx.console.task_states() == [("AO dependencies", "active")]
+    assert mcp_server._ROLLOUT in app_ctx.console.stdout
