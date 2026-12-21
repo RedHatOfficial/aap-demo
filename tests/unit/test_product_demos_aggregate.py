@@ -148,7 +148,11 @@ def test_missing_fleet_warns_and_prompts_only_when_interactive(
 
 
 @pytest.mark.parametrize("provider", ["", "external"])
-def test_fleet_host_enables_ao_without_changing_caller_environment(app_ctx, lifecycle, provider):
+@pytest.mark.parametrize("force", [False, True])
+def test_fleet_host_enables_ao_without_changing_caller_environment(
+    app_ctx, lifecycle, provider, force
+):
+    app_ctx.force = force
     lifecycle.discover_fleet_host.side_effect = None
     lifecycle.discover_fleet_host.return_value = "fleet-ubi9"
     if provider:
@@ -159,6 +163,8 @@ def test_fleet_host_enables_ao_without_changing_caller_environment(app_ctx, life
     lifecycle.enable_ao.assert_called_once()
     ao_ctx, args = lifecycle.enable_ao.call_args.args
     assert args.fleet_host == "fleet-ubi9"
+    assert not ao_ctx.force
+    assert app_ctx.force is force
     assert llm.configured_provider(ao_ctx) == (provider or "none")
     assert app_ctx.env == {}
     assert app_ctx.config.get("addons.enabled") == [AGGREGATE, BASE]

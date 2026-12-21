@@ -34,7 +34,7 @@ def _enable_ao(ctx: AppContext, fleet_host: str) -> None:
         provider = llm.configured_provider(ctx)
         if not provider:
             env["AO_LLM_PROVIDER"] = "none"
-        child = replace(ctx, console=Console(quiet=True), output="basic", env=env)
+        child = replace(ctx, console=Console(quiet=True), output="basic", env=env, force=False)
         get("ao").enable(child, args)
         return
     except Exception as exc:
