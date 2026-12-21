@@ -35,7 +35,8 @@ OC_MIRROR = (
 )
 KUBECTL_MIRROR = "https://dl.k8s.io/release/{version}/bin/linux/{arch}/kubectl"
 HOMEBREW_INSTALL = (
-    '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)'
+    '/bin/bash -c "$(curl -fsSL '
+    'https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
 )
 PODMAN_DOCS = "https://podman.io/getting-started/installation"
 KUBECTL_DOCS = "https://kubernetes.io/docs/tasks/tools/"
