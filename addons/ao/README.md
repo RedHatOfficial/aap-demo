@@ -76,10 +76,11 @@ and is sent only to the AO encrypted credential store. It is not written to
 `~/.aap-demo/config` or printed in command output. An in-cluster Ollama from an
 earlier release is not used any more; `aap-demo disable ollama` removes it.
 
-Force a clean reinstall (resets Postgres if secret names or passwords drifted):
+Only use a forced reinstall if you intend to **delete AO’s database contents**.
+Back up any data you need first. The Python CLI takes an explicit flag.
 
 ```bash
-FORCE=1 aap-demo enable ao
+aap-demo enable ao --force
 ```
 
 ### Operator updates
@@ -215,7 +216,6 @@ See [`manifests/README.md`](manifests/README.md) for file-level detail and apply
 | `AO_POSTGRES_IMAGE` | AAP's PostgreSQL image | PostgreSQL image; falls back to `registry.redhat.io/rhel9/postgresql-15` |
 | `AAP_DEMO_NAMESPACE` | `aap-operator` | Used to derive cluster ingress domain for the AO route |
 | `AO_LOW_RESOURCE` | unset | Unset/`1`/`true` selects one backend, UI, and worker replica; set to `0`/`false` for two replicas |
-| `FORCE` | unset | Set to `1` or use `--force` to reinstall |
 | `AO_REFRESH_CATALOG` | unset | Set to `1` to restart the AO catalog pod before install |
 | `AO_INDEX_IMAGE` | auto | Pin operator index image explicitly |
 | `AO_FALLBACK_INDEX_IMAGE` | `registry.redhat.io/redhat/redhat-operator-index:v4.22` | GA Red Hat catalog used when the default catalog image is unavailable or lacks AO |
@@ -265,7 +265,7 @@ AO_LOW_RESOURCE=0 aap-demo enable ao  # opt out to 2 replicas each
 
 The setting is applied through the `AutomationOrchestrator` custom resource,
 preserves the existing database, and waits for the resource to become healthy.
-Changing profiles does not require `FORCE=1`; that flag remains the reinstall
+Changing profiles does not require `--force`. That flag remains the reinstall
 and database-reset path. One-replica mode is intended for local development and
 demos, not production or high-availability validation.
 
@@ -381,10 +381,10 @@ aap-demo deploy
 AO_CATALOG_TIMEOUT=900 AO_REFRESH_CATALOG=1 aap-demo enable ao
 ```
 
-If the catalog pod was restarted mid-pull, force a clean retry:
+If the catalog pod was restarted mid-pull, refresh the catalog and retry.
 
 ```bash
-AO_REFRESH_CATALOG=1 FORCE=1 aap-demo enable ao
+AO_REFRESH_CATALOG=1 aap-demo enable ao
 ```
 
 ### Instance not ready / `SecretTypeInvalid`
@@ -416,11 +416,10 @@ kubectl get catalogsource redhat-operators -n automation-orchestrator \
   -o jsonpath='{.spec.image}{"\n"}'
 ```
 
-Retry with fallback or force:
+After correcting the catalog, retry without removing AO.
 
 ```bash
-aap-demo disable ao
-FORCE=1 aap-demo enable ao
+aap-demo enable ao
 ```
 
 ### `MultipleOperatorGroupsFound` in `aap-operator`
@@ -430,18 +429,14 @@ The addon installs OLM resources in `automation-orchestrator` only. Clean up str
 
 ```bash
 kubectl delete subscription,operatorgroup automation-orchestrator-operator -n aap-operator --ignore-not-found
-FORCE=1 aap-demo enable ao
+aap-demo enable ao
 ```
 
 ### Backend migration / `InvalidPasswordError`
 
-Usually a **password drift** between the PostgreSQL user and the connection secrets (e.g. after
-upgrading from older `orchestrator-pg-credentials` names). Force reinstall recreates Postgres with
-matching secrets:
-
-```bash
-FORCE=1 aap-demo enable ao
-```
+Check whether the PostgreSQL role password still matches the original connection
+Secrets. Restore the original credentials before retrying `aap-demo enable ao`.
+A forced reinstall deletes the existing database.
 
 ### Backend migration / `database "orchestrator" does not exist`
 

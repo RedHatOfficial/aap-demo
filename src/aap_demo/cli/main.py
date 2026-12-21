@@ -45,7 +45,7 @@ ENVIRONMENT:
     AAP_DEMO_CONFIG         Explicit config file (same as --config)
     AAP_DEMO_KUBECONFIG     Kubeconfig path override
     AAP_DEMO_SKIP_MIGRATION Skip the one-time legacy-config migration
-    NAMESPACE, QUIET, FORCE Legacy equivalents of --namespace, --quiet, --force
+    NAMESPACE, QUIET        Legacy equivalents of --namespace and --quiet
 
 EXAMPLES:
     aap-demo create                  # Create OpenShift Local cluster
