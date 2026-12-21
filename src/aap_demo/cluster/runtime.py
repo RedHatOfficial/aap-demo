@@ -133,10 +133,16 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
 
 
 def stop(ctx: AppContext) -> None:
-    """Ports ``cmd_stop``. A failed ``crc stop`` still reports the attempt, as bash does."""
+    """Stop the local cluster. A failed ``crc stop`` leaves the VM running."""
     ctx.console.out("")
     ctx.console.step("aap-demo stop - Stopping CRC cluster...")
-    ctx.runner.run(["crc", "stop"], sink=ctx.console.log_sink(verbose=ctx.verbose))
+    result = ctx.runner.run(["crc", "stop"], sink=ctx.console.log_sink(verbose=ctx.verbose))
+    if not result.ok:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise AapDemoError(
+            "crc stop failed",
+            hint=detail or "The cluster may still be running. Run aap-demo status.",
+        )
     ctx.console.success("CRC cluster stopped")
     ctx.console.out("To restart: aap-demo start")
 
