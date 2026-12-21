@@ -194,7 +194,12 @@ def test_ao_failure_only_removes_new_aggregate_state(
         ProductDemosAddon().enable(app_ctx, argparse.Namespace())
 
     assert "private" not in str(error.value) + (error.value.hint or "")
-    assert "OLLAMA_MODEL" in (error.value.hint or "")
+    hint = error.value.hint or ""
+    assert "OLLAMA_MODEL" in hint
+    assert "aap-demo enable ao" in hint
+    assert "aap-demo enable product-demos" in hint
+    assert ("LLM provider settings" in hint) == (error_class is UsageError)
+    assert ("kubectl get" in hint) == (error_class is AddonError)
     assert error.value.__context__ is None
     assert app_ctx.config.get("addons.enabled") == [*initial, BASE, "mcp-server"]
 
