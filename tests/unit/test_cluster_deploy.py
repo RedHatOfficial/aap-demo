@@ -896,3 +896,13 @@ def test_times_list_components_in_the_order_they_finished(app_ctx) -> None:
     out = app_ctx.console.stdout
     assert "gateway" in out and "hub" in out
     assert out.index("gateway") < out.index("hub")
+
+
+@pytest.mark.parametrize("ready,pending", [(True, True), (True, False), (False, True)])
+def test_keychain_offer_follows_the_checklist(app_ctx, monkeypatch, ready, pending):
+    calls = []
+    monkeypatch.setattr(app_ctx.console, "finish", lambda: calls.append("finish"))
+    monkeypatch.setattr(lifecycle.ingress_ca, "offer_macos_trust", lambda _: calls.append("offer"))
+    result = deploy_mod.DeployResult(ready=ready, trust_pending=pending)
+    lifecycle._finish_deploy(app_ctx, result)
+    assert calls == (["finish", "offer"] if ready and pending else [])

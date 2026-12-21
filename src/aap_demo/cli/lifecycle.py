@@ -49,8 +49,7 @@ def deploy(ctx: AppContext, args: argparse.Namespace) -> int:
         cr_name=getattr(args, "deploy__cr", None) or None,
         auto_attach_subscription=getattr(args, "auto_attach_subscription", False),
     )
-    if is_structured(ctx.output):
-        render(ctx.console, result.as_dict(), output=ctx.output)
+    _finish_deploy(ctx, result)
     return 0 if (result.ready or result.skipped_existing) else 1
 
 
@@ -62,9 +61,16 @@ def redeploy(ctx: AppContext, args: argparse.Namespace) -> int:
     ctx.console.out("Redeploying AAP...")
     ctx.console.out("")
     result = deploy_mod.run(ctx, cr_name=getattr(args, "deploy__cr", None) or None)
+    _finish_deploy(ctx, result)
+    return 0 if result.ready else 1
+
+
+def _finish_deploy(ctx: AppContext, result: deploy_mod.DeployResult) -> None:
     if is_structured(ctx.output):
         render(ctx.console, result.as_dict(), output=ctx.output)
-    return 0 if result.ready else 1
+    elif result.ready and result.trust_pending:
+        ctx.console.finish()
+        ingress_ca.offer_macos_trust(ctx)
 
 
 def redeploy_all(ctx: AppContext, args: argparse.Namespace) -> int:

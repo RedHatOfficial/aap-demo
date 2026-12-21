@@ -75,6 +75,12 @@ if there is none and starts one that was stopped. It does not add extra demo con
 
 AAP runs without a subscription, but it needs one before it can add hosts. See [Subscription](subscription.md).
 
+On macOS, if the cluster certificate still needs approval after AAP is ready,
+an interactive terminal offers to add it to the System Keychain for all users.
+Approve only a cluster CA you recognize. Press Enter to skip. If you choose yes,
+macOS may ask for an administrator password. You can run `aap-demo trust-ca`
+later for the manual command. Quiet, unattended, JSON and YAML runs skip the prompt.
+
 ## Restart after a shutdown
 
 Run `aap-demo start` to start an existing cluster. If CRC cannot reach its daemon or
