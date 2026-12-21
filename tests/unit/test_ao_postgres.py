@@ -387,6 +387,7 @@ def test_postgres_runs_as_uid_26_under_nonroot() -> None:
 
 
 def test_adoption_repairs_only_missing_connections(app_ctx, monkeypatch) -> None:
+    retained = postgres._new_password()
     missing = "automation-orchestrator-execution-plane-database"
     present = set(postgres.DATABASE_SECRETS) - {missing}
     databases = {"orchestrator", "temporal", "temporal_visibility"}
@@ -398,7 +399,7 @@ def test_adoption_repairs_only_missing_connections(app_ctx, monkeypatch) -> None
     def lookup(args):
         if "--ignore-not-found" in args:
             return _ok(args[3] if args[3] in present else "")
-        return _ok(base64.b64encode(b"retained").decode())
+        return _ok(base64.b64encode(retained.encode()).decode())
 
     def create(args):
         assert args[-1] == 'CREATE DATABASE "execution_plane" OWNER orchestrator'
@@ -417,7 +418,7 @@ def test_adoption_repairs_only_missing_connections(app_ctx, monkeypatch) -> None
     postgres.reconcile(app_ctx, "aap-operator")
     created = [json.loads(call.input) for call in app_ctx.runner.calls if call.input]
     assert [item["metadata"]["name"] for item in created] == [missing]
-    assert created[0]["stringData"]["password"] == "retained"
+    assert created[0]["stringData"]["password"] == retained
     assert databases == set(postgres.DATABASES)
 
 
