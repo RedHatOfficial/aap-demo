@@ -325,3 +325,16 @@ def test_disable_removes_every_scc_binding(app_ctx) -> None:
     for scc in ("nonroot-v2", "anyuid", "privileged"):
         assert f"aap-demo-scc-{scc}-{NAMESPACE}-default" in deleted
     assert f"aap-demo-scc-nonroot-v2-{NAMESPACE}-serviceaccounts" in deleted
+
+
+@pytest.mark.parametrize("used", [False, True])
+def test_resolution_error_preserves_data(app_ctx, monkeypatch, used) -> None:
+    monkeypatch.setattr(catalog, "package_in_catalog", lambda *_: True)
+    monkeypatch.setattr(olm, "failure_detail", lambda _: "unsatisfied dependency")
+    state = catalog.Catalog(fallback_used=used)
+    hint = olm.resolution_error(app_ctx, state).hint or ""
+    assert "unsatisfied dependency" in hint
+    assert ("Fallback index" in hint) == used
+    assert "describe subscription" in hint
+    assert "aap-demo enable ao" in hint
+    assert "disable ao" not in hint and "--force" not in hint
