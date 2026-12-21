@@ -445,6 +445,7 @@ class ApmeEapAddon:
                 "apme-eap requires a Unix-like environment (macOS or Linux)",
                 hint="Use WSL2 or a macOS/Linux machine to deploy APME.",
             )
+        ctx.console.addon_step("Check APME prerequisites")
         _require_tools()
         root = _addon_root()
         if not (root / "playbooks" / "deploy_apme_portal.yml").is_file():
@@ -452,6 +453,7 @@ class ApmeEapAddon:
         namespace = kube.read_object(ctx, "namespace", NAMESPACE)
         if namespace is not None:
             _owned_uid(ctx, namespace)
+        ctx.console.addon_step("Prepare the Ansible environment")
         ansible_python = _ensure_venv(ctx, root)
         _ensure_registry(ctx, root)
         generated_vars = _discover_vars(ctx)
@@ -482,6 +484,7 @@ class ApmeEapAddon:
                 env["K8S_AUTH_KUBECONFIG"] = str(ansible_kubeconfig)
                 vars_path = _write_run_vars(ctx, generated_vars)
                 try:
+                    ctx.console.addon_step("Run the APME deployment playbook")
                     result = ctx.runner.run(
                         [
                             str(ansible_python.parent / "ansible-playbook"),

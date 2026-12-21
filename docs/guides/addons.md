@@ -13,6 +13,13 @@ resource: https://github.com/RedHatOfficial/aap-demo
 Add-ons are optional extras on top of AAP: monitoring, a self-service portal, demo job
 templates, a local model, and practice machines.
 
+In an interactive terminal, `aap-demo enable` shows the current installation
+stage and elapsed time. Stages appear as the installer reaches them. For
+example, Product Demos shows each selected domain and Fleet shows the import
+step only when you request an import. A dependency can report progress under
+its parent step. Use `--output basic` for a plain log. Quiet and structured
+output omit the checklist.
+
 ## Check capacity before installing several add-ons
 
 The [default cluster size](../reference/settings.md#cluster-size) is a starting
