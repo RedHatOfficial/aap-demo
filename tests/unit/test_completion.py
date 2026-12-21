@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import re
 from pathlib import Path
 
 import pytest
@@ -33,8 +34,13 @@ def test_powershell_skips_empty_choices(monkeypatch) -> None:
     """``--cr`` has an empty choice. PowerShell drops every completion when one is empty."""
     monkeypatch.setattr(completion, "_launcher", lambda: None)
     script = completion._powershell_script()
-    assert completion._PS_READ_NON_EMPTY in script
-    assert completion._PS_READ + " " not in script.replace(completion._PS_READ_NON_EMPTY, "")
+    # The filter must survive argcomplete template changes: every reader of
+    # the completion file has to skip empty lines before ForEach-Object sees
+    # them. A template that stops reading the file at all fails loudly here.
+    readers = re.findall(r"\$completion_file\s*\|([^\n]*)", script)
+    assert readers, "the PowerShell script no longer reads the completion file"
+    for rest in readers:
+        assert rest.strip().startswith("Where-Object { $_ } | ForEach-Object"), rest
 
 
 def test_launcher_finds_the_exe_pip_strips_from_argv(tmp_path: Path, monkeypatch) -> None:
