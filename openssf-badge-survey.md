@@ -77,9 +77,9 @@ Justification text below is written to paste directly into the form's
 
 | ID | Answer | Justification / evidence |
 | --- | --- | --- |
-| vulnerability_report_process | **Met** | SECURITY.md publishes the process: email secalert@redhat.com, do not open public issues, 48-hour response commitment, coordinated disclosure. https://github.com/RedHatOfficial/aap-demo/blob/main/SECURITY.md |
+| vulnerability_report_process | **Met** | SECURITY.md publishes the process: email secalert@redhat.com, do not open public issues, 7-day response commitment, coordinated disclosure. https://github.com/RedHatOfficial/aap-demo/blob/main/SECURITY.md |
 | vulnerability_report_private | **Met** | SECURITY.md directs reports to a private security email (secalert@redhat.com) and explicitly says not to use public issues. |
-| vulnerability_report_response | **Met** *(or N/A — see note)* | SECURITY.md commits to an initial response within 48 hours (≤ 14 days). If no vulnerability reports were received in the last 6 months, you may instead select N/A with justification "No vulnerability reports received in the last 6 months." **Confirm with Chad which applies.** |
+| vulnerability_report_response | **Met** *(or N/A — see note)* | SECURITY.md commits to an initial response within 7 days (criterion allows ≤ 14 days). If no vulnerability reports were received in the last 6 months, you may instead select N/A with justification "No vulnerability reports received in the last 6 months." **Confirm with Chad which applies.** |
 
 ### Build
 
@@ -187,7 +187,7 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
 - documentation_achievements — README already carries the OpenSSF Scorecard badge; add the Best Practices badge within
   48h of recognition (process exists).
 - report_tracker — GitHub issues.
-- vulnerability_response_process — SECURITY.md documents intake → 48h response → fix → coordinated disclosure.
+- vulnerability_response_process — SECURITY.md documents intake → 7d response → fix → coordinated disclosure.
 - coding_standards — style guides identified per language: ruff config (Python), .yamllint, .markdownlint.json,
   .shellcheckrc, .ansible-lint, .editorconfig, conventional commits.
 - coding_standards_enforced — pre-commit + CI enforce all of the above automatically.
