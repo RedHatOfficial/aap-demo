@@ -15,7 +15,7 @@ from aap_demo.core.errors import AddonError
 def test_dispatch_preserves_nested_progress(app_ctx, monkeypatch, name):
     console = app_ctx.console
 
-    def install(ctx, args):
+    def install(self, ctx, args):
         ctx.console.addon_step("Apply resources")
         ctx.console.success("An intermediate operation completed")
         ctx.console.addon_step("Wait for the deployment")
@@ -26,7 +26,7 @@ def test_dispatch_preserves_nested_progress(app_ctx, monkeypatch, name):
         assert all(task.timed for task in ctx.console._tasks)
         return 0
 
-    monkeypatch.setattr(get(name), "enable", install)
+    monkeypatch.setattr(type(get(name)), "enable", install)
     assert addons.enable(app_ctx, argparse.Namespace(addon=name)) == 0
     assert not console.task_states()
     assert "Wait for the deployment" in console.stdout
@@ -37,12 +37,12 @@ def test_machine_output_has_no_stage_messages(app_ctx, monkeypatch, mode):
     app_ctx.console.quiet = mode == "quiet"
     app_ctx.output = "basic" if mode == "quiet" else mode
 
-    def install(ctx, args):
+    def install(self, ctx, args):
         ctx.console.addon_step("Do not print this")
         assert not ctx.console.task_states()
         return 0
 
-    monkeypatch.setattr(get("fleet"), "enable", install)
+    monkeypatch.setattr(type(get("fleet")), "enable", install)
     assert addons.enable(app_ctx, argparse.Namespace(addon="fleet")) == 0
     assert not app_ctx.console.stdout
 
@@ -57,14 +57,14 @@ def test_error_marks_the_active_stage_failed(app_ctx, monkeypatch, exception):
         states.extend(console.task_states())
         finish()
 
-    def install(ctx, args):
+    def install(self, ctx, args):
         ctx.console.addon_step("Import images")
         if exception:
             raise AddonError("failed")
         return 1
 
     monkeypatch.setattr(console, "finish_checklist", capture)
-    monkeypatch.setattr(get("local-cache"), "enable", install)
+    monkeypatch.setattr(type(get("local-cache")), "enable", install)
     args = argparse.Namespace(addon="local-cache")
     if exception:
         with pytest.raises(AddonError):
