@@ -112,6 +112,7 @@ class ShellAddon:
         self.prepare = prepare
 
     def enable(self, ctx: AppContext, args: object) -> int:
+        ctx.console.addon_step(f"Check prerequisites for {self.name}")
         extra = getattr(args, "addon_args", None) or []
         return _run(ctx, self, delete=False, extra=list(extra))
 
@@ -146,6 +147,8 @@ def _run(ctx: AppContext, addon: ShellAddon, *, delete: bool, extra: Sequence[st
         argv.append("--delete")
     argv.extend(extra)
 
+    if not delete:
+        ctx.console.addon_step(f"Run the {name} installer")
     result = ctx.runner.run(argv, env=env, sink=ctx.console.log_sink())
     if not result.ok:
         action = "disable" if delete else "enable"

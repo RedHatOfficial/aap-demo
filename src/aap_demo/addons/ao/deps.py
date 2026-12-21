@@ -33,6 +33,7 @@ def prepare(ctx: AppContext, *, configure_claude: bool = True) -> str:
     settings = llm.settings(ctx)
     if settings.provider == "ollama":
         host_ollama.prepare(ctx, settings.base_url)
+    ctx.console.addon_step("Check AO dependencies")
     if not any(name.startswith("product-demo") for name in enabled_names(ctx)):
         ctx.console.note(
             "No product demos are enabled. AO links its workflows to AAP job templates "

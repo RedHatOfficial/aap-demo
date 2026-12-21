@@ -277,6 +277,7 @@ class Console:
         self._detail_started = 0.0
         self._title = ""
         self._title_done = False
+        self._addon_progress = False
         # Reused so a refresh does not restart the animation on frame one.
         self._spinners: dict = {}
         self._task_live: Optional[Live] = None
@@ -585,6 +586,25 @@ class Console:
 
     # -- semantic wrappers --------------------------------------------------
 
+    def begin_addon(self) -> None:
+        # Delay Live until the first stage so interactive setup can read the terminal.
+        self._addon_progress = True
+
+    def addon_step(self, text: str) -> None:
+        """Time an install stage only when the CLI owns the add-on display."""
+        if not self._addon_progress or self.quiet or self.structured:
+            return
+        if not self._tasks:
+            self.tasks([text])
+        self.step(text, timed=True)
+
+    def end_addon(self, *, ok: bool) -> None:
+        self._addon_progress = False
+        if not self._tasks:
+            return
+        self._complete_active(state="done" if ok else "failed")
+        self.finish_checklist()
+
     def tasks(self, steps: Sequence[str], *, title: str = "") -> None:
         """Show the known steps. Later ``step`` calls check them off in order.
 
@@ -678,6 +698,10 @@ class Console:
         self.out("")
 
     def success(self, text: str) -> None:
+        if self._addon_progress and self._active is not None:
+            # A completed sub-operation must not close the installer's live display.
+            self.out(f"{self.glyphs['ok']} {text}", color="teal")
+            return
         showed = self._active is not None and self._task_live is not None
         self._complete_active(note=text)
         self._tasks = [task for task in self._tasks if task.state != "pending"]
