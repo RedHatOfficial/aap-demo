@@ -445,11 +445,18 @@ FORCE=1 aap-demo enable ao
 
 ### Backend migration / `database "orchestrator" does not exist`
 
-`deploy.sh` creates `temporal` and `temporal_visibility` next to `orchestrator` and checks all three
-before it applies the CR. If one is still missing, re-run:
+For AO 2026.8 and later, use the Python CLI (2.0.0rc5 or later). It creates
+`orchestrator`, `temporal`, `temporal_visibility` and `execution_plane`.
+The older Bash installer creates only the first three. Check `aap-demo version`
+and [switch to Python](../../docs/guides/install.md#if-an-older-aap-demo-is-already-on-this-computer)
+if it reports 1.x.
+
+If a fresh installation stalled with `SecretNotFound` for
+`automation-orchestrator-execution-plane-database`, retry with the existing credentials.
+Leave off `--force` to keep the database contents.
 
 ```bash
-FORCE=1 aap-demo enable ao
+aap-demo enable ao
 ```
 
 Verify databases:
