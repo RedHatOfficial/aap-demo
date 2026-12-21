@@ -43,9 +43,16 @@ def _write(target: Path, value: str) -> None:
     os.chmod(target, 0o600)
 
 
+def _skip_legacy(ctx: AppContext) -> Path:
+    return path(ctx).with_name(".skip-legacy-admin-import")
+
+
 def saved(ctx: AppContext) -> Optional[str]:
     """The saved password, copying the Bash command's file in on first use."""
-    for candidate in (path(ctx), legacy_path(ctx)):
+    candidates = [path(ctx)]
+    if not _skip_legacy(ctx).exists():
+        candidates.append(legacy_path(ctx))
+    for candidate in candidates:
         try:
             value = candidate.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
@@ -131,6 +138,12 @@ def save(ctx: AppContext) -> None:
 
 def forget(ctx: AppContext) -> None:
     """Drop the host copy. The Bash command's file is left for aap-demo-v1."""
+    try:
+        marker = _skip_legacy(ctx)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch(mode=0o600)
+    except OSError as exc:
+        raise AddonError("Could not disable legacy AO password import", hint=str(exc)) from exc
     try:
         path(ctx).unlink()
     except FileNotFoundError:
