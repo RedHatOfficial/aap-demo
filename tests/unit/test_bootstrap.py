@@ -248,6 +248,62 @@ def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> 
     assert "aap-demo deploy" in app_ctx.console.stdout
     assert "aap-demo oc cluster-info" in app_ctx.console.stdout
     assert "MicroShift cluster ready" not in app_ctx.console.stdout
+    assert "Resources:" in stdout
+    assert "inotify limits configured" in stdout
+
+
+def test_create_stops_when_a_vm_size_setting_fails(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    cpus = str(app_ctx.config.get("crc.cpus"))
+    setting = ("crc", "config", "set", "cpus", cpus)
+    runner._rules.insert(
+        0, (setting, CompletedCommand(argv=setting, returncode=1, stderr="rejected"))
+    )
+    with pytest.raises(AapDemoError, match="Could not set CRC cpus") as exc:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    assert "rejected" in (exc.value.hint or "")
+    assert "Resources:" not in app_ctx.console.stdout
+    assert not runner.called("crc start")
+
+
+def test_create_does_not_claim_a_podman_connection_that_failed(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    runner._rules.insert(
+        0,
+        (
+            ("podman", "system", "connection", "add"),
+            CompletedCommand(argv=("podman",), returncode=1, stderr="connection refused"),
+        ),
+    )
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    text = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Could not register the podman connection" in text
+    assert "connection refused" in text
+    assert "Podman remote connection registered" not in text
+    assert "Resources:" in app_ctx.console.stdout
+
+
+def test_create_does_not_claim_inotify_limits_that_were_not_set(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+
+    def ssh_result(argv):
+        if any("sysctl" in part for part in argv):
+            return CompletedCommand(argv=tuple(argv), returncode=1, stderr="sysctl: denied")
+        return _ssh(argv)
+
+    runner._rules.insert(0, (("ssh",), ssh_result))
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    text = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Could not set inotify limits" in text
+    assert "sysctl: denied" in text
+    assert "inotify limits configured" not in text
+    assert "Next:" in app_ctx.console.stdout
 
 
 def test_create_upgrades_a_bundle_older_than_the_managed_release(

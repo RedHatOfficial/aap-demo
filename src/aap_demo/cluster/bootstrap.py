@@ -63,6 +63,20 @@ def _which(name: str) -> Optional[str]:
     return shutil.which(name)
 
 
+def _set_crc_config(ctx: AppContext, setting: str, value: str) -> None:
+    """Stop create when CRC does not accept a setting. The VM would otherwise
+    start at CRC's own defaults while the checklist said the setting applied.
+    """
+    result = ctx.runner.run(["crc", "config", "set", setting, value])
+    if result.ok:
+        return
+    detail = (result.stderr or result.stdout or "").strip()
+    raise AapDemoError(
+        f"Could not set CRC {setting}",
+        hint=detail or f"Run crc config set {setting} {value}, then aap-demo create again.",
+    )
+
+
 def _positive(name: str, value: int) -> None:
     if value <= 0:
         raise AapDemoError(f"Invalid {name}: '{value}' (must be a positive integer)")
@@ -763,7 +777,7 @@ def _create(
 
     ctx.console.step("Preflight")
 
-    ctx.runner.run(["crc", "config", "set", "preset", "microshift"])
+    _set_crc_config(ctx, "preset", "microshift")
     ctx.console.progress("CRC preset: microshift")
 
     if state == infra_crc.STATE_NOT_CREATED and platform.system() in HOST_NETWORK_SYSTEMS:
@@ -830,7 +844,7 @@ def _create(
         ("disk-size", str(disk_gb)),
         ("persistent-volume-size", str(pv_gb)),
     ):
-        ctx.runner.run(["crc", "config", "set", setting, value])
+        _set_crc_config(ctx, setting, value)
     ctx.console.progress(
         f"Resources: {vm_cpus} CPUs, {vm_memory // 1024}GB RAM, "
         f"{disk_gb}GB disk ({pv_gb}GB for PVs)"
@@ -839,7 +853,7 @@ def _create(
     # helper. That helper exits 1 on macOS when it cannot authorize, and CRC
     # then stops with "Error running post start: exit status 1". Routes here
     # use nip.io, so those hosts entries are unused.
-    ctx.runner.run(["crc", "config", "set", "modify-hosts-file", "false"])
+    _set_crc_config(ctx, "modify-hosts-file", "false")
     ctx.console.checkpoint("Completed Preflight")
 
     _start_crc(ctx, secret, bundle=bundle_path)
@@ -868,7 +882,7 @@ def _create(
     podman = which("podman")
     if podman:
         ctx.console.step("Registering the podman remote connection")
-        ctx.runner.run(
+        added = ctx.runner.run(
             [
                 "podman",
                 "system",
@@ -880,15 +894,21 @@ def _create(
                 "ssh://core@127.0.0.1:2222/run/podman/podman.sock",
             ]
         )
-        ctx.console.progress("podman --connection aap-demo build .")
-        ctx.console.checkpoint("Podman remote connection registered")
+        if added.ok:
+            ctx.console.progress("podman --connection aap-demo build .")
+            ctx.console.checkpoint("Podman remote connection registered")
+        else:
+            detail = (added.stderr or added.stdout or "").strip()
+            ctx.console.warn(
+                "Could not register the podman connection." + (f" {detail}" if detail else "")
+            )
 
     _install_metrics(ctx, sleep=sleep)
     install_nfs(ctx)
     coredns.configure(ctx, sleep=sleep)
 
     ctx.console.step("Setting inotify limits")
-    ssh_mod.exec_remote(
+    limits = ssh_mod.exec_remote(
         ctx.runner,
         key,
         "sysctl",
@@ -898,7 +918,11 @@ def _create(
         "fs.inotify.max_queued_events=2099999999",
         sudo=True,
     )
-    ctx.console.checkpoint("inotify limits configured")
+    if limits.ok:
+        ctx.console.checkpoint("inotify limits configured")
+    else:
+        detail = (limits.stderr or limits.stdout or "").strip()
+        ctx.console.warn("Could not set inotify limits." + (f" {detail}" if detail else ""))
 
     _ensure_stable(ctx, secret, sleep=sleep)
     from aap_demo.cluster import ingress_ca
