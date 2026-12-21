@@ -44,8 +44,10 @@ API_PAUSE_SECONDS = 5.0
 NODE_READY_ATTEMPTS = 90
 NODE_READY_PAUSE_SECONDS = 10.0
 DESTROY_CONFIRM_SECONDS = 10
+METRICS_SERVER_VERSION = "v0.9.2"
 METRICS_SERVER_URL = (
-    "https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml"
+    "https://github.com/kubernetes-sigs/metrics-server/releases/download/"
+    f"{METRICS_SERVER_VERSION}/components.yaml"
 )
 NIPIO_DOMAIN = "127.0.0.1.nip.io"
 METRICS_APPLY_RETRIES = 2

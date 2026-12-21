@@ -15,6 +15,14 @@ from aap_demo.core.errors import AapDemoError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 from aap_demo.infra.crc import managed_crc_release
 
+
+def test_metrics_server_manifest_is_a_pinned_release() -> None:
+    assert "/releases/latest/" not in bootstrap.METRICS_SERVER_URL
+    assert bootstrap.METRICS_SERVER_URL.endswith(
+        f"/releases/download/{bootstrap.METRICS_SERVER_VERSION}/components.yaml"
+    )
+
+
 KUBECONFIG = """\
 apiVersion: v1
 kind: Config
