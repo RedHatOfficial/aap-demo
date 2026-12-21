@@ -109,4 +109,4 @@ Cluster commands stop if the kubeconfig points at a remote API server, which `oc
 `AAP_DEMO_DIR` puts settings, state, and cache under one folder you choose. That is for CI and for unusual
 layouts, not for a normal install.
 
-The older bash command uses `~/.aap-demo` instead. The new command does not look there.
+The older bash command keeps its own files in `~/.aap-demo`. The new command still looks there, after the config directory and the state directory, when it is searching for a pull secret or a subscription manifest.
