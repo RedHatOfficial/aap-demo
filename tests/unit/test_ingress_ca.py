@@ -725,6 +725,21 @@ def test_keychain_offer_requires_consent_and_verification(
     assert ("Retry with" in app_ctx.console.stderr) == (approve and not verified)
 
 
+def test_keychain_offer_lets_ctrl_c_cancel(app_ctx, monkeypatch, tmp_path):
+    _pending_mac(app_ctx, monkeypatch, tmp_path)
+    monkeypatch.setattr(ingress_ca.prompts, "confirm", lambda question: True)
+    monkeypatch.setattr(ingress_ca, "system_trusts", lambda *_args: False)
+
+    def cancel(argv, **kwargs):
+        del argv, kwargs
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(app_ctx.runner, "run", cancel)
+    with pytest.raises(KeyboardInterrupt):
+        ingress_ca.offer_macos_trust(app_ctx)
+    assert "Retry with" not in app_ctx.console.stderr
+
+
 @pytest.mark.parametrize(
     "mode", ["ci", "pipe", "quiet", "yes", "json", "yaml", "disabled", "linux"]
 )

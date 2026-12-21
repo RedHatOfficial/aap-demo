@@ -339,7 +339,7 @@ def offer_macos_trust(ctx: AppContext) -> None:
             if result.ok and system_trusts(ctx, cert):
                 ctx.console.success("Ingress CA trusted in the macOS System Keychain")
                 return
-    except (AapDemoError, OSError, ValueError, KeyboardInterrupt):
+    except (AapDemoError, OSError, ValueError):
         pass
     ctx.console.warn("Could not confirm Keychain trust. Retry with aap-demo trust-ca.")
 
