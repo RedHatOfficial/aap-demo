@@ -104,3 +104,21 @@ driving migration. Writing the policy down is the deliverable.
 - [ADR-040](040-addon-framework-and-bash-fallback.md) — the bash fallback this policy narrows
 - [ADR-046](046-native-v2-addon-migrations.md) — the porting series this policy prioritizes
 - [The older-command guide](../guides/older-command.md) — updated by this decision
+
+## Addendum (2026-12-21): frozen scripts gain no new native callers
+
+The AMCE playbook track (`addons/apme-eap`) used to bridge into the frozen v1
+`setup-pah` addon: its `apme_pah_integration` role executed
+`setup-pah/deploy.sh` (and through it `includes/galaxy-auth.sh`) to configure
+the rh-certified / rh-validated Pulp remotes on AAP. That made a natively
+executed track depend on a frozen bash script — the drift this freeze policy
+exists to prevent.
+
+Decision recorded with [#566](https://github.com/RedHatOfficial/aap-demo/issues/566):
+the AMCE track keeps Ansible as its execution engine (the native Python ADR
+scopes out playbook internals), but the bridge is gone — the role now
+configures the remotes with native `kubernetes.core` and `ansible.builtin.uri`
+tasks. Frozen v1 addons stay frozen and available through the v1 command;
+native tracks must not invoke their scripts. When a native track needs a
+capability that only exists in a frozen addon, port the capability natively
+(as done here) rather than calling the script.

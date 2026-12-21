@@ -49,14 +49,14 @@ chart-provided init container.
 The addon **automatically discovers** your aap-demo environment (KUBECONFIG, cluster domain,
 AAP credentials). No manual setup needed!
 
-### Automation Hub (setup-pah)
+### Automation Hub
 
 For certified collection access and the repositories **catalog** view, configure hub credentials
-**before** or **alongside** apme-eap deploy:
+**before** or **alongside** the AMCE deploy:
 
 ```bash
 # console.redhat.com offline token → ~/.aap-demo/galaxy-token
-aap-demo enable setup-pah
+echo "YOUR_OFFLINE_TOKEN" > ~/.aap-demo/galaxy-token && chmod 600 ~/.aap-demo/galaxy-token
 
 # optional external PAH → ~/.aap-demo/pah-config.yml
 aap-demo enable amce
@@ -64,7 +64,7 @@ aap-demo enable amce
 
 When credential files exist, amce automatically:
 
-- Runs `setup-pah` to configure rh-certified / validated remotes on AAP
+- Configures the rh-certified / validated remotes on AAP natively (no `setup-pah` involved)
 - Enables portal `pahCollections` catalog sync
 - Seeds APME `/settings/galaxy-servers` with AAP Automation Hub (`{AAP}/api/galaxy/`) + community Galaxy
 - Writes literal AAP URLs into portal app-config (fixes `/undefined` navigation from unset `${AAP_HOST_URL}`)
@@ -110,7 +110,7 @@ This will:
    guidance when one is missing instead of auto-installing it
 2. Create venv with full Ansible + collections (if not exists)
 3. Auto-discover your aap-demo environment (KUBECONFIG, cluster domain, AAP route/credentials)
-4. Run **setup-pah** when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists (configures AAP hub remotes)
+4. Configure the AAP hub remotes **natively** when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists
 5. Generate the per-run playbook vars from `~/.aap-demo/apme-eap/vars.yml` and the discovered environment
 6. Validate the selected portal image, or build it locally with the verified APME plugins, and run the portal Helm chart
 7. Seed AMCE galaxy servers from AAP (+ external PAH when configured) and enable PAH catalog sync
@@ -163,7 +163,7 @@ rm -rf ~/.aap-demo/apme-eap-venv
 The addon uses these roles from the official APME welcome pack:
 
 1. **openshift_apme_setup** - Creates namespace and scaffolder ConfigMap
-2. **apme_pah_integration** - setup-pah remotes, PAH catalog sync flags, APME galaxy seeding
+2. **apme_pah_integration** - native PAH remotes, PAH catalog sync flags, APME galaxy seeding
 3. **aap_apme_prerequisites** - Creates AAP OAuth app, generates API token
 4. **apme_image_build** - Resolves the verified upstream plugin artifact and bakes all six
    plugins into the portal container image
@@ -193,7 +193,7 @@ ansible-playbook playbooks/deploy_apme_portal.yml
     ↓
 Roles execute in sequence:
   1. openshift_apme_setup
-  2. apme_pah_integration (setup-pah + galaxy facts)
+  2. apme_pah_integration (native PAH remotes + galaxy facts)
   3. aap_apme_prerequisites
   4. apme_image_build (resolve artifact + bake portal image)
   5. apme_helm_values (`helm show values` + inject + overlay; substitutions on overlay only)
@@ -310,7 +310,8 @@ Edit `~/.aap-demo/apme-eap/vars.yml` to customize:
 - **apme_source_ref** - `latest`, a packaging workflow SHA, `run:<id>`, or `plugin:<full-sha>`; empty uses `latest`
 - **apme_source_artifact_name** - Optional exact GitHub Actions artifact name
 - **apme_pack_format** - Artifact format, `oci` or `npm` (default: `oci`)
-- **apme_pah_run_setup_pah** - Run `setup-pah` when `~/.aap-demo/galaxy-token` exists (default: `true`)
+- **apme_pah_run_setup_pah** - Configure the rh-certified/validated remotes when
+  `~/.aap-demo/galaxy-token` exists (default: `true`)
 - **apme_pah_seed_apme_galaxy_servers** - POST AAP/community galaxy servers to AMCE gateway (default: `true`)
 - **apme_pah_collections_enabled** - `auto` | `true` | `false` for portal PAH catalog sync (default: `auto`)
 - **portal_helm_chart_version** - Override RHDH chart version (default in `defaults.yml`: `2.2.10`)

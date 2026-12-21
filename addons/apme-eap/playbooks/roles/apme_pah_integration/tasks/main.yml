@@ -1,5 +1,5 @@
 ---
-# Detect setup-pah credentials, configure AAP hub remotes, set facts for Helm + APME seeding.
+# Detect Automation Hub credentials, configure AAP hub remotes natively, set facts for Helm + APME seeding.
 
 - name: Check for console.redhat.com galaxy offline token  # noqa: var-naming[no-role-prefix]
   ansible.builtin.stat:
@@ -38,35 +38,122 @@
   when: apme_pah_has_pah_config | bool
   no_log: true
 
-- name: Warn when setup-pah credentials are missing  # noqa: var-naming[no-role-prefix]
+- name: Warn when Automation Hub credentials are missing  # noqa: var-naming[no-role-prefix]
   ansible.builtin.debug:
     msg: >-
-      No ~/.aap-demo/galaxy-token or pah-config.yml found — skipping setup-pah.
-      Portal will still use AAP Automation Hub via ansible.rhaap; run
-      `aap-demo enable setup-pah` to sync rh-certified collections.
+      No ~/.aap-demo/galaxy-token or pah-config.yml found — skipping
+      Automation Hub remote configuration. Portal will still use AAP
+      Automation Hub via ansible.rhaap. Save a Red Hat Automation Hub
+      offline token to ~/.aap-demo/galaxy-token and re-run to configure
+      the rh-certified and rh-validated remotes.
   when: not (apme_pah_credentials_available | bool)
 
-- name: Configure AAP Private Automation Hub remotes (setup-pah)  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.command:
-    cmd: "{{ apme_pah_setup_script }}"
-  environment:
-    NAMESPACE: "{{ apme_pah_aap_namespace }}"
-    GALAXY_TOKEN_FILE: "{{ apme_pah_galaxy_token_file }}"
-    PAH_CONFIG_FILE: "{{ apme_pah_config_file }}"
-    KUBECONFIG: "{{ apme_oci_kubeconfig | default(lookup('env', 'KUBECONFIG'), true) }}"
-  register: apme_pah_setup_result
-  changed_when: apme_pah_setup_result.rc == 0
-  failed_when: apme_pah_setup_result.rc != 0
+# Native replacement for the retired setup-pah script bridge: the same Pulp
+# v3 calls (route + admin password, remote upsert, repository link, sync)
+# as includes/galaxy-auth.sh configure_pah_remotes, without the bash script.
+- name: Configure AAP Private Automation Hub remotes natively  # noqa: var-naming[no-role-prefix]
   when:
     - apme_pah_run_setup_pah | bool
     - apme_pah_has_galaxy_token | bool
+  block:
+    - name: Read the Automation Hub offline token  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.slurp:
+        src: "{{ apme_pah_galaxy_token_file }}"
+      register: apme_pah_galaxy_token_slurp
+      delegate_to: localhost
+      become: false
+      no_log: true
 
-- name: Display setup-pah result  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.debug:
-    msg: "{{ apme_pah_setup_result.stdout_lines | default([]) }}"
-  when:
-    - apme_pah_setup_result is defined
-    - apme_pah_setup_result is not skipped
+    - name: Set the Automation Hub offline token fact  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.set_fact:
+        apme_pah_galaxy_token: "{{ apme_pah_galaxy_token_slurp.content | b64decode | trim }}"
+      no_log: true
+
+    - name: Get the AAP route  # noqa: var-naming[no-role-prefix]
+      kubernetes.core.k8s_info:
+        api_version: route.openshift.io/v1
+        kind: Route
+        name: aap
+        namespace: "{{ apme_pah_aap_namespace }}"
+        api_key: "{{ openshift_token | default(omit) }}"
+        kubeconfig: "{{ apme_oci_kubeconfig | default(omit) }}"
+        host: "{{ openshift_api_url }}"
+        validate_certs: "{{ openshift_validate_certs | default(false) }}"
+      register: apme_pah_route_check
+
+    - name: Fail when the AAP route is missing  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.assert:
+        that:
+          - apme_pah_route_check.resources | default([]) | length > 0
+        fail_msg: >-
+          Route/aap not found in namespace {{ apme_pah_aap_namespace }}.
+          Automation Hub remote configuration needs a running AAP; deploy
+          AAP first.
+
+    - name: Get the AAP admin password  # noqa: var-naming[no-role-prefix]
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: aap-admin-password
+        namespace: "{{ apme_pah_aap_namespace }}"
+        api_key: "{{ openshift_token | default(omit) }}"
+        kubeconfig: "{{ apme_oci_kubeconfig | default(omit) }}"
+        host: "{{ openshift_api_url }}"
+        validate_certs: "{{ openshift_validate_certs | default(false) }}"
+      register: apme_pah_admin_secret
+      no_log: true
+
+    - name: Set the Pulp API connection facts  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.set_fact:
+        apme_pah_api_base: >-
+          https://{{ apme_pah_route_check.resources[0].spec.host }}/api/galaxy/pulp/api/v3
+        apme_pah_admin_password: >-
+          {{ apme_pah_admin_secret.resources[0].data.password | b64decode }}
+      no_log: true
+
+    - name: Configure console.redhat.com collection remotes  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.include_tasks: configure_remote.yml
+      loop:
+        - remote: rh-certified
+          url: https://console.redhat.com/api/automation-hub/content/published/
+          repository: rh-certified
+        - remote: rh-validated
+          url: https://console.redhat.com/api/automation-hub/content/validated/
+          repository: validated
+      loop_control:
+        label: "{{ item.remote }}"
+
+    - name: Configure the external PAH remote  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.uri:
+        url: "{{ apme_pah_api_base }}/remotes/ansible/collection/"
+        method: POST
+        user: admin
+        password: "{{ apme_pah_admin_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          name: external-pah
+          url: "{{ apme_pah_external_url | default('') }}"
+          token: "{{ apme_pah_external_token | default('') }}"
+          tls_validation: true
+        validate_certs: "{{ openshift_validate_certs | default(false) }}"
+        status_code: [201]
+      register: apme_pah_external_remote_result
+      failed_when: false
+      no_log: true
+      when:
+        - apme_pah_external_url | default('') | length > 0
+        - apme_pah_external_token | default('') | length > 0
+
+    - name: Warn when the external PAH remote was not created  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.debug:
+        msg: >-
+          external-pah remote not created (may already exist or invalid
+          config): HTTP
+          {{ apme_pah_external_remote_result.status | default('unreachable') }}
+      when:
+        - apme_pah_external_remote_result is not skipped
+        - (apme_pah_external_remote_result.status | default(0)) != 201
 
 - name: Resolve PAH catalog sync enablement  # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
@@ -82,6 +169,6 @@
 - name: Display PAH integration summary  # noqa: var-naming[no-role-prefix]
   ansible.builtin.debug:
     msg:
-      - "setup-pah credentials: {{ 'yes' if apme_pah_credentials_available else 'no' }}"
+      - "Automation Hub credentials: {{ 'yes' if apme_pah_credentials_available else 'no' }}"
       - "PAH catalog sync (pahCollections): {{ apme_pah_collections_sync_enabled }}"
       - "APME galaxy-server seeding: {{ apme_pah_seed_apme_galaxy_servers }}"

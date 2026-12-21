@@ -1,5 +1,5 @@
 ---
-# Seed APME /api/v1/settings/galaxy-servers from AAP + optional setup-pah external PAH.
+# Seed APME /api/v1/settings/galaxy-servers from AAP + optional external PAH config.
 # Chart 0.1.8 co-locates the gateway as a sidecar in the engine pod.
 
 - name: Skip APME galaxy-server seeding when disabled  # noqa: var-naming[no-role-prefix]

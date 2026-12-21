@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `amce`: the deployment playbooks no longer shell out to the frozen v1 `setup-pah` script. The
+  `apme_pah_integration` role configures the rh-certified / rh-validated Pulp remotes, links the
+  AAP repositories, and starts the syncs with native Ansible tasks. Automation Hub credentials
+  (`~/.aap-demo/galaxy-token`, `pah-config.yml`) keep the same meaning and `apme_pah_run_setup_pah`
+  is unchanged. From #566.
 - PowerShell shell completion keeps skipping empty choices when newer argcomplete releases reshape
   the completion-file reader. The empty-line filter now matches argcomplete's `Get-Content` reader
   by the completion-file variable instead of the whole line, so upstream template changes
