@@ -6,6 +6,7 @@ import pytest
 
 from aap_demo.addons import get, names
 from aap_demo.addons.eda_playground import (
+    Gateway,
     OAuthState,
     render_anchored_namespace,
     render_deployment,
@@ -103,7 +104,31 @@ def test_enable_ownership_resolution() -> None:
     assert resolve_ownership_enable("", [], "EDA Playground") == ("", None)
 
     dupes = [{"id": 7, "name": "EDA Playground"}, {"id": 8, "name": "EDA Playground"}]
-    assert resolve_ownership_enable("", dupes, "EDA Playground")[1]
+    mismatch = resolve_ownership_enable("8", apps, "EDA Playground")[1]
+    duplicates = resolve_ownership_enable("", dupes, "EDA Playground")[1]
+    assert mismatch is not None and "restore matching state" in mismatch
+    assert duplicates is not None and "restore matching saved credentials" in duplicates
+
+
+def test_update_redirect_patches_the_live_callback() -> None:
+    gateway = Gateway("https://aap.example.com/api/gateway/v1", "password", insecure=True)
+    seen: dict = {}
+
+    def fake_json(method, path, payload=None, timeout=30):
+        del timeout
+        seen["method"] = method
+        seen["path"] = path
+        seen["payload"] = payload
+        return {}
+
+    gateway._json = fake_json  # type: ignore[method-assign]
+    gateway.update_redirect("7", "https://eda.example.com/auth/callback")
+
+    assert seen == {
+        "method": "PATCH",
+        "path": "/applications/7/",
+        "payload": {"redirect_uris": "https://eda.example.com/auth/callback"},
+    }
 
 
 def test_delete_ownership_resolution() -> None:

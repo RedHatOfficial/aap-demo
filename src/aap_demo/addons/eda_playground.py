@@ -97,7 +97,7 @@ def resolve_ownership_enable(
     if saved_id and matches:
         return (
             "",
-            "OAuth application ownership mismatch or duplicate ID; restore"
+            "OAuth application ownership mismatch or duplicate ID; restore "
             "matching state or resolve duplicates before retrying",
         )
     if len(matches) == 1:
@@ -108,7 +108,7 @@ def resolve_ownership_enable(
     if len(matches) > 1:
         return (
             "",
-            "multiple OAuth applications have the configured name; restore"
+            "multiple OAuth applications have the configured name; restore "
             "matching saved credentials or resolve duplicates before retrying",
         )
     return "", None
@@ -255,7 +255,7 @@ class OAuthState:
                     (prepared / f"{entry}.absent").touch()
             if self.transaction.exists():
                 raise AddonError(
-                    "could not save OAuth state; check local state permissions and retry"
+                    "could not save OAuth state; check local state permissions and retry "
                     "deployment or delete"
                 )
             os.replace(prepared, self.transaction)
@@ -270,7 +270,7 @@ class OAuthState:
             self.recover()
         except AddonError:
             raise AddonError(
-                "OAuth state recovery incomplete or conflicting; check local state"
+                "OAuth state recovery incomplete or conflicting; check local state "
                 "permissions and retry"
             ) from None
         saved_id = ""
@@ -457,6 +457,16 @@ class Gateway:
             raise AddonError("Gateway OAuth credentials incomplete")
         return created
 
+    def update_redirect(self, app_id: str, redirect: str) -> None:
+        """Point the Gateway app at the live route, as deploy.sh does after rollout."""
+        try:
+            self._json("PATCH", f"/applications/{app_id}/", {"redirect_uris": redirect})
+        except AddonError:
+            raise AddonError(
+                "OAuth redirect update failed; retry deployment after checking "
+                "the Gateway application"
+            ) from None
+
     def delete_application(self, app_id: str) -> None:
         status, _ = self.request("DELETE", f"{self._base}/applications/{app_id}/")
         if status != 404 and not 200 <= status < 300:
@@ -618,7 +628,7 @@ class EdaPlaygroundAddon:
             domain = result.stdout.strip()
             if not domain:
                 raise AddonError(
-                    "ingress discovery returned no domain; check cluster configuration"
+                    "ingress discovery returned no domain; check cluster configuration "
                     "and retry deployment"
                 )
             return False, domain
@@ -674,7 +684,7 @@ class EdaPlaygroundAddon:
             or cluster_domain == aap_route
         ):
             raise AddonError(
-                "ingress domain is invalid; check cluster configuration and domain"
+                "ingress domain is invalid; check cluster configuration and domain "
                 "override, then retry deployment"
             )
         route_host = f"{DEFAULT_NAMESPACE}.{cluster_domain}"
@@ -844,13 +854,16 @@ class EdaPlaygroundAddon:
         )
         if not rollout.ok:
             raise AddonError(
-                f"EDA Playground rollout did not complete; inspect"
+                f"EDA Playground rollout did not complete; inspect "
                 f"deployment/{DEFAULT_NAMESPACE} in {namespace} and retry deployment"
             )
         live_host = kubectl_output(
             ctx, "get", "route", DEFAULT_NAMESPACE, "-n", namespace, "-o", "jsonpath={.spec.host}"
         )
-        ctx.console.out(f"EDA Playground is available at https://{live_host or route_host}")
+        if not live_host:
+            raise AddonError("EDA Playground Route unavailable")
+        gateway.update_redirect(owned_id, f"https://{live_host}/auth/callback")
+        ctx.console.out(f"EDA Playground is available at https://{live_host}")
         return 0
 
     # -- disable ----------------------------------------------------------------
