@@ -231,8 +231,13 @@ aap-demo disable eda-playground
 of the new command and needs only `kubectl`, so it does not need Bash ([ADR-045](../adr/045-ao-on-python-command.md)).
 AO is not in the OpenShift 5 catalog yet, so it needs the default OpenShift 4 cluster.
 
-An AO that the older command installed is adopted as it is, with its database and admin password. If its
-database is still in CloudNativePG, AO keeps running on it; moving it to the new PostgreSQL needs
+For AO 2026.8 and later, use the Python CLI **2.0.0rc5 or later** on macOS and Linux.
+Run `aap-demo version` to check. If it reports 1.x,
+[switch from Bash to Python](install.md#if-an-older-aap-demo-is-already-on-this-computer).
+Both commands accept `aap-demo enable ao`, but Bash creates only three of the four databases.
+
+The new command keeps an existing AO installation, including its database and admin password. If its
+database is still in CloudNativePG, AO keeps running on it. Moving it to the new PostgreSQL needs
 `aap-demo enable ao --force`, which deletes AO's data.
 
 ```bash
@@ -243,10 +248,17 @@ aap-demo enable ao
 AO needs the `mcp-server` add-on, the MCP server for AAP, and `enable ao` installs it first when it is
 missing.
 
-If a fresh install stopped because the operator could not find
-`automation-orchestrator-execution-plane-database`, update aap-demo and run `aap-demo enable ao`
-again. The installer creates the missing `execution_plane` database and Secret with the existing
-PostgreSQL credentials. Leave off `--force` to keep your data.
+If a fresh install stalled with `SecretNotFound` for
+`automation-orchestrator-execution-plane-database`, retry with the version above.
+If pipx installed an earlier v2 release, run `pipx upgrade aap-demo` first.
+
+```bash
+aap-demo enable ao
+```
+
+The installer creates the missing `execution_plane` database and Secret using the existing
+PostgreSQL credentials. **Leave off `--force`** to keep your data. If AO is already running
+successfully, you can skip this retry.
 
 AO links its workflows to the product demos' job templates when it installs. When no product demos are
 enabled, `enable ao` says so and carries on. Enable them and run `aap-demo enable ao` again to link them later.
@@ -311,11 +323,14 @@ that address with `/v1`, or use `external`.
 
 Earlier releases ran Ollama in the cluster. `aap-demo disable ollama` removes that install.
 
-To reinstall AO, run `aap-demo enable ao --force`. To remove it:
+A forced reinstall with `aap-demo enable ao --force` deletes AO data.
+Both removal commands below delete the AO namespace and its PostgreSQL claim.
+Back up any data you need before choosing one. Keeping the admin password
+does not guarantee database recovery.
 
 ```bash
 aap-demo disable ao
-AO_PURGE_DATA=1 aap-demo disable ao   # also remove its database and saved admin password
+AO_PURGE_DATA=1 aap-demo disable ao   # explicitly reset storage and forget the v2 admin password
 ```
 
 `disable ao` leaves `mcp-server` installed. Disable it by name.
