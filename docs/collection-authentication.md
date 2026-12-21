@@ -28,7 +28,10 @@ Red Hat Automation Hub offline tokens allow CLI access to certified collections.
    aap-demo config secrets set galaxy-token
    ```
 
-   An existing install may still have the token in `~/.aap-demo/galaxy-token`. Migration imports that file into the credential store. Do not create that file for a new install. `GALAXY_TOKEN_FILE` can point at a token file when you need one.
+   An existing install may still have the token in `~/.aap-demo/galaxy-token`.
+   Migration imports that file into the credential store.
+   Do not create that file for a new install.
+   `GALAXY_TOKEN_FILE` can point at a token file when you need one.
 
 ### Token Scope
 
@@ -267,7 +270,10 @@ SKIP_COLLECTIONS=true aap-demo deploy
 
 ## Security Considerations
 
-**Token storage**: Store the Galaxy token with `aap-demo config secrets set galaxy-token`. That uses the OS credential store. An existing install may still have `~/.aap-demo/galaxy-token`; migration imports it and leaves the file in place.
+**Token storage**: Store the Galaxy token with `aap-demo config secrets set galaxy-token`.
+That uses the OS credential store.
+An existing install may still have `~/.aap-demo/galaxy-token`.
+Migration imports it and leaves the file in place.
 
 **Token rotation**: Offline tokens don't expire automatically, but should be rotated periodically:
 
