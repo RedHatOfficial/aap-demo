@@ -109,12 +109,12 @@ Justification text below is written to paste directly into the form's
 | warnings_fixed | **Met** | CI lint jobs are required checks; violations block merge. Pre-commit hooks fix/flag locally. |
 | warnings_strict | **Met** (SUGGESTED, partial) | ruff selects E,F,I,UP,B with line-length 100; mypy with warn_unused_ignores. Could be stricter (e.g., ruff `S` security rules) — optional. |
 
-### Secure knowledge (needs Chad's attestation)
+### Secure knowledge (needs lead developers' attestation)
 
 | ID | Answer | Justification / evidence |
 | --- | --- | --- |
-| know_secure_design | **Met — DRAFT, needs attestation** | Draft: "Primary maintainer (Chad Ferman, @chadmf) and co-maintainers design secure software: least-privilege CI (read-only top-level `permissions:` in every workflow), `persist-credentials: false` enforced by test, SHA-pinned actions, secret scanning with detect-secrets baseline, threat-aware add-on wiring (SSRF allow-lists, hostAliases, route CA trust documented in ADR-017/023)." **Chad must confirm this is accurate and acceptable to state.** |
-| know_common_errors | **Met — DRAFT, needs attestation** | Draft: "Maintainers know common error classes for deployment tooling and mitigate each: command injection (shellcheck, explicit quoting, no eval of user input), secret leakage (detect-secrets + .secrets.baseline, OS keyring instead of files), path traversal (explicit tar extraction filter, #475), SSRF/allow-list bypass (AO SSRF allow-list + hostAliases, ADR-017/023), token persistence (persist-credentials: false enforced in CI, #419/#529)." **Confirm.** |
+| know_secure_design | **Met — DRAFT, needs attestation** | Draft: "Lead developers (Chad Ferman, @chadmf, and Adam Knochowski, @aknochow) design secure software: least-privilege CI (read-only top-level `permissions:` in every workflow), `persist-credentials: false` enforced by test, SHA-pinned actions, secret scanning with detect-secrets baseline, threat-aware add-on wiring (SSRF allow-lists, hostAliases, route CA trust documented in ADR-017/023)." **@chadmf and @aknochow must confirm this is accurate and acceptable to state.** |
+| know_common_errors | **Met — DRAFT, needs attestation** | Draft: "Lead developers (Chad Ferman, @chadmf, and Adam Knochowski, @aknochow) know common error classes for deployment tooling and mitigate each: command injection (shellcheck, explicit quoting, no eval of user input), secret leakage (detect-secrets + .secrets.baseline, OS keyring instead of files), path traversal (explicit tar extraction filter, #475), SSRF/allow-list bypass (AO SSRF allow-list + hostAliases, ADR-017/023), token persistence (persist-credentials: false enforced in CI, #419/#529)." **@chadmf and @aknochow to confirm.** |
 
 ### Cryptography (mostly N/A — the tool does not implement crypto)
 
@@ -313,8 +313,8 @@ grows external (unassociated) contributors and per-file licensing is adopted.
 ## 5. Open questions for you before submitting
 
 1. **know_secure_design / know_common_errors** — confirm (or edit) the drafted
-   attestations in §2. These name you as the primary developer; the form requires
-   a real statement.
+   attestations in §2. These name @chadmf and @aknochow as the lead
+   developers; the form requires a real statement from each.
 2. **vulnerability_report_response** — have any vulnerability reports been received
    in the last 6 months? If not, answer N/A instead of Met.
 3. **vulnerability_report_credit (Silver)** — any vulnerability reports resolved in
