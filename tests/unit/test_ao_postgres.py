@@ -384,3 +384,45 @@ def test_postgres_runs_as_uid_26_under_nonroot() -> None:
     container = pod["containers"][0]["securityContext"]
     assert container["allowPrivilegeEscalation"] is False
     assert container["capabilities"]["drop"] == ["ALL"]
+
+
+def test_adoption_repairs_only_missing_connections(app_ctx, monkeypatch) -> None:
+    missing = "automation-orchestrator-execution-plane-database"
+    present = set(postgres.DATABASE_SECRETS) - {missing}
+    databases = {"orchestrator", "temporal", "temporal_visibility"}
+    monkeypatch.setattr(postgres, "apply_manifest", lambda *_: None)
+    monkeypatch.setattr(postgres, "wait_ready", lambda _: None)
+    monkeypatch.setattr(postgres, "sync_ca", lambda _: False)
+    monkeypatch.setattr(postgres, "database_exists", lambda _, name: name in databases)
+
+    def lookup(args):
+        if "--ignore-not-found" in args:
+            return _ok(args[3] if args[3] in present else "")
+        return _ok(base64.b64encode(b"retained").decode())
+
+    def create(args):
+        assert args[-1] == 'CREATE DATABASE "execution_plane" OWNER orchestrator'
+        databases.add("execution_plane")
+        return _ok()
+
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("kubectl get statefulset")
+        .register("kubectl get secret", lookup)
+        .register("kubectl exec", create)
+        .ok("kubectl create -f -")
+    )
+    postgres.reconcile(app_ctx, "aap-operator")
+    present.add(missing)
+    postgres.reconcile(app_ctx, "aap-operator")
+    created = [json.loads(call.input) for call in app_ctx.runner.calls if call.input]
+    assert [item["metadata"]["name"] for item in created] == [missing]
+    assert created[0]["stringData"]["password"] == "retained"
+    assert databases == set(postgres.DATABASES)
+
+
+def test_adoption_never_generates_a_replacement_role_password(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().ok("kubectl get secret", "")
+    with pytest.raises(AddonError, match="original PostgreSQL password"):
+        postgres._repair_connections(app_ctx)
+    assert not app_ctx.runner.called("kubectl create")
