@@ -169,13 +169,26 @@ pipx upgrade aap-demo
 
 ## If an older aap-demo is already on this computer
 
-The older installer puts a bash script on your `PATH` at `~/.local/bin/aap-demo`. pipx wants that same spot.
-Move the old command out of the way first:
+On macOS or Linux, check which command your shell runs. Pulling the latest checkout
+does not switch the Bash command to Python.
 
 ```bash
-mv ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
+type -a aap-demo
+aap-demo version
+```
+
+If the active command is Bash v1 at `~/.local/bin/aap-demo`, rename it before installing
+v2 with [pipx](https://pipx.pypa.io/). If you use a shell alias or a different path,
+update that alias or path instead of moving an unrelated file.
+
+```bash
+mv -i ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
 pipx install aap-demo
 ```
+
+Open a new terminal and check that `aap-demo version` reports v2. If you already have
+a running cluster, confirm that `aap-demo status` shows the expected environment before
+enabling add-ons. You do not need to recreate the cluster.
 
 Keep `aap-demo-v1` if you still need a feature the new command does not have.
 See [The older command](older-command.md).
