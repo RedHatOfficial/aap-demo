@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import re
 from pathlib import Path
 
 import pytest
@@ -33,8 +34,39 @@ def test_powershell_skips_empty_choices(monkeypatch) -> None:
     """``--cr`` has an empty choice. PowerShell drops every completion when one is empty."""
     monkeypatch.setattr(completion, "_launcher", lambda: None)
     script = completion._powershell_script()
-    assert completion._PS_READ_NON_EMPTY in script
-    assert completion._PS_READ + " " not in script.replace(completion._PS_READ_NON_EMPTY, "")
+    # The filter must survive argcomplete template changes: every reader of
+    # the completion file has to skip empty lines before ForEach-Object sees
+    # them. A template that stops reading the file at all fails loudly here.
+    readers = re.findall(r"\$completion_file\s*\|([^\n]*)", script)
+    assert readers, "the PowerShell script no longer reads the completion file"
+    for rest in readers:
+        assert rest.strip().startswith("Where-Object { $_ } | ForEach-Object"), rest
+
+
+@pytest.mark.parametrize("reader", ["Get-Content", "Get-Content -Encoding UTF8"])
+def test_powershell_preserves_reader_options(monkeypatch, reader: str) -> None:
+    monkeypatch.setattr(completion, "_launcher", lambda: None)
+    source = f"{reader} $completion_file | ForEach-Object {{ $_ }}"
+    monkeypatch.setattr(completion, "_argcomplete", lambda shell: source)
+    script = completion._powershell_script()
+    assert f"{reader} $completion_file | Where-Object {{ $_ }} | ForEach-Object" in script
+
+
+def test_powershell_filters_multiple_readers_once(monkeypatch) -> None:
+    monkeypatch.setattr(completion, "_launcher", lambda: None)
+    filtered = "Where-Object { $_ } | ForEach-Object { $_ }"
+    existing = f"Get-Content -Encoding UTF8 $completion_file | {filtered}"
+    source = (
+        "Get-Content $completion_file|\n    ForEach-Object { $_ }\n"
+        f"{existing}\n"
+        "Get-Content $completion_file | ForEach-Object { $_ }"
+    )
+    monkeypatch.setattr(completion, "_argcomplete", lambda shell: source)
+    assert completion._powershell_script() == (
+        f"Get-Content $completion_file|\n    {filtered}\n"
+        f"{existing}\n"
+        f"Get-Content $completion_file | {filtered}\n"
+    )
 
 
 @pytest.mark.parametrize("reader", ["Get-Content", "Get-Content -Encoding UTF8"])
