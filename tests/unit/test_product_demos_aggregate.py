@@ -230,7 +230,7 @@ def nested_ao(app_ctx, monkeypatch):
     runner.ok("kubectl cluster-info").ok("kubectl get route aap", "aap.apps.example.test")
     runner.ok("kubectl get ingresses.config/cluster").ok("kubectl apply")
     runner.ok("kubectl get deployment aap-mcp-server").ok("kubectl rollout status")
-    runner.ok("kubectl get routes", "ao.example.test")
+    runner.ok("kubectl get route automation-orchestrator", "ao.example.test")
     runner.ok("kubectl get secret aap-admin-password", "cHc=")
     runner.fail("curl")
 
