@@ -92,7 +92,7 @@ def _conditions(ctx: AppContext) -> Dict[str, Tuple[str, str]]:
 
 
 def route_host(ctx: AppContext) -> str:
-    return kubectl.jsonpath(ctx.runner, "routes", "-n", NAMESPACE, path="{.items[0].spec.host}")
+    return kubectl.jsonpath(ctx.runner, "route", NAME, "-n", NAMESPACE, path="{.spec.host}")
 
 
 def _pods(ctx: AppContext) -> List[Tuple[str, str]]:

@@ -517,3 +517,15 @@ def test_an_unreadable_caller_is_not_treated_as_configured(app_ctx) -> None:
     wiring.network_access(app_ctx, routes, "aap-operator", sleep=lambda _s: None)
     assert app_ctx.runner.called("kubectl patch deployment automation-orchestrator-backend")
     assert "allow-list on automation-orchestrator-worker" in app_ctx.console.stderr
+
+
+@pytest.mark.parametrize("host", ["ao.example", ""])
+def test_ao_route_is_selected_by_name(app_ctx, host) -> None:
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("kubectl get route automation-orchestrator -n automation-orchestrator", host)
+        .ok("kubectl get routes", "other.example")
+        .ok("kubectl get route -n", "other.example")
+    )
+    assert instance.route_host(app_ctx) == host
+    assert app_ctx.runner.called("kubectl get route automation-orchestrator")
