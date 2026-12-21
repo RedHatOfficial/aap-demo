@@ -587,6 +587,9 @@ _help_print_addons() {
       printf '  %s\n' "$addon"
     fi
   done
+  # apme-eap is out of the v1 catalog (renamed to amce, Python CLI only), but
+  # keep the rename discoverable from v1 help instead of dropping the name.
+  printf '  %-24s %s\n' "apme-eap" "renamed to amce; use the Python CLI: aap-demo enable amce"
 }
 
 show_welcome() {
