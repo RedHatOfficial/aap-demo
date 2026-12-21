@@ -57,7 +57,12 @@ def _no_host_tools(monkeypatch: pytest.MonkeyPatch, _stub_dir: Path) -> None:
 
 
 def _find_bash() -> str:
-    """Find usable Bash while skipping the Windows System32 WSL launcher."""
+    """Find usable Bash while skipping the Windows System32 WSL launcher.
+
+    Holdout (tracked in #567): this fixture exists only for the v1-bash AO
+    fleet-provision tests. Delete it together with find_bash() in
+    platform_tools.py once those tests are ported natively (#443, #559).
+    """
     from aap_demo.core.platform_tools import find_bash
 
     return find_bash() or ""
@@ -65,7 +70,10 @@ def _find_bash() -> str:
 
 @pytest.fixture
 def bash() -> str:
-    """A bash to run shell scripts under test, or skip when the machine has none."""
+    """A bash to run shell scripts under test, or skip when the machine has none.
+
+    Holdout (tracked in #567): see _find_bash above; remove with the fixture.
+    """
     found = _find_bash()
     if not found:
         pytest.skip("no bash on this machine (on Windows, install Git for Windows)")

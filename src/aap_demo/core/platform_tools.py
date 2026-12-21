@@ -13,7 +13,13 @@ def find_bash(
     *,
     windows: Optional[bool] = None,
 ) -> Optional[str]:
-    """Find Git Bash on Windows without selecting the WSL System32 launcher."""
+    """Find Git Bash on Windows without selecting the WSL System32 launcher.
+
+    Holdout (tracked in #567): the v1-bash AO fleet-provision flow still
+    needs Bash, via the tests/unit/conftest.py bash fixture. Delete this
+    helper together with that fixture once the remaining v1-bash tests are
+    ported natively (#443, #559, and the AO v1 test track).
+    """
     is_windows = os.name == "nt" if windows is None else windows
     if not is_windows:
         return which("bash")
@@ -51,20 +57,3 @@ def find_bash(
         if path.is_file():
             return str(path.resolve())
     return None
-
-
-def find_bash_tool(
-    name: str,
-    which: Callable[[str], Optional[str]] = shutil.which,
-    *,
-    windows: Optional[bool] = None,
-) -> Optional[str]:
-    """Find a Git-for-Windows utility shipped beside the selected Bash."""
-    is_windows = os.name == "nt" if windows is None else windows
-    if not is_windows or Path(name).name != name:
-        return None
-    bash = find_bash(which, windows=True)
-    if not bash:
-        return None
-    candidate = Path(bash).resolve().parent.parent / "usr" / "bin" / f"{name}.exe"
-    return str(candidate.resolve()) if candidate.is_file() else None
