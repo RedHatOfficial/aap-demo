@@ -22,7 +22,6 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.core.output import is_structured, render
 
-
 _CHECK = "Check cluster access"
 _APPLY = "Apply the MCP Server resource"
 _WAIT = "Wait for the operator to create the MCP Deployment"
