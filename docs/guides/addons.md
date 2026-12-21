@@ -316,11 +316,14 @@ that address with `/v1`, or use `external`.
 
 Earlier releases ran Ollama in the cluster. `aap-demo disable ollama` removes that install.
 
-To reinstall AO, run `aap-demo enable ao --force`. To remove it:
+A forced reinstall with `aap-demo enable ao --force` deletes AO data.
+Both removal commands below delete the AO namespace and its PostgreSQL claim.
+Back up any data you need before choosing one. Keeping the admin password
+does not guarantee database recovery.
 
 ```bash
 aap-demo disable ao
-AO_PURGE_DATA=1 aap-demo disable ao   # also remove its database and saved admin password
+AO_PURGE_DATA=1 aap-demo disable ao   # explicitly reset storage and forget the v2 admin password
 ```
 
 `disable ao` leaves `mcp-server` installed. Disable it by name.
