@@ -941,7 +941,9 @@ def test_disable_preserves_a_replacement_namespace(app_ctx):
     assert not app_ctx.runner.called(["kubectl", "delete"])
 
 
-def test_legacy_vars_cannot_redirect_deployment(app_ctx):
+def test_legacy_vars_file_is_ignored(app_ctx):
+    # The ADR-059 upgrade fallback is gone (#568): a stale pre-rebrand vars
+    # file is no longer read, so it cannot contribute values to the run.
     app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
     (app_ctx.paths.legacy_dir / "apme-eap-vars.yml").write_text(
         "openshift_project_name: someone-else\ncustom: keep\n", encoding="utf-8"
@@ -949,7 +951,6 @@ def test_legacy_vars_cannot_redirect_deployment(app_ctx):
     run_vars = apme_eap._write_run_vars(app_ctx, {"openshift_project_name": "apme"})
     assert yaml.safe_load(run_vars.read_text(encoding="utf-8")) == {
         "openshift_project_name": "apme",
-        "custom": "keep",
     }
 
 

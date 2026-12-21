@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `amce`: the legacy `~/.aap-demo/apme-eap-vars.yml` fallback is removed; the ADR-059 upgrade
+  window is over. Upgrading from a pre-rebrand install? Copy the contents of the legacy vars
+  file into `~/.aap-demo/apme-eap/vars.yml` before the next `enable amce`. From #568.
 - PowerShell shell completion keeps skipping empty choices when newer argcomplete releases reshape
   the completion-file reader. The empty-line filter now matches argcomplete's `Get-Content` reader
   by the completion-file variable instead of the whole line, so upstream template changes

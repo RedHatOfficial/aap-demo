@@ -518,8 +518,6 @@ def _preloaded_image_auth_vars(
 def _load_user_vars(ctx: AppContext) -> Dict[str, Any]:
     path = _user_vars_path(ctx)
     if not path.exists():
-        path = ctx.paths.legacy_dir / "apme-eap-vars.yml"
-    if not path.exists():
         return {}
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
