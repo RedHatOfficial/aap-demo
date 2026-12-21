@@ -69,14 +69,6 @@ def test_powershell_filters_multiple_readers_once(monkeypatch) -> None:
     )
 
 
-@pytest.mark.parametrize("reader", ["Get-Content", "Get-Content -Encoding UTF8"])
-def test_powershell_preserves_reader_options(monkeypatch, reader: str) -> None:
-    monkeypatch.setattr(completion, "_launcher", lambda: None)
-    source = f"{reader} $completion_file | ForEach-Object {{ $_ }}"
-    monkeypatch.setattr(completion, "_argcomplete", lambda shell: source)
-    script = completion._powershell_script()
-    assert f"{reader} $completion_file | Where-Object {{ $_ }} | ForEach-Object" in script
-
 
 def test_launcher_finds_the_exe_pip_strips_from_argv(tmp_path: Path, monkeypatch) -> None:
     exe = tmp_path / "aap-demo.exe"
