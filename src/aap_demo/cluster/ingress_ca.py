@@ -485,7 +485,8 @@ def _thumbprint(pem: str) -> str:
 
 
 def _windows_add_command(path: Path) -> str:
-    return f'certutil.exe -user -addstore Root "{path}"'
+    """The System32 certutil the importer runs, not whichever certutil is first on PATH."""
+    return f'{WINDOWS_CERTUTIL} -user -addstore Root "{path}"'
 
 
 def _windows_trusts(ctx: AppContext, path: Path, _system: str) -> bool:

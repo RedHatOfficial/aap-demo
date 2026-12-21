@@ -625,7 +625,7 @@ def test_windows_never_opens_the_confirm_dialog_without_a_terminal(
 
     assert ingress_ca.install(app_ctx, system="Windows") is False
     assert store.ran("-user", "-addstore") == []
-    assert "certutil.exe -user -addstore Root" in app_ctx.console.stderr
+    assert f"{ingress_ca.WINDOWS_CERTUTIL} -user -addstore Root" in app_ctx.console.stderr
     assert "nss-tools" not in app_ctx.console.stderr
     assert "no known CA trust directory" not in app_ctx.console.stderr
 
