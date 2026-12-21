@@ -69,7 +69,6 @@ def test_powershell_filters_multiple_readers_once(monkeypatch) -> None:
     )
 
 
-
 def test_launcher_finds_the_exe_pip_strips_from_argv(tmp_path: Path, monkeypatch) -> None:
     exe = tmp_path / "aap-demo.exe"
     exe.write_bytes(b"")
