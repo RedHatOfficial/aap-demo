@@ -5,6 +5,18 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $module = Import-Module (Join-Path $repoRoot 'powershell/native/AapDemo.psm1') -Force -PassThru
 
+& $module {
+  foreach ($value in @('', '0', 'false', 'no', 'off', 'invalid')) {
+    if (Test-AapAoForce -Setting $value) { throw "Unexpected reset for FORCE=$value" }
+  }
+  foreach ($value in @('1', 'True', ' YES ', 'on')) {
+    if (-not (Test-AapAoForce -Setting $value)) { throw "Missing reset for FORCE=$value" }
+  }
+  if (-not (Test-AapAoForce -ScriptArgs @('--force') -Setting '0')) {
+    throw 'Explicit --force should take precedence'
+  }
+}
+
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("aap-ao-db-test-{0}" -f ([guid]::NewGuid().ToString('N')))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
