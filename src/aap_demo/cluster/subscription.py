@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import os
 import ssl
 import urllib.error
 import urllib.request
@@ -23,6 +24,20 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.paths import Paths, display_path
 
 MANIFEST_GLOB = "manifest*.zip"
+
+
+def _warn_if_manifest_is_shared(ctx: AppContext, manifest: Path, shown: str) -> None:
+    """Warn on a POSIX mode that is not owner-only.
+
+    CPython reports an ordinary Windows file as 0666. That bit is not an ACL,
+    and ``chmod`` is not a Windows command.
+    """
+    if os.name == "nt":
+        return
+    if manifest.stat().st_mode & 0o077:
+        ctx.console.warn(f"{shown} is readable by other users. Run: chmod 600 {shown}")
+
+
 MANIFEST_DOWNLOAD = "https://access.redhat.com/management/subscription_allocations"
 CONFIG_PATH = "/api/controller/v2/config/"
 REQUEST_TIMEOUT = 90
@@ -155,8 +170,7 @@ def ensure(
             return
 
         shown = display_path(manifest, home)
-        if manifest.stat().st_mode & 0o077:
-            ctx.console.warn(f"{shown} is readable by other users. Run: chmod 600 {shown}")
+        _warn_if_manifest_is_shared(ctx, manifest, shown)
         if not _agreed(ctx, manifest, shown, read):
             return
 
