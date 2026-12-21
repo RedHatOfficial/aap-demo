@@ -11,6 +11,7 @@ between the CI runners.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,7 @@ def test_legacy_dir_is_derived_from_home(tmp_path: Path) -> None:
     assert paths.legacy_dir == tmp_path / ".aap-demo"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows uses USERPROFILE when it is set")
 def test_userprofile_does_not_move_paths_off_windows(tmp_path: Path) -> None:
     other = tmp_path / "profile"
     paths = resolve_paths(env={"HOME": str(tmp_path), "USERPROFILE": str(other)})
