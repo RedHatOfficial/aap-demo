@@ -410,6 +410,23 @@ def test_local_hosts() -> None:
     assert not instance.is_local_host("aap.example.com")
 
 
+def test_wait_ready_reports_invalid_configuration(app_ctx) -> None:
+    conditions = [
+        {"type": "Ready", "status": "True"},
+        {"type": "ConfigurationValid", "status": "False", "reason": "SecretNotFound"},
+    ]
+    status = json.dumps({"status": {"conditions": conditions}})
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("kubectl get automationorchestrator", status)
+        .ok("kubectl get pods", "ao 1/1 Running\n" * 4)
+        .ok("kubectl get route", "ao.example")
+    )
+    with pytest.raises(AddonError) as error:
+        instance.wait_ready(app_ctx, timeout=0)
+    assert "ConfigurationValid=False (SecretNotFound)" in (error.value.hint or "")
+
+
 def test_wait_ready_times_out_with_the_degraded_reason(app_ctx) -> None:
     status = '{"status":{"conditions":[{"type":"Degraded","status":"True","reason":"DbDown"}]}}'
     app_ctx.runner = (
