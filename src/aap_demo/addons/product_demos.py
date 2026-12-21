@@ -40,7 +40,12 @@ def _enable_ao(ctx: AppContext, fleet_host: str) -> None:
     except Exception as exc:
         # AO credential errors can contain the API response in their message or hint.
         error = UsageError if isinstance(exc, UsageError) else AddonError
-    hint = "Check the AO configuration and run aap-demo enable product-demos again."
+    hint = (
+        "Check the AO configuration and LLM provider settings."
+        if error is UsageError
+        else "Check AO with kubectl get automationorchestrator,pods -n automation-orchestrator."
+    )
+    hint += " Run aap-demo enable ao for details, then retry aap-demo enable product-demos."
     if provider == "ollama":
         hint += " If Ollama has several models, set OLLAMA_MODEL=<model> before retrying."
     raise error(
