@@ -16,6 +16,7 @@ from aap_demo.addons.ao import admin, catalog, deps, instance, olm, postgres, wi
 from aap_demo.addons.ao.demos import run as demos
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
+from aap_demo.core.config import is_true
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.exec import kubectl
@@ -189,7 +190,7 @@ class AoAddon:
         del args
         aap_ns = ctx.namespace
         ctx.console.info("Removing Automation Orchestrator...")
-        if str(ctx.env.get("AO_PURGE_DATA") or "") not in ("", "0"):
+        if is_true(ctx.env.get("AO_PURGE_DATA")):
             ctx.console.info("Purging retained AO database and credentials...")
             admin.forget(ctx)
             kubectl.run(
