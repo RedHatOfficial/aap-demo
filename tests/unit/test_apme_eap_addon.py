@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+import getpass
 import hashlib
 import json
 import os
 import re
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 
 import pytest
@@ -158,6 +160,52 @@ def test_preloaded_image_auth_vars_quay_credentials(app_ctx) -> None:
     overrides = apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
     custom_pull_secret = "custom-pull-secret"  # pragma: allowlist secret
     assert overrides["apme_preloaded_image_pull_secret"] == custom_pull_secret
+
+
+def test_preloaded_image_auth_vars_default_readonly_username(app_ctx) -> None:
+    # v1 parity: without an explicit robot username, the shared read-only Quay
+    # robot is the default (v1 deploy.sh: QUAY_USERNAME:-...+devtools-read).
+    _env(app_ctx)
+    app_ctx.env.pop("APME_QUAY_USERNAME")
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+
+    apme_eap._preloaded_image_auth_vars(app_ctx, "quay.io/org/repo:latest", {})
+    payload = json.loads(
+        (app_ctx.paths.legacy_dir / "apme-eap-quay-auth.json").read_text(encoding="utf-8")
+    )
+    entry = payload["auths"]["quay.io"]
+    assert entry["username"] == "ansible-automation-platform-dev-preview+devtools-read"
+
+
+def test_getpass_secret_never_falls_back_to_visible_input(monkeypatch) -> None:
+    # v1 parity: the token prompt is hidden (read -s). getpass can otherwise
+    # fall back to reading with echo enabled; the warning-as-error guard must
+    # surface that instead of capturing a visible secret.
+    def warn_then_echo(prompt: str) -> str:
+        warnings.warn(
+            "Cannot control echo on the terminal.", getpass.GetPassWarning, stacklevel=2
+        )
+        return "visible-secret"
+
+    monkeypatch.setattr(apme_eap.getpass, "getpass", warn_then_echo)
+    with pytest.raises(getpass.GetPassWarning):
+        apme_eap._getpass_secret("Quay read-only token (hidden): ")
+
+    monkeypatch.setattr(apme_eap.getpass, "getpass", lambda prompt: "typed-token")
+    assert apme_eap._getpass_secret("Quay read-only token (hidden): ") == "typed-token"
+
+
+def test_load_user_vars_keeps_quoted_paths_with_spaces(app_ctx) -> None:
+    # V2 reads the vars file through the YAML parser, so quoted scalars with
+    # spaces survive verbatim (v1's text extraction needed special quoting).
+    path = apme_eap._user_vars_path(app_ctx)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        'apme_preloaded_image_auth_file: "/path with spaces/auth.json"\n', encoding="utf-8"
+    )
+    assert apme_eap._load_user_vars(app_ctx) == {
+        "apme_preloaded_image_auth_file": "/path with spaces/auth.json"
+    }
 
 
 def test_preloaded_image_auth_vars_missing_auth_file(app_ctx) -> None:
