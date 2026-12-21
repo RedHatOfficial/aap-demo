@@ -105,21 +105,24 @@ kubectl patch installplan <name> -n automation-orchestrator \
   --type merge -p '{"spec":{"approved":true}}'
 ```
 
-Disabling AO preserves its bootstrap admin password under `~/.aap-demo/ao/` so
-a retained PostgreSQL database remains accessible after re-enable. To explicitly
-remove both the AO database and saved credential instead, run:
+### Remove AO
 
-```bash
-aap-demo disable ao --purge-data
-```
+Both commands below delete the `automation-orchestrator` namespace, including
+its PostgreSQL claim. Back up any data you need first. Choose one command.
 
-Remove:
+To keep the bootstrap admin password in the Python state directory, run
 
 ```bash
 aap-demo disable ao
 ```
 
-This removes the `automation-orchestrator` namespace, its PostgreSQL, and AO OLM resources.
+To explicitly reset storage and remove the Python copy of the saved password, run
+
+```bash
+AO_PURGE_DATA=1 aap-demo disable ao
+```
+
+The older Bash command keeps its own password file.
 
 ### Auto-wiring (AAP + MCP)
 
