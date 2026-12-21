@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- PowerShell shell completion keeps skipping empty choices when newer argcomplete releases reshape
+  the completion-file reader. The empty-line filter now matches argcomplete's `Get-Content` reader
+  by the completion-file variable instead of the whole line, so upstream template changes
+  (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
+  From #599.
 - The package metadata and the docs now list the project's maintainers, the main reviewers of the
   project. They show on the PyPI project page and in
   [Maintainers](docs/reference/maintainers.md). From #540.
