@@ -16,7 +16,7 @@ import yaml
 
 from aap_demo.cli import ops
 from aap_demo.core.context import AppContext
-from aap_demo.core.errors import AapDemoError, ClusterUnreachableError
+from aap_demo.core.errors import AapDemoError, ClusterUnreachableError, UsageError
 from aap_demo.exec.runner import FakeRunner
 
 SAMPLE_KUBECONFIG = """\
@@ -320,6 +320,34 @@ def test_config_migrate_preserves_legacy_sources_when_requested(
 
     assert rc == 0
     assert app_ctx.paths.legacy_config_file.read_text() == "NAMESPACE=aap-operator\n"
+
+
+def test_config_migrate_force_dry_run_keeps_the_current_file(app_ctx: AppContext) -> None:
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.legacy_config_file.write_text("NAMESPACE=legacy-ns\n", encoding="utf-8")
+    app_ctx.paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.config_file.write_text("kept: true\n", encoding="utf-8")
+
+    rc = ops.config(
+        app_ctx,
+        argparse_namespace(config_action="migrate", force=True, dry_run=True),
+    )
+
+    assert rc == 0
+    assert app_ctx.paths.config_file.read_text(encoding="utf-8") == "kept: true\n"
+
+
+def test_config_migrate_force_refuses_when_the_legacy_file_is_gone(app_ctx: AppContext) -> None:
+    app_ctx.paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.config_file.write_text("kept: true\n", encoding="utf-8")
+
+    with pytest.raises(UsageError, match="replace config.yaml with defaults"):
+        ops.config(
+            app_ctx,
+            argparse_namespace(config_action="migrate", force=True, dry_run=False),
+        )
+
+    assert app_ctx.paths.config_file.read_text(encoding="utf-8") == "kept: true\n"
 
 
 def test_config_set_pull_secret_stores_the_path_the_user_gave(app_ctx: AppContext) -> None:

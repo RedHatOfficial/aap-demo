@@ -174,8 +174,9 @@ def plan(
     *,
     secrets_available: bool = True,
     preserve_legacy: bool = False,
+    replace: bool = False,
 ) -> Plan:
-    if paths.config_file.is_file():
+    if paths.config_file.is_file() and not replace:
         return Plan(reason="already-migrated")
 
     legacy_config = paths.legacy_config_file
