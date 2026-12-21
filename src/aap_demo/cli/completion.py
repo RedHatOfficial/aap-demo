@@ -59,8 +59,8 @@ def _argcomplete(shell: str) -> str:
 #: argcomplete's PowerShell reader, and the same reader skipping empty lines.
 #: An empty choice, such as ``--cr ''``, makes CompletionResult throw, and
 #: PowerShell then drops every completion and lists files instead.
-_PS_READ = "Get-Content $completion_file | ForEach-Object"
-_PS_READ_NON_EMPTY = "Get-Content $completion_file | Where-Object { $_ } | ForEach-Object"
+_PS_READ = "$completion_file | ForEach-Object"
+_PS_READ_NON_EMPTY = "$completion_file | Where-Object { $_ } | ForEach-Object"
 
 
 def _powershell_script() -> str:
