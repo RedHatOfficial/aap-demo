@@ -166,14 +166,27 @@ def test_bundled_microshift_version_prefers_the_microshift_line() -> None:
     assert infra_crc.bundled_microshift_version("no version here") is None
 
 
+def _silent_cluster() -> FakeRunner:
+    """A runner whose cluster reports no version, so ``crc status`` decides."""
+    return (
+        FakeRunner()
+        .fail("kubectl get configmap microshift-version")
+        .fail("kubectl get clusterversion")
+    )
+
+
 def test_verify_version_accepts_the_recommended_release(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"openshiftVersion": "4.22.5"}')
+    app_ctx.runner = _silent_cluster().ok(
+        "crc status -o json", stdout='{"openshiftVersion": "4.22.5"}'
+    )
     assert infra_crc.verify_version(app_ctx) is True
     assert app_ctx.console.stderr == ""
 
 
 def test_verify_version_warns_and_rejects_below_the_minimum(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"openshiftVersion": "4.21.0"}')
+    app_ctx.runner = _silent_cluster().ok(
+        "crc status -o json", stdout='{"openshiftVersion": "4.21.0"}'
+    )
     assert infra_crc.verify_version(app_ctx) is False
     assert "below the recommended version" in app_ctx.console.stderr
     assert "CRC version too old" in app_ctx.console.stderr
@@ -181,16 +194,39 @@ def test_verify_version_warns_and_rejects_below_the_minimum(app_ctx) -> None:
 
 def test_verify_version_warns_but_allows_an_explicit_lower_minimum(app_ctx) -> None:
     app_ctx.env = {"CRC_VERSION": "4.21"}
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"openshiftVersion": "4.21.9"}')
+    app_ctx.runner = _silent_cluster().ok(
+        "crc status -o json", stdout='{"openshiftVersion": "4.21.9"}'
+    )
     assert infra_crc.verify_version(app_ctx) is True
     assert "below the recommended version" in app_ctx.console.stderr
     assert "too old" not in app_ctx.console.stderr
 
 
 def test_verify_version_fails_when_crc_does_not_report_one(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().ok("crc status -o json", stdout='{"crcStatus": "Running"}')
+    app_ctx.runner = _silent_cluster().ok("crc status -o json", stdout='{"crcStatus": "Running"}')
     assert infra_crc.verify_version(app_ctx) is False
     assert "Could not detect CRC version" in app_ctx.console.stderr
+
+
+def test_verify_version_reads_the_connected_cluster_before_crc(app_ctx) -> None:
+    """A stopped or old local CRC does not decide for the cluster the kubeconfig names."""
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("kubectl get configmap microshift-version", stdout="4.22.24")
+        .ok("crc status -o json", stdout='{"openshiftVersion": "4.13.0"}')
+    )
+    assert infra_crc.verify_version(app_ctx) is True
+    assert app_ctx.console.stderr == ""
+
+
+def test_verify_version_reads_an_openshift_clusterversion(app_ctx) -> None:
+    app_ctx.runner = (
+        FakeRunner()
+        .fail("kubectl get configmap microshift-version")
+        .ok("kubectl get clusterversion", stdout="4.21.3")
+    )
+    assert infra_crc.verify_version(app_ctx) is False
+    assert "Installed: 4.21" in app_ctx.console.stderr
 
 
 def test_wait_until_stable_needs_consecutive_healthy_samples() -> None:

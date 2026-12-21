@@ -26,7 +26,7 @@ from aap_demo.core import waiting
 from aap_demo.core.context import AppContext
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
-from aap_demo.infra import crc as infra_crc
+from aap_demo.infra import cluster_version as cluster_version_mod
 from aap_demo.infra import ocp_version
 
 CATALOG_NAME = "redhat-operators"
@@ -80,21 +80,16 @@ print("CHANGED" if changed else "UNCHANGED")
 
 
 def resolve_ocp_version(ctx: AppContext) -> str:
-    """Ports ``resolve_aap_ocp_version`` — env, then ``crc status``, then the cluster.
+    """Ports ``resolve_aap_ocp_version`` — env, then the connected cluster, then ``crc status``.
 
-    With neither, the default profile's stable minor (ADR-041).
+    The cluster comes before CRC: the kubeconfig may point somewhere other than
+    the local OpenShift Local VM, whose version would pick the wrong catalog
+    index. With neither, the default profile's stable minor (ADR-041).
     """
     explicit = ctx.env.get("AAP_OCP_VERSION")
     if explicit:
         return explicit
-    crc_version = str(infra_crc.status_json(ctx.runner).get("openshiftVersion", "") or "")
-    match = _VERSION_RE.match(crc_version)
-    if match:
-        return match.group(1)
-    cluster_version = kubectl.jsonpath(
-        ctx.runner, "clusterversion", "version", path="{.status.desired.version}"
-    )
-    match = _VERSION_RE.match(cluster_version)
+    match = _VERSION_RE.match(cluster_version_mod.installed_version(ctx.runner))
     if match:
         return match.group(1)
     stable = ocp_version.parse(ocp_version.default_profile(ocp_version.load_profiles()).stable)

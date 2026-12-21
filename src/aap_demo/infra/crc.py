@@ -291,7 +291,9 @@ def verify_version(ctx: Any) -> bool:
     older than ``CRC_RECOMMENDED_VERSION`` warns even when an override lowered
     the hard minimum. Returns False when deploy must stop.
     """
-    installed_text = str(status_json(ctx.runner).get("openshiftVersion", "") or "")
+    from aap_demo.infra import cluster_version
+
+    installed_text = cluster_version.installed_version(ctx.runner)
     installed = parse_version(installed_text)
     if installed is None:
         ctx.console.err("")

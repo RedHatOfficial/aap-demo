@@ -66,21 +66,38 @@ def test_resolve_ocp_version_prefers_the_env_var(app_ctx) -> None:
     assert cs.resolve_ocp_version(app_ctx) == "4.19"
 
 
-def test_resolve_ocp_version_falls_back_through_crc_then_cluster_then_default(app_ctx) -> None:
+def test_resolve_ocp_version_falls_back_through_cluster_then_crc_then_default(app_ctx) -> None:
     runner = FakeRunner()
-    runner.ok("crc status -o json", stdout='{"openshiftVersion": "4.22.3"}')
+    runner.ok("kubectl get configmap microshift-version", stdout="4.21.4")
     app_ctx.runner = runner
-    assert cs.resolve_ocp_version(app_ctx) == "4.22"
+    assert cs.resolve_ocp_version(app_ctx) == "4.21"
 
     runner = FakeRunner()
-    runner.fail("crc status -o json")
+    runner.fail("kubectl get configmap microshift-version")
     runner.ok("kubectl get clusterversion", stdout="4.21.7")
     app_ctx.runner = runner
     assert cs.resolve_ocp_version(app_ctx) == "4.21"
 
     runner = FakeRunner()
-    runner.fail("crc status -o json")
+    runner.fail("kubectl get configmap microshift-version")
     runner.fail("kubectl get clusterversion")
+    runner.ok("crc status -o json", stdout='{"openshiftVersion": "4.22.3"}')
+    app_ctx.runner = runner
+    assert cs.resolve_ocp_version(app_ctx) == "4.22"
+
+    runner = FakeRunner()
+    runner.fail("kubectl get configmap microshift-version")
+    runner.fail("kubectl get clusterversion")
+    runner.fail("crc status -o json")
+    app_ctx.runner = runner
+    assert cs.resolve_ocp_version(app_ctx) == "4.22"
+
+
+def test_resolve_ocp_version_prefers_the_cluster_over_a_different_local_crc(app_ctx) -> None:
+    """A kubeconfig pointing at a remote 4.22 cluster must not get the local CRC's 4.13 index."""
+    runner = FakeRunner()
+    runner.ok("kubectl get configmap microshift-version", stdout="4.22.24")
+    runner.ok("crc status -o json", stdout='{"openshiftVersion": "4.13.0"}')
     app_ctx.runner = runner
     assert cs.resolve_ocp_version(app_ctx) == "4.22"
 

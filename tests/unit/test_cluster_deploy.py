@@ -86,6 +86,8 @@ def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     )
     runner.ok("kubectl cluster-info")
     runner.ok("kubectl config current-context", stdout="crc-admin")
+    # Version checks ask the connected cluster first (MicroShift's ConfigMap).
+    runner.ok("kubectl get configmap microshift-version", stdout="4.22.3")
     runner.ok(
         "crc status -o json",
         stdout='{"crcStatus": "Running", "openshiftVersion": "4.22.3"}',
@@ -372,12 +374,8 @@ def test_deploy_rejects_crc_older_than_the_minimum(app_ctx, healthy) -> None:
     healthy._rules.insert(
         0,
         (
-            ("crc", "status", "-o", "json"),
-            CompletedCommand(
-                argv=(),
-                returncode=0,
-                stdout='{"crcStatus": "Running", "openshiftVersion": "4.20.1"}',
-            ),
+            ("kubectl", "get", "configmap", "microshift-version"),
+            CompletedCommand(argv=(), returncode=0, stdout="4.20.1"),
         ),
     )
     with pytest.raises(AapDemoError) as excinfo:

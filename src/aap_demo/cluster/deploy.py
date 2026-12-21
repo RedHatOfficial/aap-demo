@@ -36,8 +36,8 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, ClusterUnreachableError, env_number
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
+from aap_demo.infra import cluster_version, ocp_version
 from aap_demo.infra import crc as infra_crc
-from aap_demo.infra import ocp_version
 
 #: ``_check_disk_space`` thresholds.
 DISK_ERROR_PERCENT = 95
@@ -168,7 +168,7 @@ def wait_for_ovn(
 
 def _check_ocp_version(ctx: AppContext) -> None:
     """``--ocp-version`` and ``--channel`` against the running cluster (ADR-041)."""
-    version = infra_crc.openshift_version(ctx.runner)
+    version = cluster_version.installed_version(ctx.runner)
     if not version:
         return
     channel = str(ctx.config.get("deploy.channel", "stable-2.7") or "stable-2.7")
