@@ -37,15 +37,20 @@ class LocalCacheAddon:
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
         action = str((getattr(args, "addon_args", None) or ["save"])[0])
         if action in ("clear", "delete"):
+            ctx.console.addon_step("Clear the local image cache")
             return self._clear(ctx, forget=False)
         if action == "validate":
+            ctx.console.addon_step("Validate cached images")
             return self._validate(ctx)
         if action == "catalog-ref":
             return self._catalog_ref(ctx, (getattr(args, "addon_args", None) or [])[1:])
+        ctx.console.addon_step("Check CRC image access")
         key = _ssh_key(ctx)
         if action == "load":
+            ctx.console.addon_step("Load cached images")
             return self._load(ctx, key)
         if action == "rewrite":
+            ctx.console.addon_step("Update workload image references")
             return self._rewrite(ctx, key)
         if action in ("save", "deploy"):
             return self._save(ctx, key)
@@ -152,6 +157,7 @@ class LocalCacheAddon:
         failed = 0
         current_stems = set()
         catalog_rows = []
+        ctx.console.addon_step("Save CRC images")
         for ref in refs:
             stem = _cache_stem(cache, ref)
             current_stems.add(stem.name)

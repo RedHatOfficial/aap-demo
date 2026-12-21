@@ -188,6 +188,7 @@ def _install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain)
 
 
 def install_domain(ctx: AppContext, client: ProductDemosClient, domain: Domain) -> None:
+    ctx.console.addon_step(f"Install {domain.display_name} demos")
     try:
         _install_domain(ctx, client, domain)
     except AddonError as exc:
@@ -220,6 +221,7 @@ class ProductDemoDomainAddon:
             if name not in enabled:
                 enabled.append(name)
         set_enabled_names(ctx, enabled, save=True)
+        ctx.console.addon_step("Connect demo credentials")
         wire_credentials(ctx, client)
         ctx.console.note(f"Log into AAP at https://{client.route} and open '{APD_ORGANIZATION}'.")
         api_host = (

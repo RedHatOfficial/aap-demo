@@ -92,6 +92,8 @@ class ProductDemosAddon:
             try:
                 install_domain(ctx, client, DOMAINS[category])
             except AddonError:
+                if ctx.console.task_states():
+                    ctx.console.fail_step(f"Installation failed for {category} demos")
                 failed.append(category)
 
         enabled = enabled_names(ctx)
@@ -100,8 +102,11 @@ class ProductDemosAddon:
             if name not in enabled:
                 enabled.append(name)
         set_enabled_names(ctx, enabled, save=True)
+        ctx.console.addon_step("Connect Product Demos credentials")
         wire_credentials(ctx, client)
         if failed:
+            if ctx.console.task_states():
+                ctx.console.checkpoint("Product Demos credentials connected")
             raise AddonError(
                 f"{self.name} installed with failed demo domains ({', '.join(failed)})",
                 hint=f"Run aap-demo enable {self.name} again to retry them.",
@@ -109,6 +114,7 @@ class ProductDemosAddon:
 
         if fleet_host:
             try:
+                ctx.console.addon_step("Configure Automation Orchestrator")
                 _enable_ao(ctx, fleet_host)
             except (AddonError, UsageError):
                 if not was_enabled:

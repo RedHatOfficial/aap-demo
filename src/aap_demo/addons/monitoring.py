@@ -609,6 +609,7 @@ class MonitoringAddon:
             )
         if actions:
             raise AddonError(f"unsupported monitoring action: {actions[0]}")
+        ctx.console.addon_step("Check monitoring namespace ownership")
         state_dir = ctx.paths.addon_dir(NAME)
         namespace = kube.read_object(ctx, "namespace", NAMESPACE)
         ownership_token_path = state_dir / OWNERSHIP_TOKEN
@@ -633,6 +634,7 @@ class MonitoringAddon:
         if not password_path.exists():
             password_path.write_text(password + "\n", encoding="utf-8")
             password_path.chmod(0o600)
+        ctx.console.addon_step("Prepare monitoring credentials")
         aap_password, aap_username, gateway_url, gateway_token = _gateway_credential(ctx)
         gateway_ca = _gateway_ca(ctx)
         documents = _documents(
@@ -671,6 +673,7 @@ class MonitoringAddon:
                     existing, ownership_token_path, namespace_uid_path, recover_uid=True
                 )
                 namespace = existing
+        ctx.console.addon_step("Apply monitoring resources")
         pull_secret.ensure(ctx, NAMESPACE)
         kube.apply_or_raise(
             ctx,
@@ -686,7 +689,9 @@ class MonitoringAddon:
                     f"could not restart monitoring deployment {name!r}",
                     hint=(result.stderr or result.stdout or "").strip() or None,
                 )
+        ctx.console.addon_step("Wait for monitoring services")
         _wait_for_readiness(ctx)
+        ctx.console.addon_step("Wait for the Grafana route")
         route = _wait_for_route(ctx)
         names = enabled_names(ctx)
         if NAME not in names:

@@ -46,6 +46,7 @@ class OpaAddon:
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
         del args
+        ctx.console.addon_step("Check OPA configuration")
         options = _options(ctx)
         route_host = _route_host(ctx)
         _ensure_owned(ctx)
@@ -53,9 +54,12 @@ class OpaAddon:
         applied = False
         try:
             documents = resource_documents(ctx.namespace, options["opa_version"], route_host)
+            ctx.console.addon_step("Apply OPA resources")
             _apply_resources(ctx, documents)
             applied = True
+            ctx.console.addon_step("Wait for OPA readiness")
             _wait_ready(ctx)
+            ctx.console.addon_step("Configure OPA policies")
             _run_bootstrap(ctx, options, "present")
         except Exception:
             if applied and not was_enabled:

@@ -24,7 +24,18 @@ def enable(ctx: AppContext, args: argparse.Namespace) -> int:
         for name in available:
             ctx.console.out(name)
         return 0
-    return int(get(addon_name).enable(ctx, args) or 0)
+    addon = get(addon_name)
+    if ctx.quiet or is_structured(ctx.output) or ctx.console.task_states():
+        return int(addon.enable(ctx, args) or 0)
+
+    ctx.console.begin_addon()
+    ok = False
+    try:
+        code = int(addon.enable(ctx, args) or 0)
+        ok = code == 0
+        return code
+    finally:
+        ctx.console.end_addon(ok=ok)
 
 
 def disable(ctx: AppContext, args: argparse.Namespace) -> int:
