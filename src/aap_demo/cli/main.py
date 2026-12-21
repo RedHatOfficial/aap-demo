@@ -31,7 +31,7 @@ from aap_demo.core.console import Console
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, ConfigError, UsageError
 from aap_demo.core.events import ConsoleSink, EventEmitter
-from aap_demo.core.paths import Paths, resolve_paths
+from aap_demo.core.paths import Paths, resolve_paths, user_home
 from aap_demo.core.secrets import SecretStore
 from aap_demo.exec.runner import SubprocessRunner
 
@@ -874,7 +874,7 @@ def run(
             console.error(config_error.message, hint=config_error.hint)
         console.notice(DISCLAIMER)
         console.out(WELCOME)
-        home = Path(environ.get("HOME") or Path.home())
+        home = user_home(environ)
         configured = str(resolved.get("deploy.pull_secret_path", "") or "")
         note = pull_secret_mod.welcome_note(paths, configured, home)
         if note:

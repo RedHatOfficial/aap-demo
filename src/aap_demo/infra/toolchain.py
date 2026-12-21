@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from aap_demo.core.errors import AapDemoError
+from aap_demo.core.paths import user_home
 from aap_demo.exec.download import curl_argv
 from aap_demo.exec.download import failed as download_failed
 
@@ -66,8 +67,7 @@ def _which(which: Optional[Callable[[str], Optional[str]]], name: str) -> Option
 
 
 def install_bin_dir(ctx: Any) -> Path:
-    home = ctx.env.get("HOME") or str(Path.home())
-    return Path(home) / ".local" / "bin"
+    return user_home(ctx.env) / ".local" / "bin"
 
 
 def _path_note(ctx: Any, bin_dir: Path) -> str:

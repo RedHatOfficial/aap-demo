@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
+from aap_demo.core.paths import user_home
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import EnvRunner, kubectl_client
 from aap_demo.infra import crc as infra_crc
@@ -429,7 +430,7 @@ def warn_cluster_state(ctx: AppContext, runner: Any = None) -> None:
         return
     data = infra_crc.status_json(runner if runner is not None else ctx.runner)
     state = infra_crc.state_from_status(data)
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if state == infra_crc.STATE_NOT_CREATED and infra_crc.machine_exists(home):
         # A VM is on disk but `crc status` did not answer: a hung `crc start`
         # or a dead CRC daemon, not a missing cluster.

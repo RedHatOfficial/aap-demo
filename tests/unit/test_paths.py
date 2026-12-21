@@ -74,6 +74,27 @@ def test_legacy_dir_is_derived_from_home(tmp_path: Path) -> None:
     assert paths.legacy_dir == tmp_path / ".aap-demo"
 
 
+def test_userprofile_does_not_move_paths_off_windows(tmp_path: Path) -> None:
+    other = tmp_path / "profile"
+    paths = resolve_paths(env={"HOME": str(tmp_path), "USERPROFILE": str(other)})
+    assert paths.config_dir == tmp_path / ".config" / "aap-demo"
+
+
+def test_windows_home_prefers_userprofile(monkeypatch) -> None:
+    from aap_demo.core import paths as paths_mod
+
+    monkeypatch.setattr(paths_mod.os, "name", "nt")
+    env = {"USERPROFILE": r"C:\Users\demo", "HOME": r"C:\Git\home"}
+    assert paths_mod.home_directory(env) == r"C:\Users\demo"
+
+
+def test_windows_home_uses_home_when_userprofile_is_blank(monkeypatch) -> None:
+    from aap_demo.core import paths as paths_mod
+
+    monkeypatch.setattr(paths_mod.os, "name", "nt")
+    assert paths_mod.home_directory({"USERPROFILE": "  ", "HOME": r"C:\Git\home"}) == r"C:\Git\home"
+
+
 @pytest.mark.parametrize(
     ("accessor", "expected_class"),
     [

@@ -24,7 +24,7 @@ from aap_demo.core.errors import (
     UsageError,
 )
 from aap_demo.core.output import is_structured
-from aap_demo.core.paths import display_path
+from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import oc as oc_mod
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import bundle_mirror, ocp_list, toolchain
@@ -458,7 +458,7 @@ def kubeconfig(ctx: AppContext, args: argparse.Namespace) -> int:
     preset = ctx.config.get("crc.preset", "microshift")
     ctx.console.out(f"  Extracting kubeconfig from {infra_crc.get_name(preset)}...")
     kubeconfig_mod.sync_local_context(ctx, key)
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     activated = ctx.kubeconfig
     shown = display_path(ctx.kubeconfig, home)
     ctx.console.checkpoint(f"Saved to {shown}")

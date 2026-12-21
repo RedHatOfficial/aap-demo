@@ -15,7 +15,7 @@ from typing import List, Optional
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
-from aap_demo.core.paths import Paths, display_path
+from aap_demo.core.paths import Paths, display_path, user_home
 from aap_demo.exec import kubectl
 
 SECRET_NAME = "redhat-operators-pull-secret"
@@ -28,7 +28,7 @@ DOWNLOAD_URL = "https://console.redhat.com/openshift/install/pull-secret"
 
 
 def _home(ctx: AppContext) -> Path:
-    return Path(ctx.env.get("HOME") or Path.home())
+    return user_home(ctx.env)
 
 
 def locate(configured: str, paths: Paths) -> Optional[Path]:
