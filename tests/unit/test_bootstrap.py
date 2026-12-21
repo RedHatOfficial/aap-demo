@@ -640,6 +640,24 @@ def test_failed_domain_restart_stops_before_api_checks(app_ctx, tmp_path, stdout
     assert len(app_ctx.runner.calls) == 2
 
 
+def test_api_wait_stops_when_the_api_never_answers(app_ctx, tmp_path) -> None:
+    def ssh_result(argv):
+        joined = " ".join(argv)
+        if "cluster-info" in joined:
+            return CompletedCommand(argv=tuple(argv), returncode=1, stderr="connection refused")
+        return CompletedCommand(argv=tuple(argv), returncode=0)
+
+    app_ctx.runner = FakeRunner().register("ssh", ssh_result)
+    with pytest.raises(AapDemoError, match="MicroShift API not ready") as exc:
+        bootstrap._configure_nipio(app_ctx, tmp_path / "id_ecdsa", sleep=lambda _: None)
+    assert "journalctl" in (exc.value.hint or "")
+    assert "continuing anyway" not in app_ctx.console.stdout + app_ctx.console.stderr
+    assert (
+        sum("cluster-info" in command for command in app_ctx.runner.commands)
+        == bootstrap.API_ATTEMPTS
+    )
+
+
 def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     """CRC 2.64 setup needs sudo setcap. A failed setup must not continue."""
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')

@@ -356,7 +356,10 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
             ctx.console.checkpoint("MicroShift API is ready")
             return
         sleep(API_PAUSE_SECONDS)
-    ctx.console.warn("MicroShift API not ready after 5 minutes — continuing anyway")
+    raise AapDemoError(
+        "MicroShift API not ready after 5 minutes",
+        hint="Use `aap-demo ssh`, then run `sudo journalctl -u microshift -b`.",
+    )
 
 
 def _install_metrics(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> None:
