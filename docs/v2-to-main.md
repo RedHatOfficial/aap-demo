@@ -7,7 +7,10 @@ New installs start at the [install guide](guides/install.md):
 pipx install aap-demo
 ```
 
-The bash command remains available as `aap-demo-v1`. Install that from a checkout with `./install.sh` only when you need the frozen command. The steps are in [The older command](guides/older-command.md). `./install.sh` is not the supported install for `aap-demo`.
+The bash command remains available as `aap-demo-v1`.
+Install that from a checkout with `./install.sh` only when you need the frozen command.
+The steps are in [The older command](guides/older-command.md).
+`./install.sh` is not the supported install for `aap-demo`.
 
 ## Where the Python command keeps files
 
@@ -21,7 +24,12 @@ With the defaults (`XDG_*` unset):
 | Ingress CA | `~/.local/state/aap-demo/certs/crc-ingress-ca.crt` |
 | Cache | `~/.cache/aap-demo` |
 
-`XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` move those roots. `AAP_DEMO_DIR` collapses config, cache, and state under one directory. That is the escape hatch for CI and for a migration overlap. It is not the path for a normal install. Python also finds a pull secret or manifest in `~/.aap-demo`, after the config and state directories, so one file can serve both commands.
+`XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` move those roots.
+`AAP_DEMO_DIR` collapses config, cache, and state under one directory.
+That is the escape hatch for CI and for a migration overlap.
+It is not the path for a normal install.
+Python also finds a pull secret or manifest in `~/.aap-demo`, after the config and state directories,
+so one file can serve both commands.
 
 On Windows, that home is `%USERPROFILE%` when it is set.
 
@@ -39,7 +47,9 @@ aap-demo version
 
 `aap-demo version` prints the published package, such as `2.0.0rc5`. `aap-demo-v1 version` prints the frozen bash command.
 
-Python `enable fleet` is Kubernetes-native: pods in namespace `fleet`. `--no-import` skips AAP registration. `aap-demo-v1 enable fleet` stays on the QEMU addon unless that command passes `--backend kube-native`.
+Python `enable fleet` is Kubernetes-native: pods in namespace `fleet`.
+`--no-import` skips AAP registration.
+`aap-demo-v1 enable fleet` stays on the QEMU addon unless that command passes `--backend kube-native`.
 
 ## What stayed
 
