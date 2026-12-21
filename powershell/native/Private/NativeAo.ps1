@@ -599,6 +599,11 @@ function Set-AapAoLocalAccess {
   Invoke-AapKubectlNative -Arguments @('patch', 'automationorchestrator', 'automation-orchestrator', '-n', $Namespace, '--type=merge', '-p', $crPatch) -AllowFailure | Out-Null
 }
 
+function Test-AapAoForce {
+  param([string[]]$ScriptArgs = @(), [string]$Setting = '')
+  return (($ScriptArgs -contains '--force') -or ($Setting.Trim() -in @('1', 'true', 'yes', 'on')))
+}
+
 function Invoke-AapAoAddonNative {
   param(
     [string[]]$ScriptArgs = @(),
@@ -626,7 +631,7 @@ function Invoke-AapAoAddonNative {
 
   # An install from before ADR-043 keeps AO's database in CloudNativePG. Stop
   # before any change unless a forced reinstall was asked for.
-  $force = [bool](($ScriptArgs -contains '--force') -or (Get-AapAoSetting -Name 'FORCE'))
+  $force = Test-AapAoForce -ScriptArgs $ScriptArgs -Setting (Get-AapAoSetting -Name 'FORCE')
   if ($force) { Assert-AapAoPostgresStorageSize -Size (Get-AapAoSetting -Name 'AO_STORAGE_SIZE' -Default '3Gi') }
   $cnpg = Test-AapAoCnpgClusterPresent -Namespace $Namespace
   if ($cnpg) {
