@@ -28,4 +28,7 @@ jobs:
             echo "VERSION must contain a valid semver value; got: $version" >&2
             exit 1
           fi
-          echo "VERSION format OK: $version"
+          echo "VERSION is the frozen bash command: $version"
+          python_version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/aap_demo/__init__.py)"
+          echo "Published package __version__: ${python_version}"
+          echo "These numbers are separate on purpose and are not required to match."
