@@ -287,6 +287,32 @@ def test_config_edit_goes_through_the_runner(app_ctx: AppContext, fake_runner: F
     assert fake_runner.calls[-1].argv == ("vi", str(app_ctx.paths.config_file))
 
 
+def test_config_edit_splits_editor_arguments(app_ctx: AppContext, fake_runner: FakeRunner) -> None:
+    app_ctx.env = {"EDITOR": "code --wait"}
+    fake_runner.ok(["code"])
+
+    rc = ops.config(app_ctx, argparse_namespace(config_action="edit"))
+
+    assert rc == 0
+    assert fake_runner.calls[-1].argv == ("code", "--wait", str(app_ctx.paths.config_file))
+
+
+def test_config_edit_keeps_a_quoted_editor_path(
+    app_ctx: AppContext, fake_runner: FakeRunner
+) -> None:
+    app_ctx.env = {"VISUAL": r'"C:\Program Files\Vim\vim.exe" -f'}
+    fake_runner.ok([r"C:\Program Files\Vim\vim.exe"])
+
+    rc = ops.config(app_ctx, argparse_namespace(config_action="edit"))
+
+    assert rc == 0
+    assert fake_runner.calls[-1].argv == (
+        r"C:\Program Files\Vim\vim.exe",
+        "-f",
+        str(app_ctx.paths.config_file),
+    )
+
+
 def test_config_secrets_migrate_uses_the_public_migration_api(
     app_ctx: AppContext, tmp_path: Path, monkeypatch
 ) -> None:

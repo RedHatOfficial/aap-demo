@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -327,9 +328,12 @@ def config(ctx: AppContext, args: argparse.Namespace) -> int:
             )
         if not config_file.is_file():
             config_mod.write(config_file, ctx.config.stored_dict())
+        # Split the way a shell would, so `code --wait` and a quoted path
+        # with spaces are a program plus arguments. Then append the file.
+        argv = [*shlex.split(editor, posix=True), str(config_file)]
         # Through the runner seam like every other subprocess, with
         # capture off so the editor inherits the terminal.
-        return ctx.runner.run([editor, str(config_file)], capture=False).returncode
+        return ctx.runner.run(argv, capture=False).returncode
 
     if action == "migrate":
         return _config_migrate(ctx, args)
