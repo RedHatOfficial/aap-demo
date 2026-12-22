@@ -176,7 +176,6 @@ def _install_missing_tools(ctx: AppContext, checks: List[Dict[str, Any]]) -> Lis
     installers = {
         "kubectl or oc": toolchain.install_clients,
         "crc": toolchain.install_crc,
-        "podman": toolchain.install_podman,
     }
     outcomes: List[Any] = []
     for check in checks:
