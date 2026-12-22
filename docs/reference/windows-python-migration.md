@@ -27,9 +27,9 @@ transition setup.
 | --- | --- | --- |
 | Core cluster lifecycle and diagnostics | Python v2 (`aap-demo`) | Python 3.11+, pipx, CRC, and `oc` |
 | Fleet addon | Python v2 | Python/CRC prerequisites |
-| Automation Orchestrator and OPA addons | Native Python v2 handlers | Cluster access and addon configuration; AO also enables MCP Server and usually Ollama through Git Bash handlers |
-| Product Demos, EDA Playground, MCP Server, Ollama | Python v2 handler calling bundled Bash scripts | Git for Windows; each handler's declared tools such as `bash`, `curl`, and `jq`; `oc` supplies kubectl compatibility when needed |
-| Commands/addons not implemented in Python v2 | Bash v1 (`aap-demo-v1`) | Registered aap-demo repository checkout and Git for Windows |
+| Automation Orchestrator, OPA, product demos, MCP Server, and Ollama | Native Python handlers | Cluster access and addon configuration |
+| EDA Playground | Bundled bash installer | Refused on Windows. Use macOS or Linux |
+| `storage`, `wire`, `keycloak configure`, and `setup-pah` | Bash v1 (`aap-demo-v1`) | A checkout and Git for Windows |
 
 During the transition, Python v2 reports its implemented addons with
 `aap-demo enable` and names the v1 command for unsupported addons. It does not
