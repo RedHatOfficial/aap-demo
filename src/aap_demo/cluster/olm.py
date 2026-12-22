@@ -32,6 +32,13 @@ And **one is deliberately fixed**, exactly as R6 instructs: bash's
 ``config/olm/subscription.yaml`` has said ``stable-2.7`` since the 2.7 bump,
 so asking for any other channel silently installed 2.7. :func:`render_subscription`
 sets ``spec.channel`` to the requested channel unconditionally.
+
+The CSV wait is fixed too (#296). Bash's ``grep | head -1`` over
+``kubectl get csv`` accepted the first AAP CSV in the namespace, so a channel
+switch on a ``--force`` redeploy continued on the previous channel's
+already-Succeeded CSV. :func:`wait_for_csv` follows the Subscription's
+``status.currentCSV`` instead — the CSV OLM resolved for the channel that was
+applied.
 """
 
 from __future__ import annotations
@@ -41,7 +48,7 @@ import hashlib
 import re
 import time
 from importlib.resources import files
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 
 import yaml
 
@@ -90,6 +97,10 @@ CONFIGMAP_SERVER_IMAGE = (
 )
 
 CSV_PREFIX = "aap-operator."
+#: The Subscription deploy creates, under the name ``data/olm/subscription.yaml``
+#: ships. :func:`wait_for_csv` reads it by name; a test pins the constant to
+#: the rendered manifest.
+SUBSCRIPTION_NAME = "ansible-automation-platform"
 #: ``for i in $(seq 1 60)`` at 10s — ten minutes.
 CSV_APPEAR_ATTEMPTS = 60
 CSV_APPEAR_INTERVAL = 10
@@ -378,31 +389,66 @@ def apply_subscription(ctx: AppContext, namespace: str, channel: str) -> None:
     _apply(ctx, "Subscription", render_subscription(namespace, channel))
 
 
-def find_csv(ctx: AppContext, namespace: str) -> str:
-    """``kubectl get csv | grep '^aap-operator\\.' | awk '{print $1}' | head -1``."""
-    listing = ctx.runner.run(["kubectl", "get", "csv", "-n", namespace])
-    if not listing.ok:
-        return ""
-    for line in listing.stdout.splitlines():
-        if line.startswith(CSV_PREFIX):
-            return line.split()[0]
-    return ""
+def subscription_csvs(ctx: AppContext, namespace: str) -> Tuple[str, str]:
+    """The AAP Subscription's ``(currentCSV, installedCSV)``.
+
+    ``currentCSV`` is the CSV OLM resolved for the channel the Subscription
+    asks for; ``installedCSV`` is the one that finished installing. Either is
+    empty while the Subscription is missing or has no status yet, which is how
+    a fresh deploy reads.
+    """
+    current, _, installed = kubectl.jsonpath(
+        ctx.runner,
+        "subscription",
+        SUBSCRIPTION_NAME,
+        "-n",
+        namespace,
+        path="{.status.currentCSV},{.status.installedCSV}",
+    ).partition(",")
+    return current, installed
 
 
 def wait_for_csv(
     ctx: AppContext,
     namespace: str,
     *,
+    previous_csv: str = "",
     attempts: int = CSV_APPEAR_ATTEMPTS,
     interval: float = CSV_APPEAR_INTERVAL,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """Ports the ``for i in $(seq 1 60)`` CSV-appearance loop. Empty means timeout."""
+    """Wait for the CSV the Subscription names. Empty means timeout.
+
+    The bash wait took the first AAP CSV in the namespace, so a ``--force``
+    redeploy on a new channel continued on the previous channel's
+    already-Succeeded CSV (#296). The Subscription's ``status.currentCSV`` is
+    the CSV OLM resolved for the applied channel, so the wait follows that,
+    and only once the CSV object exists.
+
+    ``previous_csv`` is the ``currentCSV`` the caller read before re-applying
+    the Subscription. OLM needs a moment to reconcile a channel change, so a
+    CSV equal to ``previous_csv`` is accepted only after two consecutive
+    polls: by then OLM has either resolved the new channel's CSV or there is
+    genuinely nothing to reconcile, as on a same-channel redeploy.
+    """
     ctx.console.progress("Waiting for CSV to be created")
+    confirmed_previous = 0
 
     def attempt(_n: int) -> str:
-        return find_csv(ctx, namespace)
+        nonlocal confirmed_previous
+        current, _installed = subscription_csvs(ctx, namespace)
+        if not current:
+            return ""
+        if current == previous_csv:
+            confirmed_previous += 1
+            if confirmed_previous < 2:
+                return ""
+        else:
+            confirmed_previous = 0
+        if not kubectl.exists(ctx.runner, "csv", current, "-n", namespace):
+            return ""
+        return current
 
     def progress(n: int, _elapsed: float, _value: Any) -> None:
         ctx.events.progress(f"Waiting for CSV... ({n}/{attempts})")
@@ -450,11 +496,11 @@ __all__: List[str] = [
     "apply_operatorgroup",
     "apply_subscription",
     "ensure_installed",
-    "find_csv",
     "is_installed",
     "render_catalogsource",
     "render_operatorgroup",
     "render_subscription",
+    "subscription_csvs",
     "wait_csv_succeeded",
     "wait_for_csv",
 ]

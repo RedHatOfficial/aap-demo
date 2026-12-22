@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import yaml
 
 from aap_demo.cluster import olm
 from aap_demo.core.errors import AapDemoError
@@ -239,44 +240,131 @@ def test_unreachable_cluster_fails_before_applying_anything(app_ctx) -> None:
 
 
 # ---------------------------------------------------------------------------
-# CSV waits
+# CSV waits — the Subscription names the CSV, not the first listing row (#296)
 # ---------------------------------------------------------------------------
 
+SUB_READ = "kubectl get subscription ansible-automation-platform"
 
-def test_find_csv_picks_the_aap_operator_row(app_ctx) -> None:
-    runner = FakeRunner().ok(
-        "kubectl get csv",
-        stdout=(
-            "NAME                      DISPLAY  VERSION  PHASE\n"
-            "other-operator.v1.0.0     Other    1.0.0    Succeeded\n"
-            "aap-operator.v2.7.0-0.1   AAP      2.7.0    Installing\n"
+
+def _subscription(runner: FakeRunner, *statuses: str) -> FakeRunner:
+    """Register the Subscription status read; each call returns the next pair."""
+    rows = iter(statuses)
+    return runner.register(
+        SUB_READ,
+        lambda argv: CompletedCommand(
+            argv=argv, returncode=0, stdout=next(rows, statuses[-1] if statuses else "")
         ),
     )
-    app_ctx.runner = runner
-    assert olm.find_csv(app_ctx, NS) == "aap-operator.v2.7.0-0.1"
+
+
+def _csv_exists(runner: FakeRunner, name: str) -> FakeRunner:
+    return runner.register(
+        ["kubectl", "get", "csv", name],
+        lambda argv: CompletedCommand(argv=argv, returncode=0),
+    )
+
+
+def test_the_subscription_name_matches_the_rendered_manifest() -> None:
+    """``SUBSCRIPTION_NAME`` is read by name; the packaged manifest decides it."""
+    rendered = yaml.safe_load(olm.render_subscription(NS, "stable-2.7"))
+    assert rendered["metadata"]["name"] == olm.SUBSCRIPTION_NAME
+
+
+def test_subscription_csvs_reads_both_status_fields(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().ok(SUB_READ, stdout="aap-operator.v2.7.0,aap-operator.v2.6.0")
+    assert olm.subscription_csvs(app_ctx, NS) == ("aap-operator.v2.7.0", "aap-operator.v2.6.0")
+
+
+def test_subscription_csvs_reads_empty_before_the_subscription_exists(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().fail(SUB_READ, stderr="not found")
+    assert olm.subscription_csvs(app_ctx, NS) == ("", "")
+
+
+def test_subscription_csvs_tolerates_a_half_filled_status(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().ok(SUB_READ, stdout="aap-operator.v2.7.0,")
+    assert olm.subscription_csvs(app_ctx, NS) == ("aap-operator.v2.7.0", "")
 
 
 def test_wait_for_csv_returns_empty_on_timeout(app_ctx) -> None:
     """Ten minutes of nothing must not read as success (R5)."""
     clock = Clock()
-    app_ctx.runner = FakeRunner().ok("kubectl get csv", stdout="")
+    app_ctx.runner = FakeRunner().fail(SUB_READ, stderr="not found")
     assert (
         olm.wait_for_csv(app_ctx, NS, attempts=3, interval=1, sleep=clock.sleep, clock=clock) == ""
     )
 
 
-def test_wait_for_csv_returns_the_name_once_it_appears(app_ctx) -> None:
+def test_wait_for_csv_returns_the_subscription_csv_once_it_exists(app_ctx) -> None:
+    """A fresh deploy: the Subscription resolves, then the CSV object appears."""
     clock = Clock()
-    rows = iter(["", "", "aap-operator.v2.7.0 AAP 2.7.0 Installing"])
     runner = FakeRunner()
-    runner.register(
-        "kubectl get csv",
-        lambda argv: CompletedCommand(argv=argv, returncode=0, stdout=next(rows, "")),
-    )
+    _subscription(runner, "", "", "aap-operator.v2.7.0,aap-operator.v2.7.0")
+    _csv_exists(runner, "aap-operator.v2.7.0")
     app_ctx.runner = runner
     assert (
         olm.wait_for_csv(app_ctx, NS, attempts=10, interval=1, sleep=clock.sleep, clock=clock)
         == "aap-operator.v2.7.0"
+    )
+
+
+def test_a_channel_switch_waits_for_the_new_csv(app_ctx) -> None:
+    """The #296 repro: 2.6 deployed, channel set to 2.7, ``--force`` redeploy.
+
+    The first poll still sees the old channel's CSV because OLM has not
+    reconciled yet, and the old CSV exists and is Succeeded — neither may
+    satisfy the wait. The bare ``kubectl get csv`` listing is deliberately not
+    registered: a regression to first-row matching fails on the unregistered
+    call instead of quietly picking the wrong operator.
+    """
+    clock = Clock()
+    old, new = "aap-operator.v2.6.0", "aap-operator.v2.7.0"
+    runner = FakeRunner()
+    _subscription(runner, f"{old},{old}", f"{new},{old}")
+    _csv_exists(runner, old)
+    _csv_exists(runner, new)
+    app_ctx.runner = runner
+    assert (
+        olm.wait_for_csv(
+            app_ctx, NS, previous_csv=old, attempts=10, interval=1, sleep=clock.sleep, clock=clock
+        )
+        == new
+    )
+
+
+def test_a_same_channel_redeploy_accepts_after_one_confirmation(app_ctx) -> None:
+    """Nothing to reconcile: the second consecutive read of the same CSV accepts."""
+    clock = Clock()
+    csv = "aap-operator.v2.7.0"
+    runner = FakeRunner()
+    _subscription(runner, f"{csv},{csv}")
+    _csv_exists(runner, csv)
+    app_ctx.runner = runner
+    assert (
+        olm.wait_for_csv(
+            app_ctx, NS, previous_csv=csv, attempts=10, interval=1, sleep=clock.sleep, clock=clock
+        )
+        == csv
+    )
+    prefix = tuple(SUB_READ.split())
+    reads = [c for c in runner.calls if c.argv[: len(prefix)] == prefix]
+    assert len(reads) == 2
+
+
+def test_the_wait_keeps_going_until_the_named_csv_exists(app_ctx) -> None:
+    """The Subscription can name a CSV before OLM has created the object."""
+    clock = Clock()
+    csv = "aap-operator.v2.7.0"
+    runner = FakeRunner()
+    _subscription(runner, f"{csv},{csv}")
+    appearances = iter([False, True])
+    runner.register(
+        ["kubectl", "get", "csv", csv],
+        lambda argv: CompletedCommand(argv=argv, returncode=0 if next(appearances, True) else 1),
+    )
+    app_ctx.runner = runner
+    assert (
+        olm.wait_for_csv(app_ctx, NS, attempts=10, interval=1, sleep=clock.sleep, clock=clock)
+        == csv
     )
 
 
