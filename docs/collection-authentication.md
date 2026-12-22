@@ -273,7 +273,8 @@ SKIP_COLLECTIONS=true aap-demo deploy
 **Token storage**: Store the Galaxy token with `aap-demo config secrets set galaxy-token`.
 That uses the OS credential store.
 An existing install may still have `~/.aap-demo/galaxy-token`.
-Migration imports it and leaves the file in place.
+Migration imports it. On Windows the legacy copy stays for the older command;
+on macOS and Linux the import deletes the file.
 
 **Token rotation**: Offline tokens don't expire automatically, but should be rotated periodically:
 
