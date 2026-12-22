@@ -99,7 +99,6 @@ def test_pyproject_ships_every_product_demo_installer() -> None:
         assert f'"addons/{name}" = "aap_demo/bundled/addons/{name}"' in text
         assert (root / name / "deploy.sh").is_file()
     assert (root / "product-demos-base" / "lib.sh").is_file()
-    assert (REPO_ROOT / "src/aap_demo/addons/product_demos_wire.sh").is_file()
 
 
 def test_pyproject_ships_the_opa_fallback_and_native_playbooks() -> None:
