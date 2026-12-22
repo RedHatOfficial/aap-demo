@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, NoReturn, Optional, Sequence, Tuple
 
@@ -525,7 +526,9 @@ def _add_config_command(add: Any, sub: Any) -> None:
     migrate.add_argument(
         "--dry-run", action="store_true", help="Print the plan without touching anything"
     )
-    migrate.add_argument("--force", action="store_true", help="Re-run the migration")
+    migrate.add_argument(
+        "--force", action="store_true", default=argparse.SUPPRESS, help="Re-run the migration"
+    )
 
     secrets = config_sub.add_parser("secrets", help="Inspect the OS credential store")
     secrets_sub = secrets.add_subparsers(dest="secrets_action", metavar="<ACTION>")
@@ -840,7 +843,15 @@ def run(
 
     # The one-time legacy migration runs before config is read, and is cheap on
     # every subsequent invocation because it checks for config.yaml first.
-    if not any(token in aap_argv for token in ("-h", "--help")):
+    # An explicit migration owns its plan, including the first ever dry run.
+    # Parse only potential migrations so option values and oc payloads stay opaque.
+    help_requested = any(token in aap_argv for token in ("-h", "--help"))
+    explicit_migration = False
+    if not help_requested and "config" in aap_argv and "migrate" in aap_argv:
+        early = build_parser().parse_args(aap_argv)
+        explicit_migration = early.command == "config" and early.config_action == "migrate"
+    preview = explicit_migration and early.dry_run
+    if not help_requested and not explicit_migration:
         try:
             plan, log = migration.migrate_if_needed(paths, env=environ, secret_store=secrets)
             if plan.reason == "migrate":
@@ -903,7 +914,7 @@ def run(
         )
 
     quiet = bool(getattr(args, "quiet", False)) or bool(config.get("core.quiet"))
-    if not quiet:
+    if not quiet and not preview:
         bash_v1.maybe_offer(environ)
     presented = output_mod.normalize(getattr(args, "output", "rich") or "rich")
     style = "basic" if output_mod.is_structured(presented) else presented
@@ -944,7 +955,8 @@ def run(
     try:
         command = str(getattr(args, "command", "") or "")
         _announce_version(ctx, command)
-        with addon_writer(command, config_path, file_data), operations_mod.tracked(ctx, command):
+        tracking = nullcontext() if preview else operations_mod.tracked(ctx, command)
+        with addon_writer(command, config_path, file_data), tracking:
             _preflight(ctx, command, args)
             return int(func(ctx, args) or 0)
     except AapDemoError as exc:
