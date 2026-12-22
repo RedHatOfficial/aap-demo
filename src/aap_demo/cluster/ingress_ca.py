@@ -486,7 +486,10 @@ def _thumbprint(pem: str) -> str:
 
 def _windows_add_command(path: Path) -> str:
     """The System32 certutil the importer runs, not whichever certutil is first on PATH."""
-    return f'{WINDOWS_CERTUTIL} -user -addstore Root "{path}"'
+    # PowerShell single-quoted literals preserve dollar signs and backticks.
+    executable = WINDOWS_CERTUTIL.replace("'", "''")
+    certificate = str(path).replace("'", "''")
+    return f"& '{executable}' -user -addstore Root '{certificate}'"
 
 
 def _windows_trusts(ctx: AppContext, path: Path, _system: str) -> bool:
@@ -520,14 +523,14 @@ def _import_windows(ctx: AppContext, path: Path, system: str) -> List[str]:
     """Add the CA to the current user's Root store, then remove the ones it replaces."""
     command = _windows_add_command(path)
     if not prompts.can_ask(ctx.env):
-        return [f"Run this, and choose Yes when Windows asks: {command}"]
+        return [f"Run in PowerShell and choose Yes when Windows asks: {command}"]
     ctx.console.note("Windows will ask whether to install the ingress CA certificate. Choose Yes.")
     added = ctx.runner.run(
         [WINDOWS_CERTUTIL, "-user", "-addstore", "Root", str(path)],
         timeout=WINDOWS_CONFIRM_TIMEOUT,
     )
     if not added.ok or not _windows_trusts(ctx, path, system):
-        return [f"Windows did not add it. Run this, and choose Yes: {command}"]
+        return [f"Windows did not add it. Run in PowerShell and choose Yes: {command}"]
     current = _thumbprint(path.read_text(encoding="utf-8"))
     stale = _windows_stale_cas(ctx, current)
     if stale:

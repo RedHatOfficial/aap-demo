@@ -625,7 +625,7 @@ def test_windows_never_opens_the_confirm_dialog_without_a_terminal(
 
     assert ingress_ca.install(app_ctx, system="Windows") is False
     assert store.ran("-user", "-addstore") == []
-    assert f"{ingress_ca.WINDOWS_CERTUTIL} -user -addstore Root" in app_ctx.console.stderr
+    assert f"& '{ingress_ca.WINDOWS_CERTUTIL}' -user -addstore Root" in app_ctx.console.stderr
     assert "nss-tools" not in app_ctx.console.stderr
     assert "no known CA trust directory" not in app_ctx.console.stderr
 
@@ -751,3 +751,11 @@ def test_keychain_offer_refuses_a_changed_certificate(app_ctx, monkeypatch, tmp_
     ingress_ca.offer_macos_trust(app_ctx)
     assert "changed" in app_ctx.console.stderr
     assert not app_ctx.runner.called("/usr/bin/sudo")
+
+
+def test_windows_manual_import_uses_powershell_literals(monkeypatch):
+    exe = r"C:\Windows Tools\System32\certutil.exe"
+    monkeypatch.setattr(ingress_ca, "WINDOWS_CERTUTIL", exe)
+    path = Path("O'Brien $demo & files") / "ca.crt"
+    escaped = str(path).replace("'", "''")
+    assert ingress_ca._windows_add_command(path) == f"& '{exe}' -user -addstore Root '{escaped}'"
