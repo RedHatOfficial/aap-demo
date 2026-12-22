@@ -3,13 +3,13 @@
 Prepared 2026-12-21 from evidence in `RedHatOfficial/aap-demo` (branch `main`)
 plus live checks of GitHub, PyPI, and bestpractices.dev.
 
-**Status:** aap-demo is **not yet registered** on bestpractices.dev (both
-`/en/projects/aap-demo` and `/en/projects/RedHatOfficial/aap-demo` return 404).
-Registration requires a GitHub login, so this sheet is ready to paste into the
-form once you register the project.
+**Draft for maintainer review.** Search the [project directory](https://www.bestpractices.dev/en/projects)
+by repository URL before registering. A failed lookup by repository slug does not determine registration.
 
-Badge rules reminder: to pass a level you must meet **all MUST** criteria for that
-level; SHOULD/SUGGESTED criteria are optional and do not block the badge.
+Check the [official criteria](https://www.bestpractices.dev/en/criteria) before submitting.
+Record evidence for each required answer and explain exceptions to recommendations.
+The seven-day response target in this PR is a proposed change from 48 hours.
+Maintainers must confirm the policy separately from the evidence of actual response times.
 
 ---
 
@@ -28,8 +28,7 @@ level; SHOULD/SUGGESTED criteria are optional and do not block the badge.
 
 ## 2. Passing level — answers (67 criteria)
 
-Justification text below is written to paste directly into the form's
-"justification" field. Evidence URLs point at `main`.
+These are proposed answers. Check the evidence against the release being assessed and resolve pending items.
 
 ### Basics
 
@@ -77,9 +76,9 @@ Justification text below is written to paste directly into the form's
 
 | ID | Answer | Justification / evidence |
 | --- | --- | --- |
-| vulnerability_report_process | **Met** | SECURITY.md publishes the process: email secalert@redhat.com, do not open public issues, 7-day response commitment, coordinated disclosure. https://github.com/RedHatOfficial/aap-demo/blob/main/SECURITY.md |
+| vulnerability_report_process | **Met** | SECURITY.md publishes the process: email secalert@redhat.com, do not open public issues, proposed seven-day response target, coordinated disclosure. https://github.com/RedHatOfficial/aap-demo/blob/main/SECURITY.md |
 | vulnerability_report_private | **Met** | SECURITY.md directs reports to a private security email (secalert@redhat.com) and explicitly says not to use public issues. |
-| vulnerability_report_response | **Met** *(or N/A — see note)* | SECURITY.md commits to an initial response within 7 days (criterion allows ≤ 14 days). If no vulnerability reports were received in the last 6 months, you may instead select N/A with justification "No vulnerability reports received in the last 6 months." **Confirm with Chad which applies.** |
+| vulnerability_report_response | **Pending** | Review all reports received in the last six months. Confirm an initial response within 14 days for each, or use N/A if none were received. A policy target alone cannot establish compliance. |
 
 ### Build
 
@@ -113,8 +112,8 @@ Justification text below is written to paste directly into the form's
 
 | ID | Answer | Justification / evidence |
 | --- | --- | --- |
-| know_secure_design | **Met — DRAFT, needs attestation** | Draft: "Lead developers (Chad Ferman, @chadmf, and Adam Knochowski, @aknochow) design secure software: least-privilege CI (read-only top-level `permissions:` in every workflow), `persist-credentials: false` enforced by test, SHA-pinned actions, secret scanning with detect-secrets baseline, threat-aware add-on wiring (SSRF allow-lists, hostAliases, route CA trust documented in ADR-017/023)." **@chadmf and @aknochow must confirm this is accurate and acceptable to state.** |
-| know_common_errors | **Met — DRAFT, needs attestation** | Draft: "Lead developers (Chad Ferman, @chadmf, and Adam Knochowski, @aknochow) know common error classes for deployment tooling and mitigate each: command injection (shellcheck, explicit quoting, no eval of user input), secret leakage (detect-secrets + .secrets.baseline, OS keyring instead of files), path traversal (explicit tar extraction filter, #475), SSRF/allow-list bypass (AO SSRF allow-list + hostAliases, ADR-017/023), token persistence (persist-credentials: false enforced in CI, #419/#529)." **@chadmf and @aknochow to confirm.** |
+| know_secure_design | **Pending** | Ask a lead developer to describe their secure design knowledge and relevant project practices. |
+| know_common_errors | **Pending** | Ask a lead developer to confirm familiarity with common implementation errors and how the project prevents them. |
 
 ### Cryptography (mostly N/A — the tool does not implement crypto)
 
@@ -141,9 +140,9 @@ Justification text below is written to paste directly into the form's
 
 | ID | Answer | Justification / evidence |
 | --- | --- | --- |
-| vulnerabilities_fixed_60_days | **Met** | No known unpatched medium-or-higher severity vulnerabilities publicly known for >60 days. Dependabot watches actions weekly; detect-secrets and Scorecard run continuously. |
-| vulnerabilities_critical_fixed | **Met** (SHOULD) | SECURITY.md + Red Hat secalert process commits to rapid coordinated fixes. |
-| no_leaked_credentials | **Met** | detect-secrets with a committed `.secrets.baseline` runs in CI and pre-commit; no valid private credentials in the public repo; CI tokens are not persisted (enforced by tests). |
+| vulnerabilities_fixed_60_days | **Pending** | Check the issue history and advisories for unresolved public vulnerabilities. Automated dependency updates alone cannot establish this. |
+| vulnerabilities_critical_fixed | **Pending** | Review actual remediation times against the criterion. The disclosure policy alone cannot establish this. |
+| no_leaked_credentials | **Pending** | Confirm the review of scanner findings and baseline entries with maintainers. Never paste sensitive data into this worksheet. |
 
 ### Static / dynamic analysis
 
@@ -160,10 +159,8 @@ Justification text below is written to paste directly into the form's
 
 ### Passing-level summary
 
-- **Met:** 55 | **N/A (allowed):** 11 | **Not met:** 1 (dynamic_analysis — SUGGESTED, non-blocking)
-- **Needs your input:** know_secure_design + know_common_errors attestations; vulnerability_report_response (Met vs N/A
-  depending on report history).
-- **Conclusion: the Passing-level badge is achievable now**, once the two attestations are confirmed.
+The response record, secure development knowledge and vulnerability management evidence are still pending.
+Recount the outcomes after the maintainers confirm these items and review applicability.
 
 ---
 
@@ -187,7 +184,7 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
 - documentation_achievements — README already carries the OpenSSF Scorecard badge; add the Best Practices badge within
   48h of recognition (process exists).
 - report_tracker — GitHub issues.
-- vulnerability_response_process — SECURITY.md documents intake → 7d response → fix → coordinated disclosure.
+- vulnerability_response_process — confirm the proposed seven-day response policy before citing it.
 - coding_standards — style guides identified per language: ruff config (Python), .yamllint, .markdownlint.json,
   .shellcheckrc, .ansible-lint, .editorconfig, conventional commits.
 - coding_standards_enforced — pre-commit + CI enforce all of the above automatically.
@@ -217,8 +214,8 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
   enforcement.
 - tests_documented_added — included in change-proposal instructions (CONTRIBUTING.md, PR template).
 - warnings_strict — ruff/mypy strict-ish settings; same caveat as Passing (optional strengthening).
-- implement_secure_design — see know_secure_design attestation; concrete measures listed above (least-privilege CI,
-  pinned actions, secret scanning, SSRF handling).
+- implement_secure_design — confirm the pending design attestation and review least-privilege CI,
+  pinned actions, secret scanning and request handling.
 - crypto_weaknesses — no project crypto; platform TLS defaults only.
 - crypto_credential_agility — credentials (pull secret, tokens, AAP admin password) are stored in the OS credential
   store via `keyring`, separate from project files/config.
@@ -312,25 +309,14 @@ grows external (unassociated) contributors and per-file licensing is adopted.
 
 ## 5. Open questions for you before submitting
 
-1. **know_secure_design / know_common_errors** — confirm (or edit) the drafted
-   attestations in §2. These name @chadmf and @aknochow as the lead
-   developers; the form requires a real statement from each.
-2. **vulnerability_report_response** — have any vulnerability reports been received
-   in the last 6 months? If not, answer N/A instead of Met.
-3. **vulnerability_report_credit (Silver)** — any vulnerability reports resolved in
-   the last 12 months? If none, N/A.
-4. **build_repeatable (Silver)** — claim N/A ("no compiled build for end users") or
-   Met with the pinned-hatchling determinism argument?
-5. **hardening (Silver)** — N/A justification or partial Met?
-6. Registration on bestpractices.dev needs your GitHub login; the project slug
-   will likely be `aap-demo` or `RedHatOfficial/aap-demo` (both currently 404).
+1. Who can attest to secure design knowledge and familiarity with common errors?
+2. Did every report in the past six months receive a response within 14 days? Record only aggregate results.
+3. Which reports were resolved in the past year, and did reporters receive credit where appropriate?
+4. Can a second builder reproduce the release artifacts?
+5. Which hardening measures apply to the released package?
+6. Has someone registered this repository with the badge program?
 
-## 6. Note: the newer "OpenSSF Baseline" (OSPS Baseline)
+## 6. OpenSSF Baseline
 
-bestpractices.dev now also supports the **OpenSSF Baseline** criteria set (64
-controls, baseline.openssf.org, synced into the badge app as of 2026). If the
-registration form you see offers "OpenSSF Baseline" instead of the classic
-Passing/Silver/Gold metal badges, tell me and I will map these same answers onto
-the 64 baseline controls (most map 1:1; the baseline adds MFA/branch-protection
-and CI-permission controls that aap-demo already satisfies via GitHub settings
-and read-only workflow permissions).
+Evaluate the [OpenSSF Baseline](https://baseline.openssf.org/) separately if the project pursues it.
+Record supporting evidence for repository settings and CI controls before claiming compliance.
