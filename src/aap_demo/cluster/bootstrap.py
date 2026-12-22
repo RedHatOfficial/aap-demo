@@ -63,6 +63,22 @@ def _which(name: str) -> Optional[str]:
     return shutil.which(name)
 
 
+def _optional_step(ctx: AppContext, action: Callable[[], Any], message: str) -> bool:
+    """Close the active checklist step even when the optional command failed."""
+    try:
+        result = action()
+    except (AapDemoError, OSError) as exc:
+        detail = str(exc)
+    else:
+        if result.ok:
+            return True
+        detail = result.stderr.strip() or result.stdout.strip()
+    ctx.console.fail_step(message)
+    if detail:
+        ctx.console.warn(detail)
+    return False
+
+
 def _set_crc_config(ctx: AppContext, setting: str, value: str) -> None:
     """Stop create when CRC does not accept a setting. The VM would otherwise
     start at CRC's own defaults while the checklist said the setting applied.
@@ -882,47 +898,45 @@ def _create(
     podman = which("podman")
     if podman:
         ctx.console.step("Registering the podman remote connection")
-        added = ctx.runner.run(
-            [
-                "podman",
-                "system",
-                "connection",
-                "add",
-                "aap-demo",
-                "--identity",
-                str(key),
-                "ssh://core@127.0.0.1:2222/run/podman/podman.sock",
-            ]
-        )
-        if added.ok:
+        if _optional_step(
+            ctx,
+            lambda: ctx.runner.run(
+                [
+                    "podman",
+                    "system",
+                    "connection",
+                    "add",
+                    "aap-demo",
+                    "--identity",
+                    str(key),
+                    "ssh://core@127.0.0.1:2222/run/podman/podman.sock",
+                ]
+            ),
+            "Could not register the podman connection.",
+        ):
             ctx.console.progress("podman --connection aap-demo build .")
             ctx.console.checkpoint("Podman remote connection registered")
-        else:
-            detail = (added.stderr or added.stdout or "").strip()
-            ctx.console.warn(
-                "Could not register the podman connection." + (f" {detail}" if detail else "")
-            )
 
     _install_metrics(ctx, sleep=sleep)
     install_nfs(ctx)
     coredns.configure(ctx, sleep=sleep)
 
     ctx.console.step("Setting inotify limits")
-    limits = ssh_mod.exec_remote(
-        ctx.runner,
-        key,
-        "sysctl",
-        "-w",
-        "fs.inotify.max_user_watches=2099999999",
-        "fs.inotify.max_user_instances=2099999999",
-        "fs.inotify.max_queued_events=2099999999",
-        sudo=True,
-    )
-    if limits.ok:
+    if _optional_step(
+        ctx,
+        lambda: ssh_mod.exec_remote(
+            ctx.runner,
+            key,
+            "sysctl",
+            "-w",
+            "fs.inotify.max_user_watches=2099999999",
+            "fs.inotify.max_user_instances=2099999999",
+            "fs.inotify.max_queued_events=2099999999",
+            sudo=True,
+        ),
+        "Could not set inotify limits.",
+    ):
         ctx.console.checkpoint("inotify limits configured")
-    else:
-        detail = (limits.stderr or limits.stdout or "").strip()
-        ctx.console.warn("Could not set inotify limits." + (f" {detail}" if detail else ""))
 
     _ensure_stable(ctx, secret, sleep=sleep)
     from aap_demo.cluster import ingress_ca

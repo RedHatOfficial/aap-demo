@@ -56,7 +56,7 @@ properties:
 
   pv_size_gb:
     type: integer
-    minimum: 10
+    minimum: 15
     default: 100
     title: PV size (GB)
     description: Size in GB of the LVMS-backed persistent volume pool.

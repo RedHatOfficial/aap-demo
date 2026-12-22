@@ -1224,3 +1224,37 @@ def test_create_bounds_setup_timeouts_with_diagnostics(app_ctx, tmp_path, monkey
     assert call.timeout is not None
     assert "github.com/crc-org/crc/issues" in (caught.value.hint or "")
     assert "Next:" not in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_optional_steps_stay_failed_when_create_advances(app_ctx, tmp_path, monkeypatch, timeout):
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    states = {}
+    monkeypatch.setattr(
+        app_ctx.console, "finish_checklist", lambda: states.update(app_ctx.console.task_states())
+    )
+
+    def optional(argv):
+        if argv[0] == "podman" or "sysctl" in " ".join(argv):
+            if timeout:
+                raise AapDemoError("command timed out")
+            return CompletedCommand(tuple(argv), 1, stderr="unavailable")
+        return _ssh(argv)
+
+    runner._rules[:0] = [(("podman",), optional), (("ssh",), optional)]
+    bootstrap.create(app_ctx, sleep=lambda _: None, host=(8, 32768), which=lambda name: name)
+    assert states["Registering the podman remote connection"] == "failed"
+    assert states["Setting inotify limits"] == "failed"
+    assert states["Installing metrics-server"] == "done"
+    assert "Next:" in app_ctx.console.stdout
+
+
+def test_microshift_volume_floor_is_checked_before_crc(app_ctx):
+    from aap_demo.core import config
+    from aap_demo.core.errors import ConfigError
+
+    for size in (10, 14):
+        with pytest.raises(ConfigError, match="pv_size_gb"):
+            config.resolve(env={"CRC_PV_SIZE": str(size)})
+    assert config.resolve(env={"CRC_PV_SIZE": "15"}).get("crc.pv_size_gb") == 15
+    assert not app_ctx.runner.calls
