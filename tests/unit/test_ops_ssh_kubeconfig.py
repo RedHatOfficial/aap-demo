@@ -361,3 +361,29 @@ def test_config_set_pull_secret_stores_the_path_the_user_gave(app_ctx: AppContex
     text = app_ctx.paths.config_file.read_text(encoding="utf-8")
     assert "pull-secret.txt" in text
     assert "pull-secret =" in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize(
+    ("editor", "expected"),
+    [
+        (r"C:\Tools\vim.exe -f", [r"C:\Tools\vim.exe", "-f"]),
+        (r"\\server\share\vim.exe", [r"\\server\share\vim.exe"]),
+        (
+            r""""C:\Users\O'Brien\My Tools\edit.exe" --wait""",
+            [r"C:\Users\O'Brien\My Tools\edit.exe", "--wait"],
+        ),
+    ],
+)
+def test_windows_editor_paths(editor, expected):
+    assert ops._editor_command(editor, windows=True) == expected
+
+
+@pytest.mark.parametrize("editor", ["  ", '"" --wait', '"broken'])
+@pytest.mark.parametrize("windows", [True, False])
+def test_invalid_editor_raises_usage_error(editor, windows):
+    with pytest.raises(ops.UsageError, match="EDITOR"):
+        ops._editor_command(editor, windows=windows)
+
+
+def test_posix_editor_keeps_escaped_spaces():
+    assert ops._editor_command(r"/my\ tools/vim -f", windows=False) == ["/my tools/vim", "-f"]
