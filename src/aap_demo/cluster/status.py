@@ -31,7 +31,7 @@ AVAILABLE_ADDONS = (
     "portal",
     "setup-pah",
     "ao",
-    "apme-eap",
+    "amce",
     "local-cache",
     "product-demos",
     "product-demo-satellite",
@@ -372,6 +372,8 @@ def _ao_credentials(runner: Any, addons_enabled: List[str]) -> Optional[Credenti
 
 def _addon_statuses(ctx: AppContext, addons_enabled: List[str]) -> List[AddonStatus]:
     statuses = []
+    # ADR-059: config written before the rebrand still lists apme-eap.
+    addons_enabled = ["amce" if name == "apme-eap" else name for name in addons_enabled]
     for name in AVAILABLE_ADDONS:
         enabled: Optional[bool] = name in addons_enabled
         source = None

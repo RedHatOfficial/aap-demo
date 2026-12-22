@@ -11,8 +11,8 @@
 - name: Fetch the verified external plugin artifact
   ansible.builtin.command:
     argv:
-      - bash
-      - "{{ collection_root }}/ci/fetch-plugin-artifact.sh"
+      - python3
+      - "{{ collection_root }}/ci/fetch-plugin-artifact.py"
       - "{{ apme_image_build_artifact_dir.path }}"
   environment:
     GH_TOKEN: >-

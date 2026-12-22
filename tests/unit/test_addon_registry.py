@@ -9,7 +9,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from aap_demo.addons import get, names, needs_cluster, registry
+from aap_demo.addons import (
+    canonical_name,
+    deprecation_notice,
+    get,
+    names,
+    needs_cluster,
+    registry,
+)
 from aap_demo.addons.base import Addon
 from aap_demo.addons.common import playbook_job
 from aap_demo.addons.shell import ShellAddon
@@ -43,8 +50,8 @@ def test_kinds_and_listed_names() -> None:
     assert get("ollama").kind == "native"
     assert get("ollama").public is False
     assert names() == [
+        "amce",
         "ao",
-        "apme-eap",
         "eda-playground",
         "fleet",
         "keycloak",
@@ -189,3 +196,15 @@ def test_playbook_job_failure_keeps_the_logs_and_still_cleans_up(app_ctx) -> Non
     assert "TASK failed" in hint
     assert hint.count("forbidden") == 2
     assert sum(1 for c in runner.calls if c.argv[:2] == ("kubectl", "delete")) == 3
+
+
+def test_amce_legacy_alias_and_notice() -> None:
+    # ADR-059: apme-eap resolves to the rebranded amce addon and warns users.
+    assert get("apme-eap") is get("amce")
+    notice = deprecation_notice("apme-eap")
+    assert notice is not None and "amce" in notice
+    assert deprecation_notice("amce") is None
+    assert deprecation_notice(None) is None
+    assert canonical_name("apme-eap") == "amce"
+    assert canonical_name("ao-eap") == "ao"
+    assert canonical_name(None) is None

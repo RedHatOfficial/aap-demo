@@ -21,7 +21,7 @@
     fail_msg: >-
       configure_github_secrets is true but neither github_token nor a complete GitHub App
       configuration was provided. Set GITHUB_TOKEN or GitHub App vars in
-      {{ lookup('env', 'HOME') }}/.aap-demo/apme-eap-vars.yml
+      {{ lookup('env', 'HOME') }}/.aap-demo/apme-eap/vars.yml
 
 - name: Warn if using token-only mode  # noqa: var-naming[no-role-prefix]
   ansible.builtin.debug:

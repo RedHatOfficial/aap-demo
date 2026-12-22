@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "addons/apme-eap/ci/build-image.sh"
+SCRIPT = ROOT / "addons/apme-eap/ci/build-image.py"
 SHA = "a" * 40
 DIGEST = "sha256:" + "b" * 64
 PLUGINS = (
@@ -169,7 +170,7 @@ sys.exit(1)
         path.chmod(0o755)
 
     def run_build(self, *args, ok=True):
-        result = subprocess.run(["bash", str(SCRIPT), "--output-dir", str(self.work / "output"),
+        result = subprocess.run([sys.executable, str(SCRIPT), "--output-dir", str(self.work / "output"),
                                  *args], env=self.env, capture_output=True, text=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

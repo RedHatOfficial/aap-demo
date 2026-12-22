@@ -1,4 +1,4 @@
-# Preload a normalized, verified pack produced by ci/fetch-plugin-artifact.sh.
+# Preload a normalized, verified pack produced by ci/fetch-plugin-artifact.py.
 # Build context must contain plugin-pack.tar.gz and ci/extract-plugin-pack.py.
 # Stage the extractor beside the resolver output under ci/ before building.
 # Source artifact.env and pass its metadata as runtime build arguments:

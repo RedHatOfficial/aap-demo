@@ -1,8 +1,9 @@
-# APME Playbook Addon - Test Plan
+# AMCE Playbook Addon - Test Plan
 
 ## Overview
 
-This test plan validates the AAP-native execution approach for the APME addon, which uses
+This test plan validates the AAP-native execution approach for the AMCE (formerly APME)
+addon, which uses
 Ansible playbooks with `ansible.builtin.uri` to interact with AAP's REST API.
 
 ## Test Environment
@@ -31,13 +32,13 @@ Ansible playbooks with `ansible.builtin.uri` to interact with AAP's REST API.
 
 **Prerequisites**:
 
-- Fresh AAP deployment (no prior APME addon runs)
+- Fresh AAP deployment (no prior AMCE addon runs)
 - No `aap-api-token` secret exists
-- No APME resources in AAP
+- No AMCE resources in AAP
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap`
+1. Run: `aap-demo enable amce`
 2. When prompted for GitHub: choose **App or PAT**, then **one** catalog org prompt
    (portal sync wording); not both App and PAT
 3. Observe console output
@@ -54,7 +55,7 @@ Ansible playbooks with `ansible.builtin.uri` to interact with AAP's REST API.
   - Job Template: `Deploy APME`
 - ✅ Job launched in AAP
 - ✅ Console displays AAP Web UI link
-- ✅ APME namespace created with pods running
+- ✅ AMCE namespace created with pods running
 
 **Validation Commands**:
 
@@ -65,12 +66,12 @@ kubectl get secret aap-api-token -n aap-operator
 # Check venv
 ls ~/.aap-demo/apme-eap-venv/
 
-# Check APME deployment
+# Check AMCE deployment
 kubectl get pods -n apme
 kubectl get route -n apme
 ```
 
-**Pass Criteria**: All resources created, job completes successfully, APME portal accessible
+**Pass Criteria**: All resources created, job completes successfully, AMCE portal accessible
 
 ---
 
@@ -86,7 +87,7 @@ kubectl get route -n apme
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap` (second time)
+1. Run: `aap-demo enable amce` (second time)
 2. Observe console output
 
 **Expected Results**:
@@ -124,7 +125,7 @@ kubectl get secret aap-api-token -n aap-operator -o jsonpath='{.data.token}' | b
 **Steps**:
 
 1. Delete token secret: `kubectl delete secret aap-api-token -n aap-operator`
-2. Run: `./aap-demo.sh enable apme-eap`
+2. Run: `aap-demo enable amce`
 3. Check token creation output
 
 **Expected Results**:
@@ -157,12 +158,12 @@ curl -k -H "Authorization: Bearer $AAP_TOKEN" "$AAP_HOST/api/controller/v2/me/" 
 
 **Prerequisites**:
 
-- Clean AAP (no APME resources)
+- Clean AAP (no AMCE resources)
 - Token exists
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap`
+1. Run: `aap-demo enable amce`
 2. Check AAP Web UI: Resources → Projects/Inventories/Templates
 
 **Expected Results**:
@@ -206,7 +207,7 @@ kubectl exec -n aap-operator $POD -- ls -la /var/lib/awx/projects/ | grep aap-de
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap`
+1. Run: `aap-demo enable amce`
 2. Watch console output during job execution
 3. Click AAP Web UI link from console
 
@@ -241,7 +242,7 @@ kubectl exec -n aap-operator $POD -- ls -la /var/lib/awx/projects/ | grep aap-de
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap`
+1. Run: `aap-demo enable amce`
 2. Check for API errors related to `project.openshift.io`
 
 **Expected Results**:
@@ -275,7 +276,7 @@ grep -r "ProjectRequest" addons/apme-eap/roles/openshift_apme_setup/tasks/ || ec
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap`
+1. Run: `aap-demo enable amce`
 2. Check file copy output
 
 **Expected Results**:
@@ -312,14 +313,14 @@ kubectl exec -n aap-operator $POD -- ls /var/lib/awx/projects/aap-demo-apme-*/pl
 
 **Steps**:
 
-1. Run: `./aap-demo.sh disable apme-eap` or `./aap-demo.sh enable apme-eap --delete`
+1. Run: `aap-demo disable amce`
 2. Verify cleanup
-3. Run: `./aap-demo.sh enable apme-eap` again
+3. Run: `aap-demo enable amce` again
 
 **Expected Results**:
 
 - ✅ Namespace deleted
-- ✅ Vars file removed
+- ✅ Namespace UID record removed (user vars are preserved)
 - ✅ Token secret preserved (optional)
 - ✅ AAP resources may remain (not critical)
 - ✅ Re-deploy works without errors
@@ -329,7 +330,7 @@ kubectl exec -n aap-operator $POD -- ls /var/lib/awx/projects/aap-demo-apme-*/pl
 ```bash
 # After disable
 kubectl get namespace apme  # Should not exist
-ls ~/.aap-demo/apme-eap-vars.yml  # Should not exist
+ls ~/.aap-demo/apme-eap/namespace-uid  # Should not exist
 
 # After re-enable
 kubectl get pods -n apme  # Should exist again
@@ -349,7 +350,7 @@ kubectl get pods -n apme  # Should exist again
 
 **Steps**:
 
-1. Run: `./aap-demo.sh enable apme-eap`
+1. Run: `aap-demo enable amce`
 
 **Expected Results**:
 
@@ -446,7 +447,7 @@ cleared on re-enable; galaxy seed succeeds.
 2. Corrupt it:
    `kubectl create secret generic aap-admin-password -n aap-operator \
    --from-literal=password=WRONG --dry-run=client -o yaml | kubectl apply -f -`
-3. Run: `./aap-demo.sh enable apme-eap`
+3. Run: `aap-demo enable amce`
 4. Restore: `kubectl apply -f /tmp/aap-secret.yaml`
 
 **Expected Results**:
@@ -461,37 +462,26 @@ cleared on re-enable; galaxy seed succeeds.
 
 ### TC-013: GitHub catalog org (portal sync) — manual only
 
-**Objective**: Verify org is collected once per enable, persisted once in creds, for
-both PAT and App paths. Not covered by
-`./test/test-apme-eap-add-repository-ai.sh` (static wiring only).
+**Objective**: Verify the portal's Git Repositories sync uses the configured org. The v1
+interactive org/creds wizard was removed with the bash launcher; the org now comes from
+`apme_github_catalog_org` (`addons/apme-eap/defaults.yml`, overridable in
+`~/.aap-demo/apme-eap/vars.yml`). Not covered by
+`./test/test-apme-eap-add-repository-ai.py` (static wiring only).
 
 **Prerequisites**:
 
-- `./test/test-apme-eap-add-repository-ai.sh` passes in CI
-- Optional clean slate: `./addons/apme-eap/deploy.sh --delete --purge-creds`
-  (or remove duplicate `github_catalog_org` keys manually)
+- `./test/test-apme-eap-add-repository-ai.py` passes in CI
+- Optional clean slate: `aap-demo disable amce --purge-creds` (removes legacy saved
+  GitHub credentials from `~/.aap-demo/apme-eap-github-creds.yml`)
 
-**Steps (PAT)**:
+**Steps**:
 
-1. Run interactive enable; answer **y** to GitHub; choose **P**
-2. Enter org when prompted (after A/P); enter PAT
-3. Confirm **no second** org prompt before deploy finishes
-4. Inspect `~/.aap-demo/apme-eap-github-creds.yml`: single
-   `github_catalog_org:` key; vars file contains `apme_github_catalog_org`
+1. Enable with GitHub integration configured (defaults or user vars)
+2. Confirm the deployment vars contain a single `apme_github_catalog_org`
+3. Confirm the portal's Git Repositories → Sync Now org matches the configured value
 
-**Steps (App)**:
-
-1. Purge creds or use fresh home; enable again; choose **A**
-2. Enter org once (after A/P), then App ID / client / secret / key path
-3. Same checks: one org prompt, one `github_catalog_org` in creds YAML
-
-**Steps (reuse saved org)**:
-
-1. Re-run enable with existing creds file (no `--purge-creds`)
-2. Confirm org is **not** prompted again; overlay/org in vars unchanged
-
-**Pass Criteria**: One interactive org prompt per fresh configure; creds file has at
-most one logical `github_catalog_org`; portal Git Repositories sync org matches vars.
+**Pass Criteria**: Portal sync org matches the configured `apme_github_catalog_org`;
+no interactive org prompt runs; no stale wizard state is required.
 
 ---
 
@@ -503,7 +493,7 @@ most one logical `github_catalog_org`; portal Git Repositories sync org matches 
 
 **Steps**:
 
-1. Time full deployment: `time ./aap-demo.sh enable apme-eap`
+1. Time full deployment: `time aap-demo enable amce`
 
 **Acceptance Criteria**:
 
@@ -637,7 +627,7 @@ echo "=== APME Addon Smoke Test ==="
 # TC-003: Token creation
 echo "TEST: Token auto-creation"
 kubectl delete secret aap-api-token -n aap-operator 2>/dev/null || true
-./aap-demo.sh enable apme-eap
+aap-demo enable amce
 kubectl get secret aap-api-token -n aap-operator || exit 1
 echo "✅ PASS: Token created"
 

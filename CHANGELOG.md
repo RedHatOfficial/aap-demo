@@ -2,11 +2,66 @@
 
 ## Unreleased
 
+- AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
+  merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
+  With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
+  `AAP_DEMO_DIR` takes precedence and uses `$AAP_DEMO_DIR/addons/apme-eap/vars.yml`.
 - PowerShell shell completion keeps skipping empty choices when newer argcomplete releases reshape
   the completion-file reader. The empty-line filter now matches argcomplete's `Get-Content` reader
   by the completion-file variable instead of the whole line, so upstream template changes
   (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
   From #599.
+- `amce`: the v1 bash launcher (`addons/apme-eap/deploy.sh` + `lib.sh`) is removed;
+  `enable`/`disable`/`status` run natively in Python through the `aap-demo` CLI, and
+  the v1 `aap-demo.sh` now points `apme-eap` users at `aap-demo enable amce`. The
+  Windows gate no longer recommends WSL2: the Ansible control node in the deployment
+  playbooks is macOS/Linux only, and the gate says so directly. The AMCE test
+  harnesses (artifact resolver, plugin pack, delivery contract, Add repository + AI
+  static checks, helm bootstrap platform, CRC OAuth URL) are Python now; the OAuth URL
+  cases moved into the `tests/unit` suite.
+
+- `amce`: `enable amce` reuses the stored 0600 Quay read-only auth file when no
+  token is supplied, instead of prompting again. v1 persisted the credential
+  path in its vars file; the stored read-only robot file is the durable record
+  here. Set `AMCE_QUAY_PULL_TOKEN` (or delete the file) to rotate credentials.
+
+- `amce`: the preloaded-image Helm values replacement no longer requires the
+  portal image block to be exactly six lines. Configuring the registry pull
+  secret expands `pullSecrets: []` into a two-line list before the
+  replacement runs, which broke the fixed-count regular expression and left
+  the chart's default repository in place, failing the rendered-values
+  assertion (found during local testing).
+
+- `amce`: the V2 launcher now fails before any cluster change when `skopeo`,
+  `helm`, or `podman` is missing, with per-platform install guidance (macOS:
+  `podman machine init && podman machine start` after `brew install`). The
+  playbooks shell out to all three (portal image inspection, the isolated
+  six-plugin validation, Helm chart values); v1's `deploy.sh` auto-installed
+  skopeo/helm and the V2 port initially dropped the prerequisites, which
+  surfaced as mid-playbook failures during local testing.
+
+- AMCE rebrand (ADR-059): the `apme-eap` addon is now `amce`. `aap-demo enable amce` is the
+  canonical command; `apme-eap` keeps working as a deprecated alias that prints a rename
+  notice, and an existing enabled list migrates in place on the next enable. Every `APME_*`
+  environment variable keeps working alongside an `AMCE_*` alias that takes precedence
+  (`AMCE_EAP_AAP_PASSWORD`, `AMCE_EAP_OPENSHIFT_API_URL`, ...). The namespace (`apme`),
+  state directory, owner labels, and addon files keep their pre-rebrand names, so an
+  upgraded installation reuses its venv, vars file, and namespace UID record. `aap-demo
+  status`, `addon list`, and `addon info` report the new name.
+
+- `apme-eap`: the native launcher resolves the portal image reference and Quay pull
+  credentials itself, with the same values the v1 launcher used. `AMCE_PRELOADED_IMAGE_REF`
+  (or the legacy `APME_PRELOADED_IMAGE_REF`) overrides the image, accepts a `@sha256:`
+  digest or an architecture-pinned immutable tag, and an empty value selects the local
+  build. `AMCE_QUAY_USERNAME` / `AMCE_QUAY_PULL_TOKEN` (or `APME_*`) configure the
+  read-only pull credentials, `AMCE_PRELOADED_IMAGE_AUTH_FILE` reuses an existing
+  auth.json, and `AMCE_PRELOADED_IMAGE_PULL_SECRET` names the pull secret. An
+  architecture-suffixed tag that does not match the cluster nodes fails before any
+  cluster change. A missing Quay token is prompted for at a terminal (or with
+  `AAP_DEMO_INTERACTIVE=1`) and stored in the 0600 auth file, matching the v1
+  launcher; non-interactive runs keep the explicit error. See
+  [ADR-058](docs/adr/058-amce-operator-based-deployment.md).
+
 - The package metadata and the docs now list the project's maintainers, the main reviewers of the
   project. They show on the PyPI project page and in
   [Maintainers](docs/reference/maintainers.md). From #540.

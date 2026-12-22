@@ -1,4 +1,8 @@
-"""Exercise the deployment roles against local files and container-command doubles."""
+"""Exercise the deployment roles against local files and container-command doubles.
+
+The v1 bash helper tests (saved-image settings quoting, Quay auth file) went
+with the v1 launcher; their V2 equivalents live in tests/unit/test_apme_eap_addon.py.
+"""
 
 import hashlib
 import json
@@ -44,51 +48,6 @@ class InstalledPluginTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid package.json identity"):
                 validate(root)
 
-
-class SavedImageSettingsTests(unittest.TestCase):
-    def test_scalar_quoting_is_preserved_and_empty_reference_selects_fallback(self):
-        with tempfile.TemporaryDirectory() as directory:
-            variables = Path(directory) / "vars.yml"
-            variables.write_text('apme_preloaded_image_ref: "quay.io/example/portal:latest"\n'
-                                 'apme_preloaded_image_auth_file: "/path with spaces/auth.json"\n')
-            result = subprocess.run(
-                ["bash", "-c", 'source "$1"; apme_saved_yaml_value "$2" apme_preloaded_image_auth_file \'""\'; '
-                 'if apme_preloaded_image_selected "$2"; then exit 1; fi', "test", str(ADDON / "lib.sh"), str(variables)],
-                env={**os.environ, "APME_PRELOADED_IMAGE_REF": ""}, text=True, capture_output=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(), '"/path with spaces/auth.json"')
-
-
-class QuayAuthFileTests(unittest.TestCase):
-    def test_deployment_uses_the_shared_read_only_quay_username_by_default(self):
-        self.assertIn(
-            'QUAY_USERNAME:-ansible-automation-platform-dev-preview+devtools-read',
-            (ADDON / "deploy.sh").read_text(),
-        )
-
-    def test_registry_auth_file_contains_only_quay_credentials_and_is_private(self):
-        with tempfile.TemporaryDirectory() as directory:
-            auth_file = Path(directory) / "auth.json"
-            result = subprocess.run(
-                ["bash", "-c", 'source "$1"; apme_write_registry_auth_file "$2" "$3" "$4"',
-                 "test", str(ADDON / "lib.sh"), str(auth_file), "robot-user", "read-only-token"],
-                text=True, capture_output=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(auth_file.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(json.loads(auth_file.read_text()), {
-                "auths": {"quay.io": {"username": "robot-user", "password": "read-only-token",
-                                        "auth": "cm9ib3QtdXNlcjpyZWFkLW9ubHktdG9rZW4="}}
-            })
-
-    def test_quay_token_prompt_is_hidden(self):
-        script = (ADDON / "deploy.sh").read_text()
-        self.assertIn(
-            '_apme_eap_read_tty "Quay read-only token (hidden): " true',
-            script,
-        )
-        self.assertIn('read -r -s -p "$prompt_text" REPLY', script)
 
 @unittest.skipIf(shutil.which("ansible-playbook") is None, "ansible-playbook is not installed")
 class DeploymentImageTests(unittest.TestCase):
