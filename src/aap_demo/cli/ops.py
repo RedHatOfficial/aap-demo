@@ -343,25 +343,22 @@ def config(ctx: AppContext, args: argparse.Namespace) -> int:
 def _config_migrate(ctx: AppContext, args: argparse.Namespace) -> int:
     dry_run = bool(getattr(args, "dry_run", False))
     force = bool(getattr(args, "force", False))
-    if force and ctx.paths.config_file.is_file() and not ctx.paths.legacy_config_file.is_file():
-        raise UsageError(
-            "config migrate --force would replace config.yaml with defaults",
-            hint="The legacy config is already gone. Edit the current file, or remove it yourself.",
-        )
-
     plan = migration.plan(
         ctx.paths,
         secrets_available=ctx.secrets.available(),
         preserve_legacy=_preserve_legacy_migration_sources(),
         replace=force,
     )
+    if force and plan.reason == "fresh":
+        raise UsageError(
+            "config migrate --force would replace config.yaml with defaults",
+            hint=f"No legacy configuration found at {ctx.paths.legacy_config_file}.",
+        )
     if not plan.needed:
         ctx.console.info(f"Already migrated: {ctx.paths.config_file}")
         return 0
 
-    if force and not dry_run and ctx.paths.config_file.is_file():
-        ctx.paths.config_file.unlink()
-
+    # The writer replaces the YAML atomically after state and credentials succeed.
     log = migration.apply(ctx.paths, plan, secret_store=ctx.secrets, dry_run=dry_run)
     for line in log:
         ctx.console.out(line)
