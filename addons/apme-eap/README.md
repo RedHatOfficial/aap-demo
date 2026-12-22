@@ -111,7 +111,7 @@ This will:
 2. Create venv with full Ansible + collections (if not exists)
 3. Auto-discover your aap-demo environment (KUBECONFIG, cluster domain, AAP route/credentials)
 4. Run **setup-pah** when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists (configures AAP hub remotes)
-5. Generate the per-run playbook vars from `~/.aap-demo/apme-eap/vars.yml` and the discovered environment
+5. Generate the per-run playbook vars from `~/.local/state/aap-demo/addons/apme-eap/vars.yml` and the discovered environment
 6. Validate the selected portal image, or build it locally with the verified APME plugins, and run the portal Helm chart
 7. Seed AMCE galaxy servers from AAP (+ external PAH when configured) and enable PAH catalog sync
 
@@ -187,7 +187,7 @@ Environment auto-discovery:
   - Cluster architecture (x86/ARM)
     ↓
 Generate per-run vars, merged from:
-  ~/.aap-demo/apme-eap/vars.yml + discovered environment
+  ~/.local/state/aap-demo/addons/apme-eap/vars.yml + discovered environment
     ↓
 ansible-playbook playbooks/deploy_apme_portal.yml
     ↓
@@ -216,7 +216,7 @@ The Python launcher automatically discovers:
 - **aap_password** - From AAP secret
 - **openshift_project_name** - Fixed: `apme`
 
-The discovered values merge with your user-editable `~/.aap-demo/apme-eap/vars.yml`
+The discovered values merge with your user-editable `~/.local/state/aap-demo/addons/apme-eap/vars.yml`
 into a per-run vars file that is removed after the deploy.
 
 ### GitHub Integration (Manual Configuration)
@@ -224,7 +224,7 @@ into a per-run vars file that is removed after the deploy.
 To enable repository quality scanning, edit your user vars file:
 
 ```bash
-vim ~/.aap-demo/apme-eap/vars.yml
+vim ~/.local/state/aap-demo/addons/apme-eap/vars.yml
 ```
 
 Uncomment and fill in the GitHub section:
@@ -252,7 +252,7 @@ When GitHub integration is enabled, the portal crawls one GitHub **organization*
 
 The org is **not** prompted for: the v1 interactive GitHub wizard was removed together with
 the bash launcher. `apme_github_catalog_org` comes from `addons/apme-eap/defaults.yml`
-(default `Automation-Portal-ACME`) and can be overridden in `~/.aap-demo/apme-eap/vars.yml`.
+(default `Automation-Portal-ACME`) and can be overridden in `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
 Legacy wizard state in `~/.aap-demo/apme-eap-github-creds.yml` is only touched by
 `aap-demo disable amce --purge-creds`, which removes it.
 
@@ -261,14 +261,14 @@ the portal Helm values omit the GitHub catalog provider (`github: []`). The defa
 `defaults.yml` is a prompt/template example only—not an active crawl target.
 
 GitHub **App** or **Personal access token** settings follow the same path: configure them in
-`addons/apme-eap/defaults.yml` or `~/.aap-demo/apme-eap/vars.yml` before enabling. The
+`addons/apme-eap/defaults.yml` or `~/.local/state/aap-demo/addons/apme-eap/vars.yml` before enabling. The
 launcher itself only prompts for the Quay read-only token when it must resolve or build
 the portal image.
 
 ### RHDH hub image tag
 
 The RHDH hub container tag defaults to **`1.10`** in `addons/apme-eap/defaults.yml`
-(`rhdh_image_tag`). Override in `~/.aap-demo/apme-eap/vars.yml` and re-run
+(`rhdh_image_tag`). Override in `~/.local/state/aap-demo/addons/apme-eap/vars.yml` and re-run
 `aap-demo enable amce`. The standalone portal addon reads the same default for its ARM
 profile (`DEFAULT_RHDH_TAG` env still overrides). Policy and architecture split (registry vs tag)
 are documented in [ADR-019](../../docs/adr/019-apme-playbook-addon.md) (**Supported RHDH hub
@@ -282,7 +282,7 @@ Helm provider (configure real LLM providers in **Git Repositories → Modernizat
 providers** after deploy). The register-git scaffolder uses a single **GitHub repository URL**
 field (`GitHubRepoUrlField`).
 
-To disable the Add repository button or AI UI without editing templates, set in `~/.aap-demo/apme-eap/vars.yml`:
+To disable the Add repository button or AI UI without editing templates, set in `~/.local/state/aap-demo/addons/apme-eap/vars.yml`:
 
 ```yaml
 apme_add_repository_button_enabled: false
@@ -304,7 +304,7 @@ For detailed GitHub setup instructions, see the
 
 ### Advanced Configuration
 
-Edit `~/.aap-demo/apme-eap/vars.yml` to customize:
+Edit `~/.local/state/aap-demo/addons/apme-eap/vars.yml` to customize:
 
 - **apme_source_repo** - External GitHub repository for the verified plugin artifact (default: `ansible/ansible-rhdh-plugins`)
 - **apme_source_ref** - `latest`, a packaging workflow SHA, `run:<id>`, or `plugin:<full-sha>`; empty uses `latest`
@@ -402,7 +402,7 @@ conflicts):
 
 Playbook substitutions (GitHub catalog org, SSL bypass, hostAliases, and so on) target the
 overlay only. Override `portal_helm_chart_version` in `defaults.yml` or
-`~/.aap-demo/apme-eap/vars.yml`, then redeploy; re-run the parity check after major chart bumps.
+`~/.local/state/aap-demo/addons/apme-eap/vars.yml`, then redeploy; re-run the parity check after major chart bumps.
 
 ## Troubleshooting
 
@@ -613,7 +613,7 @@ Run the playbook with verbose output:
 ```bash
 cd addons/apme-eap
 ansible-playbook playbooks/deploy_apme_portal.yml \
-  -e @~/.aap-demo/apme-eap/vars.yml \
+  -e @~/.local/state/aap-demo/addons/apme-eap/vars.yml \
   -vvv
 ```
 
@@ -625,11 +625,11 @@ You can run the playbook directly without the launcher:
 cd addons/apme-eap
 
 # Edit your user vars file manually
-vim ~/.aap-demo/apme-eap/vars.yml
+vim ~/.local/state/aap-demo/addons/apme-eap/vars.yml
 
 # Run playbook
 ansible-playbook playbooks/deploy_apme_portal.yml \
-  -e @~/.aap-demo/apme-eap/vars.yml \
+  -e @~/.local/state/aap-demo/addons/apme-eap/vars.yml \
   -e @defaults.yml
 ```
 
