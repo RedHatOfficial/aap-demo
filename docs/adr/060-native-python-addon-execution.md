@@ -22,9 +22,9 @@ Native Python `Addon` implementations (`kind = "native"`) already exist for
 most families: `ao`, `apme-eap` (AMCE), `keycloak`, `local-cache`,
 `mcp-server`, `monitoring`, `ollama`, `opa`, `portal`, and `product-demos`
 (ADR-056 and ADR-057 track the Product Demos and portal-operator ports).
-`BUNDLED_ADDON_DIRS` nevertheless still routes `ao` and `mcp-server` through
-Bash even though native implementations exist — stale wiring — and
-`eda-playground` is the one bundled add-on that is genuinely unported.
+The registry excludes `ao` and `mcp-server` from shell registration, so
+their entries in `BUNDLED_ADDON_DIRS` are redundant. Only `eda-playground`
+still runs through the bundled shell installer.
 `setup-pah` is deliberately routed to the frozen V1 CLI (`_LEGACY_CLI`) and
 `registry` is a standalone Bash script route.
 
@@ -42,10 +42,11 @@ plan documents; this ADR supersedes both.
    native implementations already exist and the Bash entries are stale.
 3. `eda-playground` is ported to a native Python `Addon` in one PR with the
    repository's usual offline test gate.
-4. The Product Demos aggregate stops importing `scripts_root` from
-   `shell.py` (migration tracked by ADR-056). When the last consumer is gone,
-   `ShellAddon`, `BUNDLED_ADDON_DIRS`, the `aap_demo/bundled/` payload, and
-   the `bash.exe` discovery in `platform_tools` are deleted.
+4. Move `scripts_root` to a shared resource module before removing
+   `ShellAddon` and `BUNDLED_ADDON_DIRS`. Keep the wheel data that native
+   add-ons read, including AO manifests, Product Demos playbooks and EDA
+   Playground manifests. Retire Bash discovery after its last test user is
+   gone (#567).
 5. Windows `enable` works from native Python with no Git Bash. The WSL2 note
    remains only where cluster tooling genuinely requires it; the AMCE
    playbook runtime on Windows is tracked separately. Addon-internal
@@ -74,7 +75,7 @@ plan documents; this ADR supersedes both.
 
 ### Neutral
 
-- The ADR-040 bundled payload shrinks and eventually disappears.
+- The wheel retains native resources as unused shell installers are removed.
 - The two superseded plan documents can be deleted in a separate cleanup.
 
 ## Alternatives Considered
