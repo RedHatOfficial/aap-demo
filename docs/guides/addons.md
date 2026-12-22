@@ -200,6 +200,8 @@ real, share the result in issue #517.
 
 ## EDA Playground (experimental)
 
+Use macOS or Linux for this add-on. The Windows CLI refuses the Bash installer.
+
 `aap-demo enable eda-playground` runs the existing Bash deployment backend
 through the Python addon framework. It needs `bash`, `curl`, `jq`, `kubectl`,
 and a running AAP demo cluster with Gateway and OpenShift Routes.
@@ -215,15 +217,29 @@ reviewed immutable digest to override it. `aap-demo-v1` and direct Bash script
 calls still require the variable explicitly. Mutable tags require the explicit
 `EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true` override for disposable testing. This
 addon is not supported for production use.
-The live smoke test waits for the browser check by default; use
-`AAP_DEMO_LIVE_NONINTERACTIVE=true` for unattended validation, which reports
-OAuth as unverified.
 
 When the manual check is complete, remove the addon:
 
 ```bash
 aap-demo disable eda-playground
 ```
+
+The add-on creates a Gateway OAuth application and removes its own application and namespace on disable.
+If cleanup reports an error, retry the disable command.
+
+### Check a disposable cluster
+
+The [live smoke test](../../test/test-eda-playground-live.sh) uses the checkout's Bash CLI by default.
+It checks `EDA_PLAYGROUND_IMAGE` before launching the CLI. Set that variable to a reviewed image
+with a SHA-256 digest even if the Python command normally supplies the image for you.
+
+```bash
+AAP_DEMO_RUN_LIVE_TESTS=true bash test/test-eda-playground-live.sh
+```
+
+The test pauses for browser login. Set `AAP_DEMO_LIVE_NONINTERACTIVE=true` to skip that pause.
+The result then reports OAuth as unverified. See the [add-on README](../../addons/eda-playground/README.md)
+for configuration and limitations.
 
 ## Automation Orchestrator
 
@@ -378,32 +394,10 @@ AutomationPortal CRD supports `spec.plugins.ociPluginImage`, `tag` and
 When retrying, keep the same RHDH channel and catalog. To switch profiles,
 disable Portal first.
 
-The only bundled bash add-on on `aap-demo enable` is EDA Playground, and the
-[section above](#eda-playground-experimental) is the one to follow. It runs on
-macOS and Linux. Windows refuses it until the native port lands. The only name
-that still requires the older command is `setup-pah`:
+### Private Automation Hub setup
+
+Use [the older command](older-command.md) for `setup-pah`.
 
 ```bash
 aap-demo-v1 enable setup-pah
 ```
-
-EDA Playground's disposable-cluster smoke test waits for the browser check by default:
-
-```bash
-AAP_DEMO_RUN_LIVE_TESTS=true bash test/test-eda-playground-live.sh
-```
-
-For unattended validation, add `AAP_DEMO_LIVE_NONINTERACTIVE=true`. The harness
-then skips the wait and clearly reports OAuth as unverified.
-
-The addon creates the Gateway OAuth application and removes its owned
-application and namespace during cleanup. Retry disable if cleanup reports an
-error.
-
-The image is experimental and hosted in a maintainer's personal GHCR namespace.
-Set `EDA_PLAYGROUND_IMAGE` to a reviewed immutable digest before enabling the
-addon; mutable tags require the explicit
-`EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true` override for disposable testing. This
-addon is not supported for production use. See the
-[addon README](../../addons/eda-playground/README.md) for configuration and
-limitations.
