@@ -51,8 +51,9 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
     for row in product_demos:
         assert row["installer"] == "Python"
         assert "note" not in row
-    assert rows["eda-playground"]["installer"] == "Bundled Bash"
-    assert "macOS/Linux only" in rows["eda-playground"]["note"]
+    # ADR-060: eda-playground is native Python; the Bundled Bash caveat is gone.
+    assert rows["eda-playground"]["installer"] == "Python"
+    assert "note" not in rows["eda-playground"]
     assert rows["portal"]["disable"] == "aap-demo disable portal"
     assert rows["registry"]["disable"] == "bash ./addons/registry/deploy.sh --delete"
     assert rows["amce"]["status"] == "aap-demo status amce"
@@ -67,7 +68,7 @@ def test_catalog_matches_registry_and_checkout_installers(catalog_cli):
     ("args", "expected"),
     [
         (["addon"], "aap-demo enable ao"),
-        (["addon", "list"], "Bundled Bash: macOS/Linux only"),
+        (["addon", "list"], "eda-playground"),
         (["addon", "info", "portal"], "aap-demo disable portal"),
     ],
 )
