@@ -40,15 +40,6 @@ def test_kinds_and_listed_names() -> None:
     assert get("monitoring").kind == "native"
     assert get("prometheus") is get("monitoring")
     assert get("ao-eap") is get("ao")
-    # ADR-059: apme-eap resolves to the rebranded amce addon and warns users.
-    assert get("apme-eap") is get("amce")
-    notice = deprecation_notice("apme-eap")
-    assert notice is not None and "amce" in notice
-    assert deprecation_notice("amce") is None
-    assert deprecation_notice(None) is None
-    assert canonical_name("apme-eap") == "amce"
-    assert canonical_name("ao-eap") == "ao"
-    assert canonical_name(None) is None
     assert isinstance(get("eda-playground"), ShellAddon)
     assert get("eda-playground").kind == "legacy"
     assert get("ollama").kind == "native"
@@ -200,3 +191,15 @@ def test_playbook_job_failure_keeps_the_logs_and_still_cleans_up(app_ctx) -> Non
     assert "TASK failed" in hint
     assert hint.count("forbidden") == 2
     assert sum(1 for c in runner.calls if c.argv[:2] == ("kubectl", "delete")) == 3
+
+
+def test_amce_legacy_alias_and_notice() -> None:
+    # ADR-059: apme-eap resolves to the rebranded amce addon and warns users.
+    assert get("apme-eap") is get("amce")
+    notice = deprecation_notice("apme-eap")
+    assert notice is not None and "amce" in notice
+    assert deprecation_notice("amce") is None
+    assert deprecation_notice(None) is None
+    assert canonical_name("apme-eap") == "amce"
+    assert canonical_name("ao-eap") == "ao"
+    assert canonical_name(None) is None

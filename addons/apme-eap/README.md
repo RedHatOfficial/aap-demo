@@ -110,8 +110,8 @@ This will:
    guidance when one is missing instead of auto-installing it
 2. Create venv with full Ansible + collections (if not exists)
 3. Auto-discover your aap-demo environment (KUBECONFIG, cluster domain, AAP route/credentials)
-4. Run **setup-pah** when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists (configures AAP hub remotes)
-5. Generate the per-run playbook vars from `~/.local/state/aap-demo/addons/apme-eap/vars.yml` and the discovered environment
+4. Configure the AAP hub remotes when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists
+5. Generate playbook variables from `~/.local/state/aap-demo/addons/apme-eap/vars.yml` and the discovered environment
 6. Validate the selected portal image, or build it locally with the verified APME plugins, and run the portal Helm chart
 7. Seed AMCE galaxy servers from AAP (+ external PAH when configured) and enable PAH catalog sync
 
