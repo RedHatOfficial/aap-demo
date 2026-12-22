@@ -89,6 +89,7 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [038](038-fleet-cloud-image-download.md) | Fleet Cloud Image Download | Accepted |
 | [045](045-monitoring-addon.md) | AAP-Focused Monitoring Addon | Proposed |
 | [046](046-native-v2-addon-migrations.md) | Native V2 Migration of Non-AO Bash Addons | Proposed |
+| [060](060-native-python-addon-execution.md) | Native Python Addon Execution | Proposed |
 | [043](043-ao-postgres-statefulset.md) | One PostgreSQL StatefulSet for Automation Orchestrator | Accepted |
 | [045](045-ao-on-python-command.md) | Automation Orchestrator on the Python Command | Accepted |
 | [046](046-ao-host-ollama.md) | AO Uses the Host's Ollama | Accepted |
@@ -102,7 +103,6 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [055](055-macos-crc-startup.md) | Keep CRC Running After a Noninteractive macOS Launch | Proposed |
 | [056](056-product-demos-native-python.md) | Product Demos on the Native Python CLI | Proposed |
 | [057](057-portal-v2-operator-deployment.md) | Native V2 Automation Portal Operator Deployment | Proposed |
-| [060](060-native-python-addon-execution.md) | Native Python Addon Execution | Proposed |
 
 ## Creating a New ADR
 
