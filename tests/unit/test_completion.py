@@ -58,12 +58,14 @@ def test_powershell_filters_multiple_readers_once(monkeypatch) -> None:
     existing = f"Get-Content -Encoding UTF8 $completion_file | {filtered}"
     source = (
         "Get-Content $completion_file|\n    ForEach-Object { $_ }\n"
+        "Get-Content $other_file | ForEach-Object { $_ }\n"
         f"{existing}\n"
         "Get-Content $completion_file | ForEach-Object { $_ }"
     )
     monkeypatch.setattr(completion, "_argcomplete", lambda shell: source)
     assert completion._powershell_script() == (
         f"Get-Content $completion_file|\n    {filtered}\n"
+        "Get-Content $other_file | ForEach-Object { $_ }\n"
         f"{existing}\n"
         f"Get-Content $completion_file | {filtered}\n"
     )
