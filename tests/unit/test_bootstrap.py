@@ -258,6 +258,62 @@ def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> 
     assert "aap-demo deploy" in app_ctx.console.stdout
     assert "aap-demo oc cluster-info" in app_ctx.console.stdout
     assert "MicroShift cluster ready" not in app_ctx.console.stdout
+    assert "Resources:" in stdout
+    assert "inotify limits configured" in stdout
+
+
+def test_create_stops_when_a_vm_size_setting_fails(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    cpus = str(app_ctx.config.get("crc.cpus"))
+    setting = ("crc", "config", "set", "cpus", cpus)
+    runner._rules.insert(
+        0, (setting, CompletedCommand(argv=setting, returncode=1, stderr="rejected"))
+    )
+    with pytest.raises(AapDemoError, match="Could not set CRC cpus") as exc:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    assert "rejected" in (exc.value.hint or "")
+    assert "Resources:" not in app_ctx.console.stdout
+    assert not runner.called("crc start")
+
+
+def test_create_does_not_claim_a_podman_connection_that_failed(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    runner._rules.insert(
+        0,
+        (
+            ("podman", "system", "connection", "add"),
+            CompletedCommand(argv=("podman",), returncode=1, stderr="connection refused"),
+        ),
+    )
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    text = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Could not register the podman connection" in text
+    assert "connection refused" in text
+    assert "Podman remote connection registered" not in text
+    assert "Resources:" in app_ctx.console.stdout
+
+
+def test_create_does_not_claim_inotify_limits_that_were_not_set(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+
+    def ssh_result(argv):
+        if any("sysctl" in part for part in argv):
+            return CompletedCommand(argv=tuple(argv), returncode=1, stderr="sysctl: denied")
+        return _ssh(argv)
+
+    runner._rules.insert(0, (("ssh",), ssh_result))
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    text = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Could not set inotify limits" in text
+    assert "sysctl: denied" in text
+    assert "inotify limits configured" not in text
+    assert "Next:" in app_ctx.console.stdout
 
 
 def test_create_upgrades_a_bundle_older_than_the_managed_release(
@@ -1277,3 +1333,37 @@ def test_create_bounds_setup_timeouts_with_diagnostics(app_ctx, tmp_path, monkey
     assert call.timeout is not None
     assert "github.com/crc-org/crc/issues" in (caught.value.hint or "")
     assert "Next:" not in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_optional_steps_stay_failed_when_create_advances(app_ctx, tmp_path, monkeypatch, timeout):
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    states = {}
+    monkeypatch.setattr(
+        app_ctx.console, "finish_checklist", lambda: states.update(app_ctx.console.task_states())
+    )
+
+    def optional(argv):
+        if argv[0] == "podman" or "sysctl" in " ".join(argv):
+            if timeout:
+                raise AapDemoError("command timed out")
+            return CompletedCommand(tuple(argv), 1, stderr="unavailable")
+        return _ssh(argv)
+
+    runner._rules[:0] = [(("podman",), optional), (("ssh",), optional)]
+    bootstrap.create(app_ctx, sleep=lambda _: None, host=(8, 32768), which=lambda name: name)
+    assert states["Registering the podman remote connection"] == "failed"
+    assert states["Setting inotify limits"] == "failed"
+    assert states["Installing metrics-server"] == "done"
+    assert "Next:" in app_ctx.console.stdout
+
+
+def test_microshift_volume_floor_is_checked_before_crc(app_ctx):
+    from aap_demo.core import config
+    from aap_demo.core.errors import ConfigError
+
+    for size in (10, 14):
+        with pytest.raises(ConfigError, match="pv_size_gb"):
+            config.resolve(env={"CRC_PV_SIZE": str(size)})
+    assert config.resolve(env={"CRC_PV_SIZE": "15"}).get("crc.pv_size_gb") == 15
+    assert not app_ctx.runner.calls
