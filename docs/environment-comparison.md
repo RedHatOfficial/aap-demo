@@ -1,3 +1,9 @@
+---
+type: Reference
+title: AAP Demo environment
+description: MicroShift VM defaults, minimum sizes and Kubernetes configuration.
+---
+
 # AAP Demo environment
 
 The Python command runs one local environment: a CRC virtual machine with the MicroShift preset.
@@ -5,14 +11,14 @@ The Python command runs one local environment: a CRC virtual machine with the Mi
 
 ## Defaults
 
-Schema defaults in `src/aap_demo/data/schema/crc.yaml`:
+The defaults come from `src/aap_demo/data/schema/crc.yaml`. CRC 2.64.0 requires at least 15 GiB for the volume pool.
 
 | Resource | Default | Floor |
 | --- | --- | --- |
 | CPUs | 8 | 2 |
 | Memory | 24 GB (24576 MB) | 8 GB |
 | Disk | 120 GB | 60 GB |
-| Persistent-volume pool | 100 GB | 10 GB, and less than the disk |
+| Persistent-volume pool | 100 GiB | 15 GiB, and less than the disk |
 
 `create` asks for CPUs and memory. Disk and the persistent-volume pool come from these settings.
 Pass `--cpus`, `--memory`, `--disk`, or `--pv-size` to change them, or set them in

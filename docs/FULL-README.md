@@ -1,3 +1,9 @@
+---
+type: Guide
+title: AAP Demo setup and reference
+description: Host preparation, installation and configuration for a local AAP environment.
+---
+
 # aap-demo
 
 Local cluster infrastructure for AAP 2.7 deployment, powered by OpenShift Local.
@@ -9,9 +15,8 @@ Deploy AAP in minutes on macOS, Linux, or Windows.
 
 #### System Requirements
 
-A typical MicroShift and AAP 2.7 environment requires 24GB of RAM, 2 cores, and
-100 GB of storage. We recommend having a total of 32GB RAM available on your system.
-The 24GB default supports AAP plus EAP addons (AO, APME); use `CRC_MEMORY=16384` for 16GB if running AAP alone.
+The default VM uses 8 CPUs, 24 GiB of memory, and a 120 GiB disk with a 100 GiB persistent-volume pool.
+Leave memory for the host OS. See [cluster size](reference/settings.md#cluster-size) for smaller configurations.
 
 #### MacOS
 
@@ -56,41 +61,15 @@ winget install --id jqlang.jq -e --source winget
 
 #### Host prep for memory-constrained systems (Linux)
 
-CRC defaults to 16–24 GB of VM RAM. On a 32 GB workstation, image pulls and operator
-reconciliation can exhaust host memory.
-
-During interactive `aap-demo create` on **Linux**, you are prompted for temporary swap
-before CPU and memory allocation (default yes on hosts with 36 GB RAM or less). The
-script creates a `swapon` file at `/swapfile-aap-demo` by default and handles btrfs
-(Fedora), xfs/ext4 (RHEL), and SELinux `swapfile_t`.
-
-```text
-Resource allocation for CRC VM:
-  Host: 16 CPUs, 30GB RAM (8GB swap)
-
-  Create temp swap for deploy? [Y/n]:
-  Temp swap size in GB [16]:
-  CPUs [8]:
-  Memory in GB [24]:
-```
-
-Host prep for pull secret, libvirt, and CRC setup:
+On Linux, `aap-demo create` counts existing swap when checking available memory.
+The interactive prompts ask for CPUs and memory. To manage temporary swap yourself, use the
+[Linux host scripts](../scripts/README.md) from a checkout.
 
 ```bash
-./scripts/local-prereq.sh
+./scripts/enable-temp-swap.sh
 ```
 
-Manual swap management (non-interactive or after deploy):
-
-```bash
-./scripts/enable-temp-swap.sh                              # 16 GB temp swap file
-AAP_ENABLE_TEMP_SWAP=true AAP_SWAP_SIZE_GB=24 aap-demo create   # scripted create
-./scripts/enable-temp-swap.sh disable                      # remove after deploy
-```
-
-Swap files are not added to `/etc/fstab`. Remove after deploy with
-`./scripts/enable-temp-swap.sh disable` or `aap-demo destroy`.
-See [scripts/README.md](../scripts/README.md) for Linux-only details.
+When you are finished, run `./scripts/enable-temp-swap.sh disable` to remove the temporary swap file.
 
 ### Install
 
@@ -288,7 +267,7 @@ design, storage, OLM, addons, and cross-platform support).
 CRC_CPUS=8                   # VM CPU count (default: 8). create asks for this
 CRC_MEMORY=24576             # VM memory in MiB (default: 24576). create asks for this in GB
 CRC_DISK=120                 # VM disk size in GiB (default: 120, minimum 60)
-CRC_PV_SIZE=100              # Persistent-volume pool in GiB (default: 100, minimum 10, must be < CRC_DISK)
+CRC_PV_SIZE=100              # Persistent-volume pool in GiB (default: 100, minimum 15, must be < CRC_DISK)
 NAMESPACE=aap-operator       # Target namespace
 QUIET=true                   # Suppress disclaimer
 ```

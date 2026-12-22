@@ -156,7 +156,7 @@ specific addon.
 | `CRC_CPUS`          | `8`                                          | VM CPU count                                       |
 | `CRC_MEMORY`        | `24576`                                      | VM memory (MiB). Create asks for this in GB        |
 | `CRC_DISK`          | `120`                                        | VM disk (GiB). Minimum 60. Not a create prompt     |
-| `CRC_PV_SIZE`       | `100`                                        | Persistent-volume pool (GiB). Minimum 10 and `< CRC_DISK` |
+| `CRC_PV_SIZE`       | `100`                                        | Persistent-volume pool (GiB). Minimum 15 and `< CRC_DISK` |
 | `NFS_BACKING_STORAGE_SIZE` | `5Gi`                                  | LVMS-backed storage reserved for the NFS server      |
 | `NAMESPACE`         | `aap-operator`                               | Kubernetes namespace                               |
 | `QUIET`             | `false`                                      | Suppress interactive prompts                       |
