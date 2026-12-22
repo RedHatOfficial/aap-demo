@@ -29,28 +29,11 @@ Leave memory for the host OS. See [cluster size](reference/settings.md#cluster-s
 - [OpenShift Local](https://console.redhat.com/openshift/create/local) — includes `crc`; Hyper-V must be enabled
 - Python 3.11+ — `powershell/install.ps1` bootstraps Python and Python setup
   installs pipx and the Python CLI
-- [Git for Windows](https://git-scm.com/download/win) — required by `aap-demo-v1`
-  and Python v2 addon handlers that still call bundled Bash scripts
+- PowerShell 5.1 or later and the OpenSSH client
+- `oc`, installed by Python setup with winget when available
+- Git for Windows for the checkout-based `aap-demo-v1` command
 
-  ```powershell
-  winget install --id Git.Git -e --source winget
-  ```
-
-- PowerShell 5.1 or later (included with Windows 10/11)
-- `oc` — installed by Python setup with winget when missing
-- `jq` — required by Python v2 addons that invoke bundled Bash scripts
-
-Start here for Windows installation, existing-state migration, addon
-requirements, fallback, and rollback instructions:
-
-[Windows install and migration guide](../powershell/README.md)
-
-Install Git for Windows and `jq` when you need a shell-backed addon:
-
-```powershell
-winget install --id Git.Git -e --source winget
-winget install --id jqlang.jq -e --source winget
-```
+See the [Windows install and migration guide](../powershell/README.md) for setup, add-ons, and rollback.
 
 #### OpenShift Local
 
