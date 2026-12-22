@@ -30,7 +30,7 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.core.output import is_structured
-from aap_demo.core.paths import display_path
+from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import bundle_fetch, bundle_mirror, ocp_version
@@ -157,7 +157,7 @@ def _ask_vm_size(ctx: AppContext, host: HostResources, *, which: Callable) -> No
         return
     if not prompts.can_ask(ctx.env):
         return
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if which("crc") is not None and infra_crc.has_instance(ctx.runner, home=home):
         return
     current = (int(ctx.config.get("crc.cpus")), int(ctx.config.get("crc.memory_mb")))
@@ -771,7 +771,7 @@ def _create(
 
     preflight.require_local_kubeconfig(ctx)
 
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if platform.system() == "Linux" and not (home / ".crc" / "crc-http.sock").is_socket():
         ctx.console.warn("CRC daemon socket is missing. Start it with: crc daemon")
 
@@ -1061,7 +1061,7 @@ def destroy(
             "CRC (OpenShift Local) is required but not found",
             hint="Download from: https://console.redhat.com/openshift/create/local",
         )
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if not infra_crc.has_instance(ctx.runner, home=home):
         raise AapDemoError(
             "No CRC cluster to delete",

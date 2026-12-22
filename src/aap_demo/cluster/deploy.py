@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo.addons.common import gateway
@@ -34,6 +33,7 @@ from aap_demo.cluster import pull_secret as pull_secret_mod
 from aap_demo.core.console import format_elapsed
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, ClusterUnreachableError, env_number
+from aap_demo.core.paths import user_home
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import crc as infra_crc
@@ -502,7 +502,7 @@ def ensure_cluster_running(ctx: AppContext) -> str:
     state = infra_crc.get_state(ctx.runner)
     if state == infra_crc.STATE_RUNNING:
         return state
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if not infra_crc.has_instance(ctx.runner, home=home):
         ctx.console.out("No cluster found. Creating one first...")
         bootstrap.create(ctx)

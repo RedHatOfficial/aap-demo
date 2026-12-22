@@ -32,6 +32,7 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.core.output import is_structured
+from aap_demo.core.paths import user_home
 from aap_demo.exec import ssh as ssh_mod
 
 ROUTER_SECRET = "router-certs-default"
@@ -157,12 +158,12 @@ def _certutil_available(system: str) -> bool:
 
 
 def _default_nss_database(ctx: AppContext) -> Path:
-    return Path(ctx.env.get("HOME") or Path.home()) / ".pki" / "nssdb"
+    return user_home(ctx.env) / ".pki" / "nssdb"
 
 
 def _nss_databases(ctx: AppContext) -> List[Path]:
     """Chromium's databases and every Firefox profile on this machine."""
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     found = [
         candidate
         for candidate in (_default_nss_database(ctx), home / ".local" / "share" / "pki" / "nssdb")

@@ -11,6 +11,7 @@ between the CI runners.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,28 @@ def test_legacy_dir_is_derived_from_home(tmp_path: Path) -> None:
     assert paths.legacy_dir == tmp_path / ".aap-demo"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows uses USERPROFILE when it is set")
+def test_userprofile_does_not_move_paths_off_windows(tmp_path: Path) -> None:
+    other = tmp_path / "profile"
+    paths = resolve_paths(env={"HOME": str(tmp_path), "USERPROFILE": str(other)})
+    assert paths.config_dir == tmp_path / ".config" / "aap-demo"
+
+
+def test_windows_home_prefers_userprofile(monkeypatch) -> None:
+    from aap_demo.core import paths as paths_mod
+
+    monkeypatch.setattr(paths_mod.os, "name", "nt")
+    env = {"USERPROFILE": r"C:\Users\demo", "HOME": r"C:\Git\home"}
+    assert paths_mod.home_directory(env) == r"C:\Users\demo"
+
+
+def test_windows_home_uses_home_when_userprofile_is_blank(monkeypatch) -> None:
+    from aap_demo.core import paths as paths_mod
+
+    monkeypatch.setattr(paths_mod.os, "name", "nt")
+    assert paths_mod.home_directory({"USERPROFILE": "  ", "HOME": r"C:\Git\home"}) == r"C:\Git\home"
+
+
 @pytest.mark.parametrize(
     ("accessor", "expected_class"),
     [
@@ -132,3 +155,30 @@ def test_ensure_dirs_creates_every_root(tmp_paths: Paths) -> None:
     tmp_paths.ensure_dirs()
     for root in (tmp_paths.config_dir, tmp_paths.cache_dir, tmp_paths.state_dir):
         assert root.is_dir()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows profile layout")
+def test_windows_separates_crc_home_from_shell_and_xdg(tmp_path, capsys):
+    from aap_demo.cli import main
+    from aap_demo.core.paths import previous_windows_config
+    from aap_demo.exec.ssh import crc_machines_dir
+
+    shell, profile = tmp_path / "shell", tmp_path / "profile"
+    env = {"HOME": str(shell), "USERPROFILE": str(profile)}
+    previous = shell / ".config" / "aap-demo" / "config.yaml"
+    previous.parent.mkdir(parents=True)
+    previous.write_text("core: {namespace: old}")
+    paths = resolve_paths(env)
+    assert paths.config_dir == profile / ".config" / "aap-demo"
+    assert paths.state_dir == profile / ".local" / "state" / "aap-demo"
+    assert paths.cache_dir == profile / ".cache" / "aap-demo"
+    assert crc_machines_dir(env) == profile / ".crc" / "machines" / "crc"
+    assert previous_windows_config(env, paths) == previous
+    custom = tmp_path / "custom"
+    override = dict(env, XDG_CONFIG_HOME=str(custom), XDG_STATE_HOME=str(custom))
+    assert resolve_paths(override).config_dir == custom / "aap-demo"
+    assert resolve_paths(override).state_dir == custom / "aap-demo"
+    assert previous_windows_config(override, resolve_paths(override)) is None
+    assert main.run(["config", "path"], env=env) == 0
+    assert "AAP_DEMO_CONFIG" in capsys.readouterr().err
+    assert previous.read_text() == "core: {namespace: old}"

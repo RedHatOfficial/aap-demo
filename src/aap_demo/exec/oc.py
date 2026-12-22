@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
-from aap_demo.core.paths import display_path, kubeconfig_env_value
+from aap_demo.core.paths import display_path, kubeconfig_env_value, user_home
 from aap_demo.exec.ssh import crc_home
 
 
@@ -80,7 +80,7 @@ def exec_oc(
     """Replace this process with ``oc`` using ``kubeconfig`` as ``KUBECONFIG``."""
     child_env = dict(os.environ if env is None else env)
     if _requires_default_kubeconfig(args) and not kubeconfig.is_file():
-        home = Path(child_env.get("HOME") or Path.home())
+        home = user_home(child_env)
         raise AapDemoError(
             f"Kubeconfig not found: {display_path(kubeconfig, home)}",
             hint="Run 'aap-demo create' or 'aap-demo kubeconfig' first.",

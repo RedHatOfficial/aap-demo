@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional, Tuple
 from aap_demo.cluster import developer_subscription
 from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
-from aap_demo.core.paths import Paths, display_path
+from aap_demo.core.paths import Paths, display_path, user_home
 
 MANIFEST_GLOB = "manifest*.zip"
 
@@ -157,7 +157,7 @@ def ensure(
 
         configured = str(ctx.config.get("deploy.manifest_path", "") or "")
         manifest = locate(configured, ctx.paths)
-        home = Path(ctx.env.get("HOME") or Path.home())
+        home = user_home(ctx.env)
         if manifest is None:
             if configured.strip():
                 ctx.console.warn(f"Subscription manifest not found: {configured}")

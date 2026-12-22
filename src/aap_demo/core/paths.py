@@ -12,10 +12,13 @@ overlap, where both the bash and Python tools must see one layout.
 DELIBERATE DEVIATION from the platform norm: the original design called for
 platformdirs' *native per-OS* directories (macOS ``~/Library/Application
 Support``, Windows ``%APPDATA%``). The maintainer overrode that for the CLI/
-core: **every OS uses strict XDG-style paths under ``$HOME`` right now**
+core: **every OS uses strict XDG-style paths under the home directory**
 (``~/.config``, ``~/.cache``, ``~/.local/state``), honoring
-``$XDG_CONFIG_HOME``/``$XDG_CACHE_HOME``/``$XDG_STATE_HOME`` when set. This is
-intentional, not a bug — do not "fix" it back to platform-native conventions.
+``$XDG_CONFIG_HOME``/``$XDG_CACHE_HOME``/``$XDG_STATE_HOME`` when set. On
+Windows that home is ``USERPROFILE`` when it is set, which is the directory
+CRC uses, so config and the VM lookup land in the same place. On macOS and
+Linux it is ``HOME``. This is intentional, not a bug — do not "fix" it back
+to platform-native conventions.
 Native-per-OS is expected to be revisited specifically when a web GUI/desktop
 app is built, not before. Because that revisit is coming, this resolves
 the XDG env vars by hand against the ``env``/``home`` this function already
@@ -164,13 +167,35 @@ def display_path(path: Path, home: Path) -> str:
         return str(path)
 
 
+def home_directory(env: Mapping[str, str]) -> str:
+    """Directory CRC and aap-demo share.
+
+    On Windows, Go's UserHomeDir reads ``USERPROFILE``. Prefer that when it
+    is set. On macOS and Linux, ``HOME`` is unchanged. A blank value is unset.
+    """
+    if os.name == "nt":
+        profile = str(env.get("USERPROFILE", "") or "").strip()
+        if profile:
+            return profile
+    home = str(env.get("HOME", "") or "").strip()
+    if home:
+        return home
+    return str(Path.home())
+
+
+def user_home(env: Optional[Mapping[str, str]] = None) -> Path:
+    """:func:`home_directory` as a path. ``None`` reads the process environment."""
+    environ = os.environ if env is None else env
+    return Path(home_directory(environ))
+
+
 def resolve_paths(
     env: Optional[Mapping[str, str]] = None,
     *,
     home: Optional[Path] = None,
 ) -> Paths:
     environ = os.environ if env is None else env
-    resolved_home = home or Path(environ.get("HOME") or Path.home())
+    resolved_home = home or user_home(environ)
     legacy_dir = resolved_home / LEGACY_DIR_NAME
 
     override = environ.get("AAP_DEMO_DIR")
@@ -191,3 +216,15 @@ def resolve_paths(
         legacy_dir=legacy_dir,
         collapsed=False,
     )
+
+
+def previous_windows_config(env: Mapping[str, str], paths: Paths) -> Optional[Path]:
+    """Locate the old HOME-based YAML before startup can create a fresh config."""
+    if os.name != "nt" or not env.get("HOME") or not env.get("USERPROFILE"):
+        return None
+    if paths.collapsed or env.get("AAP_DEMO_CONFIG") or env.get("XDG_CONFIG_HOME", "").strip():
+        return None
+    previous = resolve_paths(env, home=Path(env["HOME"])).config_file
+    if previous != paths.config_file and not paths.config_file.exists() and previous.is_file():
+        return previous
+    return None
