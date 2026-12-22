@@ -29,7 +29,7 @@ Defaults when you `create`:
 | Processors | 8 | 2 | `--cpus` | `CRC_CPUS` | `crc.cpus` |
 | Memory | 24576 MB (24 GB) | 8192 MB | `--memory` | `CRC_MEMORY` | `crc.memory_mb` |
 | Disk | 120 GB | 60 GB | `--disk` | `CRC_DISK` | `crc.disk_gb` |
-| Space for volumes | 100 GB | 10 GB | `--pv-size` | `CRC_PV_SIZE` | `crc.pv_size_gb` |
+| Space for volumes | 100 GiB | 15 GiB | `--pv-size` | `CRC_PV_SIZE` | `crc.pv_size_gb` |
 
 A later source overrides an earlier one:
 
