@@ -67,9 +67,9 @@ If your shell sets `HOME` to a different folder, check that folder for an existi
 `.config\aap-demo\config.yaml`. Review your settings before copying them to your Windows profile.
 Set `AAP_DEMO_CONFIG` to the old file to keep using it. Explicit XDG overrides still apply.
 
-The shared Kubernetes configuration follows the same search order as `oc` and `kubectl`.
-For an existing `.kube\config`, the clients check `HOME`, then `HOMEDRIVE` with `HOMEPATH`, then
-`USERPROFILE`. Use `KUBECONFIG` to choose a specific file. The managed copy stays in the state directory.
+The shared Kubernetes configuration prefers the home directory CRC uses.
+For an existing `.kube\config`, aap-demo checks `USERPROFILE`, then `HOME`, then `HOMEDRIVE` with
+`HOMEPATH`. Use `KUBECONFIG` to choose a specific file. The managed copy stays in the state directory.
 
 The first Python command checks for legacy `~/.aap-demo` state and migrates
 supported settings, kubeconfig, certificates, and credentials into the Python
