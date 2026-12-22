@@ -13,8 +13,16 @@ from aap_demo.core.errors import AapDemoError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 
-def test_stop_reports_success_even_when_crc_stop_fails(app_ctx) -> None:
-    app_ctx.runner = FakeRunner().fail("crc stop")
+def test_stop_fails_when_crc_stop_fails(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().fail("crc stop", stderr="VM still running")
+    with pytest.raises(AapDemoError, match="crc stop failed") as exc:
+        runtime.stop(app_ctx)
+    assert "CRC cluster stopped" not in app_ctx.console.stdout
+    assert "VM still running" in (exc.value.hint or "")
+
+
+def test_stop_reports_success_when_crc_stop_succeeds(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().ok("crc stop")
     runtime.stop(app_ctx)
     assert "CRC cluster stopped" in app_ctx.console.stdout
 

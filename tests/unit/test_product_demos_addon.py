@@ -68,9 +68,8 @@ def test_registered_product_demos_run_without_shell_tools(
 def test_packaged_scripts_are_used_outside_a_checkout(monkeypatch, tmp_path: Path) -> None:
     import aap_demo
 
-    packaged = tmp_path / "aap_demo" / "bundled" / "addons" / "product-demos"
+    packaged = tmp_path / "aap_demo" / "bundled" / "addons" / "ao" / "manifests"
     packaged.mkdir(parents=True)
-    (packaged / "deploy.sh").write_text("#!/bin/bash\n", encoding="utf-8")
     init = tmp_path / "aap_demo" / "__init__.py"
     init.write_text("", encoding="utf-8")
     monkeypatch.setattr(aap_demo, "__file__", str(init))
@@ -83,11 +82,11 @@ def test_ao_manifests_are_found_in_packaged_runtime(monkeypatch, tmp_path: Path)
     from aap_demo.addons.ao import manifests
 
     package = tmp_path / "aap_demo"
-    demos = package / "bundled" / "addons" / "product-demos"
-    demos.mkdir(parents=True)
-    (demos / "deploy.sh").write_text("", encoding="utf-8")
+    manifests_dir = package / "bundled" / "addons" / "ao" / "manifests"
+    manifests_dir.mkdir(parents=True)
     monkeypatch.setattr(aap_demo, "__file__", str(package / "__init__.py"))
-    assert manifests.directory() == package / "bundled" / "addons" / "ao" / "manifests"
+    assert not (package / "bundled" / "addons" / "product-demos" / "deploy.sh").exists()
+    assert manifests.directory() == manifests_dir
 
 
 def test_pyproject_ships_every_product_demo_installer() -> None:
@@ -99,7 +98,6 @@ def test_pyproject_ships_every_product_demo_installer() -> None:
         assert f'"addons/{name}" = "aap_demo/bundled/addons/{name}"' in text
         assert (root / name / "deploy.sh").is_file()
     assert (root / "product-demos-base" / "lib.sh").is_file()
-    assert (REPO_ROOT / "src/aap_demo/addons/product_demos_wire.sh").is_file()
 
 
 def test_pyproject_ships_the_opa_fallback_and_native_playbooks() -> None:

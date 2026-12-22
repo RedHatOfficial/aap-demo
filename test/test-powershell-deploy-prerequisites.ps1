@@ -1,6 +1,6 @@
 # Verify deploy commands fail early with actionable Windows prerequisite errors.
 [CmdletBinding()]
-param()
+param([switch]$WrapperOnly)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -51,6 +51,13 @@ if ($prerequisiteSource -notmatch 'Ensure-AapJq' -or
     $prerequisiteSource -notmatch 'jqlang\.jq' -or
     $prerequisiteSource -notmatch 'Python\.Python\.3\.12') {
   throw 'Windows deploy preflight must discover installed Python and attempt winget installation when needed'
+}
+
+# The active wrapper delegates to Git Bash after these checks. The rest
+# exercises the retired native dispatcher and remains available manually.
+if ($WrapperOnly) {
+  Write-Output 'Windows wrapper preflight passed'
+  return
 }
 
 $deployFunctionStart = $deploySource.IndexOf('function Invoke-AapDemoDeploy')

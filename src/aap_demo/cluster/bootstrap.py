@@ -8,6 +8,7 @@ wait from upstream #199.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -15,6 +16,7 @@ import re
 import shlex
 import shutil
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -28,7 +30,7 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.core.output import is_structured
-from aap_demo.core.paths import display_path
+from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import bundle_fetch, bundle_mirror, ocp_version
@@ -39,13 +41,21 @@ SSH_ATTEMPTS = 60
 SSH_PAUSE_SECONDS = 3.0
 API_ATTEMPTS = 60
 API_PAUSE_SECONDS = 5.0
+API_WAIT_SECONDS = 300.0
+API_PROBE_SECONDS = 15.0
 # After the nip.io restart the node can stay not-ready for ~10 minutes on a
 # fresh VM, while the API already answers.
 NODE_READY_ATTEMPTS = 90
 NODE_READY_PAUSE_SECONDS = 10.0
 DESTROY_CONFIRM_SECONDS = 10
+METRICS_SERVER_VERSION = "v0.9.2"
+# SHA-256 of the release's components.yaml. Update alongside the tag.
+METRICS_SERVER_SHA256 = (
+    "2c8b89d78dadd8e0b73c8d00a684d5e5e067f622616ef0f6af9b0278638cf504"  # pragma: allowlist secret
+)
 METRICS_SERVER_URL = (
-    "https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml"
+    "https://github.com/kubernetes-sigs/metrics-server/releases/download/"
+    f"{METRICS_SERVER_VERSION}/components.yaml"
 )
 NIPIO_DOMAIN = "127.0.0.1.nip.io"
 METRICS_APPLY_RETRIES = 2
@@ -61,6 +71,36 @@ HostResources = host_facts.HostResources
 
 def _which(name: str) -> Optional[str]:
     return shutil.which(name)
+
+
+def _optional_step(ctx: AppContext, action: Callable[[], Any], message: str) -> bool:
+    """Close the active checklist step even when the optional command failed."""
+    try:
+        result = action()
+    except (AapDemoError, OSError) as exc:
+        detail = str(exc)
+    else:
+        if result.ok:
+            return True
+        detail = result.stderr.strip() or result.stdout.strip()
+    ctx.console.fail_step(message)
+    if detail:
+        ctx.console.warn(detail)
+    return False
+
+
+def _set_crc_config(ctx: AppContext, setting: str, value: str) -> None:
+    """Stop create when CRC does not accept a setting. The VM would otherwise
+    start at CRC's own defaults while the checklist said the setting applied.
+    """
+    result = ctx.runner.run(["crc", "config", "set", setting, value])
+    if result.ok:
+        return
+    detail = (result.stderr or result.stdout or "").strip()
+    raise AapDemoError(
+        f"Could not set CRC {setting}",
+        hint=detail or f"Run crc config set {setting} {value}, then aap-demo create again.",
+    )
 
 
 def _positive(name: str, value: int) -> None:
@@ -117,7 +157,7 @@ def _ask_vm_size(ctx: AppContext, host: HostResources, *, which: Callable) -> No
         return
     if not prompts.can_ask(ctx.env):
         return
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if which("crc") is not None and infra_crc.has_instance(ctx.runner, home=home):
         return
     current = (int(ctx.config.get("crc.cpus")), int(ctx.config.get("crc.memory_mb")))
@@ -350,13 +390,59 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
         )
     ctx.console.step("Waiting for the MicroShift API")
     remote = "kubectl --kubeconfig /var/lib/microshift/resources/kubeadmin/kubeconfig cluster-info"
+    deadline = time.monotonic() + API_WAIT_SECONDS
+    last_error = ""
     for _attempt in range(API_ATTEMPTS):
-        result = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", remote, sudo=True)
-        if result.ok:
-            ctx.console.checkpoint("MicroShift API is ready")
-            return
-        sleep(API_PAUSE_SECONDS)
-    ctx.console.warn("MicroShift API not ready after 5 minutes — continuing anyway")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = ssh_mod.exec_remote(
+                ctx.runner,
+                key,
+                "bash",
+                "-c",
+                remote,
+                sudo=True,
+                timeout=min(API_PROBE_SECONDS, remaining),
+            )
+        except AapDemoError as exc:
+            if not exc.message.startswith("command timed out"):
+                raise
+            last_error = "The SSH API probe timed out."
+        else:
+            if result.ok:
+                ctx.console.checkpoint("MicroShift API is ready")
+                return
+            detail = result.stderr.strip() or result.stdout.strip()
+            if detail:
+                last_error = detail.splitlines()[-1]
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            sleep(min(API_PAUSE_SECONDS, remaining))
+    raise AapDemoError(
+        "MicroShift API not ready after 5 minutes",
+        hint=(f"Last probe: {last_error}\n" if last_error else "")
+        + "Use `aap-demo ssh`, then run `sudo journalctl -u microshift -b`. "
+        "After correcting the problem, run `aap-demo stop` and then `aap-demo create` "
+        "to finish setup on the existing VM.",
+    )
+
+
+def _metrics_manifest(sleep: Callable[[float], None]) -> str:
+    """Fetch the pinned asset once and pass only verified content to kubectl."""
+    for attempt in range(METRICS_APPLY_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(METRICS_SERVER_URL, timeout=30) as response:
+                data = response.read(1024 * 1024)
+            break
+        except OSError as exc:
+            if attempt == METRICS_APPLY_RETRIES:
+                raise AapDemoError(f"Could not fetch metrics-server: {exc}") from exc
+            sleep(METRICS_APPLY_RETRY_SECONDS)
+    if hashlib.sha256(data).hexdigest() != METRICS_SERVER_SHA256:
+        raise AapDemoError("metrics-server manifest checksum mismatch. Nothing was applied.")
+    return data.decode("utf-8")
 
 
 def _install_metrics(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> None:
@@ -364,14 +450,14 @@ def _install_metrics(ctx: AppContext, *, sleep: Callable[[float], None] = time.s
     if ctx.runner.run(["kubectl", "get", "deployment", "metrics-server", "-n", "kube-system"]).ok:
         ctx.console.checkpoint("metrics-server already installed")
         return
-    # The manifest is on GitHub, so a brief network problem shouldn't end create.
-    applied = ctx.runner.run(["kubectl", "apply", "-f", METRICS_SERVER_URL])
+    manifest = _metrics_manifest(sleep)
+    applied = ctx.runner.run(["kubectl", "apply", "-f", "-"], input=manifest)
     for _attempt in range(METRICS_APPLY_RETRIES):
         if applied.ok:
             break
-        ctx.console.progress("Could not fetch metrics-server. Trying again")
+        ctx.console.progress("Could not apply metrics-server. Trying again")
         sleep(METRICS_APPLY_RETRY_SECONDS)
-        applied = ctx.runner.run(["kubectl", "apply", "-f", METRICS_SERVER_URL])
+        applied = ctx.runner.run(["kubectl", "apply", "-f", "-"], input=manifest)
     if not applied.ok:
         raise AapDemoError(
             f"Failed to apply metrics-server: {applied.stderr.strip() or applied.stdout.strip()}",
@@ -613,6 +699,26 @@ def _shell_command(argv: List[str], *, windows: Optional[bool] = None) -> str:
     return " ".join(arg if _PLAIN_ARG.fullmatch(arg) else f'"{arg}"' for arg in argv)
 
 
+def _crc_setup_hint(setup_argv: List[str]) -> str:
+    """Explain a failed ``crc setup`` for this host.
+
+    Linux setup can need sudo and setcap. macOS uses the admin helper.
+    Windows uses neither. Do not suggest a MicroShift release below the floor.
+    """
+    rerun = f"Run `{_shell_command(setup_argv)}` in a terminal, then `aap-demo create` again."
+    system = platform.system()
+    if system == "Linux":
+        return (
+            "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
+            "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
+            "ports without staying root. aap-demo does not grant that "
+            f"capability. {rerun}"
+        )
+    if system == "Darwin":
+        return f"crc setup uses the macOS admin helper. {rerun}"
+    return rerun
+
+
 def create(
     ctx: AppContext,
     *,
@@ -665,7 +771,7 @@ def _create(
 
     preflight.require_local_kubeconfig(ctx)
 
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if platform.system() == "Linux" and not (home / ".crc" / "crc-http.sock").is_socket():
         ctx.console.warn("CRC daemon socket is missing. Start it with: crc daemon")
 
@@ -763,7 +869,7 @@ def _create(
 
     ctx.console.step("Preflight")
 
-    ctx.runner.run(["crc", "config", "set", "preset", "microshift"])
+    _set_crc_config(ctx, "preset", "microshift")
     ctx.console.progress("CRC preset: microshift")
 
     if state == infra_crc.STATE_NOT_CREATED and platform.system() in HOST_NETWORK_SYSTEMS:
@@ -812,16 +918,7 @@ def _create(
             release = infra_crc.managed_crc_release()
             raise AapDemoError(
                 f"crc setup failed for CRC {release}",
-                hint=(
-                    "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
-                    "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
-                    "ports without staying root. aap-demo does not grant that "
-                    f"capability. Run `{_shell_command(setup_argv)}` in a terminal where "
-                    "sudo can prompt, then `aap-demo create` again. To keep an older CRC "
-                    "that is already installed, lower the MicroShift floor for "
-                    "this command: CRC_VERSION=4.21 aap-demo create. That is the "
-                    "same override `aap-demo deploy` accepts."
-                ),
+                hint=_crc_setup_hint(setup_argv),
             )
 
     for setting, value in (
@@ -830,7 +927,7 @@ def _create(
         ("disk-size", str(disk_gb)),
         ("persistent-volume-size", str(pv_gb)),
     ):
-        ctx.runner.run(["crc", "config", "set", setting, value])
+        _set_crc_config(ctx, setting, value)
     ctx.console.progress(
         f"Resources: {vm_cpus} CPUs, {vm_memory // 1024}GB RAM, "
         f"{disk_gb}GB disk ({pv_gb}GB for PVs)"
@@ -839,7 +936,7 @@ def _create(
     # helper. That helper exits 1 on macOS when it cannot authorize, and CRC
     # then stops with "Error running post start: exit status 1". Routes here
     # use nip.io, so those hosts entries are unused.
-    ctx.runner.run(["crc", "config", "set", "modify-hosts-file", "false"])
+    _set_crc_config(ctx, "modify-hosts-file", "false")
     ctx.console.checkpoint("Completed Preflight")
 
     _start_crc(ctx, secret, bundle=bundle_path)
@@ -868,37 +965,45 @@ def _create(
     podman = which("podman")
     if podman:
         ctx.console.step("Registering the podman remote connection")
-        ctx.runner.run(
-            [
-                "podman",
-                "system",
-                "connection",
-                "add",
-                "aap-demo",
-                "--identity",
-                str(key),
-                "ssh://core@127.0.0.1:2222/run/podman/podman.sock",
-            ]
-        )
-        ctx.console.progress("podman --connection aap-demo build .")
-        ctx.console.checkpoint("Podman remote connection registered")
+        if _optional_step(
+            ctx,
+            lambda: ctx.runner.run(
+                [
+                    "podman",
+                    "system",
+                    "connection",
+                    "add",
+                    "aap-demo",
+                    "--identity",
+                    str(key),
+                    "ssh://core@127.0.0.1:2222/run/podman/podman.sock",
+                ]
+            ),
+            "Could not register the podman connection.",
+        ):
+            ctx.console.progress("podman --connection aap-demo build .")
+            ctx.console.checkpoint("Podman remote connection registered")
 
     _install_metrics(ctx, sleep=sleep)
     install_nfs(ctx)
     coredns.configure(ctx, sleep=sleep)
 
     ctx.console.step("Setting inotify limits")
-    ssh_mod.exec_remote(
-        ctx.runner,
-        key,
-        "sysctl",
-        "-w",
-        "fs.inotify.max_user_watches=2099999999",
-        "fs.inotify.max_user_instances=2099999999",
-        "fs.inotify.max_queued_events=2099999999",
-        sudo=True,
-    )
-    ctx.console.checkpoint("inotify limits configured")
+    if _optional_step(
+        ctx,
+        lambda: ssh_mod.exec_remote(
+            ctx.runner,
+            key,
+            "sysctl",
+            "-w",
+            "fs.inotify.max_user_watches=2099999999",
+            "fs.inotify.max_user_instances=2099999999",
+            "fs.inotify.max_queued_events=2099999999",
+            sudo=True,
+        ),
+        "Could not set inotify limits.",
+    ):
+        ctx.console.checkpoint("inotify limits configured")
 
     _ensure_stable(ctx, secret, sleep=sleep)
     from aap_demo.cluster import ingress_ca
@@ -956,7 +1061,7 @@ def destroy(
             "CRC (OpenShift Local) is required but not found",
             hint="Download from: https://console.redhat.com/openshift/create/local",
         )
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if not infra_crc.has_instance(ctx.runner, home=home):
         raise AapDemoError(
             "No CRC cluster to delete",

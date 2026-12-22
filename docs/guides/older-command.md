@@ -60,7 +60,7 @@ mean the new kind.
 
 We are not turning the older command off. It is feature-frozen, though: new features and new platform
 support land only in the new command. When a platform change needs new installer work — for example
-the Automation Orchestrator 2026.8 execution-plane database — the support ships in the v2
-installers (the Python native path, and the PowerShell native path on Windows), and the affected
+the Automation Orchestrator 2026.8 execution-plane database — the support ships in the Python CLI
+on supported platforms, and the affected
 addon's page says the new way to run it. Fixing something the older command itself broke is
 different; report it as an issue. See [ADR-054](../adr/054-v1-bash-feature-freeze.md).

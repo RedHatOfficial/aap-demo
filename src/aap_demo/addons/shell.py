@@ -41,20 +41,21 @@ _DELETE_TOOLS = ("bash",)
 
 
 def scripts_root() -> Path:
-    """Directory that contains the bundled addon deploy scripts.
+    """Directory that contains bundled addon files.
 
     A checkout wins so ``pip install -e`` uses the tree you are editing.
-    A wheel falls back to the copy under ``aap_demo/bundled/addons``.
+    A wheel falls back to the copy under ``aap_demo/bundled/addons``. The
+    marker is the AO manifest directory the native installer reads. Product
+    demos are native too, so removing ``product-demos/deploy.sh`` must not
+    hide these files. The v1 bash installers can keep their scripts.
     """
     package = Path(aap_demo.__file__).resolve().parent
     checkout = package.parents[1]
     checkout_addons = checkout / "addons"
-    if (checkout / "pyproject.toml").is_file() and (
-        checkout_addons / "product-demos" / "deploy.sh"
-    ).is_file():
+    if (checkout / "pyproject.toml").is_file() and (checkout_addons / "ao" / "manifests").is_dir():
         return checkout_addons
     packaged = package / "bundled" / "addons"
-    if (packaged / "product-demos" / "deploy.sh").is_file():
+    if (packaged / "ao" / "manifests").is_dir():
         return packaged
     raise AddonError(
         "addon installers are not included in this aap-demo install",

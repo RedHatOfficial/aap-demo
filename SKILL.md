@@ -266,7 +266,7 @@ addons/ao-pr-testing/register-codex.sh
 
 The addon-owned workflow uses the official GitHub MCP read-only endpoint to
 fetch the requested PR metadata and changed files when the portal/APME GitHub
-credentials file at ~/.aap-demo/apme-eap-github-creds.yml is available. The
+credentials file at ~/.aap-demo/ao-pr-testing-github-creds.yml is available. The
 workflow uses MCP tools directly and contains no direct GitHub REST/HTTP nodes;
 enable fails if MCP authentication or discovery is unavailable. It also
 supports a latest-open-PR manual trigger and a signed

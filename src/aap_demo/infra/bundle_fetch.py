@@ -19,6 +19,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Callable
 
+from aap_demo.core.paths import user_home
 from aap_demo.exec import download
 from aap_demo.infra import bundle_mirror, pgp
 
@@ -75,7 +76,7 @@ def ensure_bundle(
     expected = signed_sha256(version, name, opener=opener)
     ctx.console.checkpoint(f"Red Hat signature verified for MicroShift {version} checksums")
 
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     cache = home / ".crc" / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / name

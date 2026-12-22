@@ -21,6 +21,7 @@ from aap_demo.addons.common.state import enabled_names, set_enabled_names
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.core.output import is_structured, render
+from aap_demo.core.paths import user_home
 
 _CHECK = "Check cluster access"
 _APPLY = "Apply the MCP Server resource"
@@ -508,7 +509,7 @@ def _curl_config_value(value: str) -> str:
 
 
 def _configure_claude(ctx: AppContext, mcp_host: str, token: str) -> bool:
-    config_path = Path(ctx.env.get("HOME") or Path.home()) / ".claude.json"
+    config_path = user_home(ctx.env) / ".claude.json"
     try:
         if config_path.exists():
             document = json.loads(config_path.read_text(encoding="utf-8"))
