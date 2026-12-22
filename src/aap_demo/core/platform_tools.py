@@ -13,7 +13,11 @@ def find_bash(
     *,
     windows: Optional[bool] = None,
 ) -> Optional[str]:
-    """Find Git Bash on Windows without selecting the WSL System32 launcher."""
+    """Find Git Bash on Windows without selecting the WSL System32 launcher.
+
+    The unit-test bash fixture still uses this for AO fleet provisioning
+    and APME image selection. Remove it with the last fixture user (#567).
+    """
     is_windows = os.name == "nt" if windows is None else windows
     if not is_windows:
         return which("bash")
@@ -51,20 +55,3 @@ def find_bash(
         if path.is_file():
             return str(path.resolve())
     return None
-
-
-def find_bash_tool(
-    name: str,
-    which: Callable[[str], Optional[str]] = shutil.which,
-    *,
-    windows: Optional[bool] = None,
-) -> Optional[str]:
-    """Find a Git-for-Windows utility shipped beside the selected Bash."""
-    is_windows = os.name == "nt" if windows is None else windows
-    if not is_windows or Path(name).name != name:
-        return None
-    bash = find_bash(which, windows=True)
-    if not bash:
-        return None
-    candidate = Path(bash).resolve().parent.parent / "usr" / "bin" / f"{name}.exe"
-    return str(candidate.resolve()) if candidate.is_file() else None
