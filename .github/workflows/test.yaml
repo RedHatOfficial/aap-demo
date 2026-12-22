@@ -235,3 +235,23 @@ jobs:
             fi
           done
           exit $EXIT_CODE
+
+  windows-bootstrap:
+    name: Windows installer and wrapper
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e . pytest
+      - name: Check active wrapper prerequisites in Windows PowerShell 5.1
+        shell: powershell
+        run: ./test/test-powershell-deploy-prerequisites.ps1 -WrapperOnly
+      - name: Check active wrapper prerequisites in PowerShell 7
+        shell: pwsh
+        run: ./test/test-powershell-deploy-prerequisites.ps1 -WrapperOnly
+      - name: Exercise install.ps1 and the generated launcher in both shells
+        run: python -m pytest tests/system/test_windows_bootstrap.py -q

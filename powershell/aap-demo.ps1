@@ -4,14 +4,14 @@
 
 .SYNOPSIS
 
-  aap-demo CLI for Windows (PowerShell).
+  Legacy checkout wrapper for the Bash CLI.
 
 
 
 .DESCRIPTION
 
-  PowerShell is the Windows entrypoint and delegates supported commands to the
-  repository Bash CLI through Git for Windows.
+  This wrapper delegates supported commands to Git for Windows.
+  Use install.ps1 to set up the current Python CLI.
 
 #>
 
@@ -122,9 +122,8 @@ try {
   exit 1
 }
 
-# The launcher always exits through Git Bash above. install.ps1 installs the
-# Python command, which is the Windows CLI. The functions below are not that
-# command and are not on the path this script runs.
+# Help and preflight run above. The Git Bash dispatch exits before this
+# retired native dispatcher. install.ps1 installs the Python CLI.
 
 
 
