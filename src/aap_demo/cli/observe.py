@@ -11,6 +11,7 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.output import is_structured
 from aap_demo.core.paths import user_home
 from aap_demo.diagnostics import checks as diagnose_checks
+from aap_demo.diagnostics import crc_disk as diagnose_crc_disk
 from aap_demo.diagnostics import crc_host as diagnose_crc_host
 from aap_demo.diagnostics import report as diagnose_report
 
@@ -53,7 +54,8 @@ def diagnose(ctx: AppContext, args: argparse.Namespace) -> int:
 
     home = user_home(ctx.env)
     host = diagnose_crc_host.HostProbe.live(ctx.runner, home)
-    report = diagnose_checks.run(ctx.runner, ctx.namespace, host=host)
+    disk = diagnose_crc_disk.DiskProbe.live(ctx)
+    report = diagnose_checks.run(ctx.runner, ctx.namespace, host=host, disk=disk)
 
     if is_structured(ctx.output):
         output.render(ctx.console, report.as_dict(), output=ctx.output)

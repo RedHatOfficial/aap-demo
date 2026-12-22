@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import urllib.error
@@ -319,23 +320,29 @@ def test_create_does_not_claim_inotify_limits_that_were_not_set(app_ctx, tmp_pat
 def test_create_upgrades_a_bundle_older_than_the_managed_release(
     app_ctx, tmp_path, monkeypatch
 ) -> None:
-    calls = {"n": 0}
+    # The binary's version only changes once the managed release is actually
+    # installed, so report by install state, not by call count: any number of
+    # `crc version` probes (host fit, the disk warning, the upgrade check)
+    # must see the old release until the install happens.
+    state = {"installed": False}
 
     def version(_argv):
-        calls["n"] += 1
         text = (
-            _crc_version_text("4.21.0", crc_release="2.58.0")
-            if calls["n"] == 1
-            else _crc_version_text("4.22.13")
+            _crc_version_text("4.22.13")
+            if state["installed"]
+            else _crc_version_text("4.21.0", crc_release="2.58.0")
         )
         return CompletedCommand(argv=tuple(_argv), returncode=0, stdout=text)
 
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Stopped"}', version=version)
     installed: list = []
-    monkeypatch.setattr(
-        "aap_demo.infra.crc_install.install_managed_release",
-        lambda ctx, **_kw: installed.append(ctx) or tmp_path,
-    )
+
+    def fake_install(ctx, **_kw):
+        state["installed"] = True
+        installed.append(ctx)
+        return tmp_path
+
+    monkeypatch.setattr("aap_demo.infra.crc_install.install_managed_release", fake_install)
 
     bootstrap.create(
         app_ctx,
@@ -1366,4 +1373,98 @@ def test_microshift_volume_floor_is_checked_before_crc(app_ctx):
         with pytest.raises(ConfigError, match="pv_size_gb"):
             config.resolve(env={"CRC_PV_SIZE": str(size)})
     assert config.resolve(env={"CRC_PV_SIZE": "15"}).get("crc.pv_size_gb") == 15
+    assert not app_ctx.runner.calls
+
+
+# -- CRC directory warning (issue #287) -------------------------------------
+
+
+def _size_file(path: Path, size: int) -> Path:
+    """A sparse file of ``size`` bytes: measured, never written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+    os.truncate(str(path), size)
+    return path
+
+
+def _crc_disk_home(tmp_path: Path, version: str = "4.22.13") -> Path:
+    """A ``~/.crc`` whose only bundle is the one the VM was built from."""
+    _size_file(
+        tmp_path / ".crc" / "cache" / f"crc_microshift_vfkit_{version}_arm64.crcbundle",
+        2 * 1024**3,
+    )
+    machine = tmp_path / ".crc" / "machines" / "crc"
+    machine.mkdir(parents=True, exist_ok=True)
+    (machine / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": f"crc_microshift_vfkit_{version}_arm64.crcbundle"}})
+    )
+    return tmp_path
+
+
+def test_warn_crc_disk_names_unused_bundles_and_the_command_that_frees_them(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    home = _crc_disk_home(tmp_path)
+    _size_file(home / ".crc" / "cache" / "crc_microshift_vfkit_4.21.0_arm64.crcbundle", 3 * 1024**3)
+    app_ctx.runner.ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
+    monkeypatch.setattr(bootstrap.crc_disk, "free_disk_bytes", lambda _path: 500 * 1024**3)
+
+    bootstrap._warn_crc_disk(app_ctx, home, None)
+
+    warnings = "\n".join(app_ctx.console.stderr_lines)
+    printed = "\n".join(app_ctx.console.stdout_lines)
+    assert "Unused bundle" in warnings
+    assert "crc_microshift_vfkit_4.21.0_arm64.crcbundle" in warnings
+    assert "rm ~/.crc/cache/crc_microshift_vfkit_4.21.0_arm64.crcbundle" in printed
+    assert "aap-demo only reports" in printed
+    # The bundle the VM runs is never named, and nothing is deleted.
+    assert "4.22.13_arm64.crcbundle" not in warnings
+    assert "4.22.13_arm64.crcbundle" not in printed
+    assert (home / ".crc" / "cache" / "crc_microshift_vfkit_4.22.13_arm64.crcbundle").exists()
+
+
+def test_warn_crc_disk_is_quiet_for_a_healthy_directory(app_ctx, tmp_path, monkeypatch) -> None:
+    home = _crc_disk_home(tmp_path)
+    app_ctx.runner.ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
+    monkeypatch.setattr(bootstrap.crc_disk, "free_disk_bytes", lambda _path: 500 * 1024**3)
+
+    bootstrap._warn_crc_disk(app_ctx, home, None)
+
+    assert app_ctx.console.stderr_lines == []
+    assert app_ctx.console.stdout_lines == []
+
+
+def test_warn_crc_disk_warns_over_the_size_limit(app_ctx, tmp_path, monkeypatch) -> None:
+    home = _crc_disk_home(tmp_path)
+    _size_file(home / ".crc" / "machines" / "crc" / "disk.img", 60 * 1024**3)
+    app_ctx.runner.ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
+    monkeypatch.setattr(bootstrap.crc_disk, "free_disk_bytes", lambda _path: 500 * 1024**3)
+
+    bootstrap._warn_crc_disk(app_ctx, home, None)
+
+    warnings = "\n".join(app_ctx.console.stderr_lines)
+    printed = "\n".join(app_ctx.console.stdout_lines)
+    assert "over the 50.0 GiB limit (CRC_DIR_SIZE_LIMIT_GB)" in warnings
+    assert "2.0 GiB cache, 0 B logs, 60.0 GiB machines" in printed
+
+
+def test_warn_crc_disk_warns_when_free_space_is_low(app_ctx, tmp_path, monkeypatch) -> None:
+    home = _crc_disk_home(tmp_path)
+    app_ctx.runner.ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
+    monkeypatch.setattr(bootstrap.crc_disk, "free_disk_bytes", lambda _path: 4 * 1024**3)
+
+    bootstrap._warn_crc_disk(app_ctx, home, None)
+
+    warnings = "\n".join(app_ctx.console.stderr_lines)
+    assert "Only 4.0 GiB free" in warnings
+    assert "CRC_MIN_FREE_DISK_GB" in warnings
+    assert "over the" not in warnings
+    assert "Unused bundle" not in warnings
+
+
+def test_warn_crc_disk_is_silent_without_a_crc_directory(app_ctx, tmp_path) -> None:
+    bootstrap._warn_crc_disk(app_ctx, tmp_path, None)
+
+    assert app_ctx.console.stderr_lines == []
+    assert app_ctx.console.stdout_lines == []
     assert not app_ctx.runner.calls

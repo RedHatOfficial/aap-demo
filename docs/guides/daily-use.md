@@ -41,7 +41,12 @@ aap-demo repair
 aap-demo must-gather
 ```
 
-`diagnose` prints a health report. It exits with an error only when it cannot reach the cluster at all.
+`diagnose` prints a health report: the CRC checks on the host, the OpenShift Local disk (what `~/.crc`
+holds, the free space under it, and any cached bundle no installed CRC, VM, or requested version uses,
+with the `rm` command that frees it), then the cluster. It exits with an error only when it cannot reach
+the cluster at all. `create` gives the same disk warning before it downloads another bundle, and then
+continues; run the `rm` command if you want the space back. aap-demo removes nothing from `~/.crc` on
+its own.
 `diagnose --ai` sends that report (plus pod logs and events) to Cursor Agent, the Cursor CLI, or the Claude CLI.
 `repair` is the one to try after the laptop sleeps and the site will not load. `must-gather` collects a folder
 of logs you can hand to someone else.

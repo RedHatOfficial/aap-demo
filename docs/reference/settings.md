@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: Settings
-description: Default cluster size, the AAP channel, and the folders aap-demo uses.
-tags: [config, paths, channel]
+description: Default cluster size, the AAP channel, the disk thresholds, and the folders aap-demo uses.
+tags: [config, paths, channel, disk]
 status: draft
 stale_after: 2027-01-28
 resource: https://github.com/RedHatOfficial/aap-demo
@@ -88,6 +88,20 @@ for sudo or another user action instead of claiming trust prematurely.
 
 It takes a major (`5`), a minor (`4.22`), or an exact version (`4.22.13`). List the choices with
 `aap-demo ocp-version-list`. See [Choose an OpenShift version](../guides/openshift-version.md).
+
+## OpenShift Local disk
+
+`diagnose` reports what the OpenShift Local directory (`~/.crc`) holds, and `create` warns before it
+downloads another bundle when that directory grows large or the disk under it runs low. Neither command
+deletes anything: the report names the cached bundles no installed CRC, VM, or requested version uses,
+with the `rm` command that frees them, and you run it.
+
+| | Default | Environment variable |
+| --- | --- | --- |
+| Warn when all of `~/.crc` is over | 50 GiB | `CRC_DIR_SIZE_LIMIT_GB` |
+| Warn when the disk under it has less free | 10 GiB | `CRC_MIN_FREE_DISK_GB` |
+
+A value of `0` turns that warning off. A blank or unparseable value keeps the default.
 
 ## Where files go
 
