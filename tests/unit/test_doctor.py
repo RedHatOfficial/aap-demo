@@ -158,10 +158,10 @@ def test_doctor_install_tools_provisions_missing_tools_then_rechecks(
     args = argparse.Namespace(install_tools=True)
     assert ops.doctor(app_ctx, args) == 0
 
-    assert calls == ["kubectl or oc", "crc", "podman"]
+    assert calls == ["kubectl or oc", "crc"]
     out = app_ctx.console.stdout
     assert "install kubectl or oc: installed" in out
-    assert "install podman: installed" in out
+    assert "install podman: installed" not in out
     assert "kubectl or oc: present" in out  # the re-check sees the new binaries
 
 
@@ -224,5 +224,14 @@ def test_doctor_install_tools_recheck_sees_binaries_off_path(
     assert "install kubectl: installed" in out
     assert "kubectl or oc: present" in out
     assert "crc: present" in out
-    assert "podman: present" in out
+    assert "podman: missing" in out
     assert "Install the missing prerequisites" not in out
+
+
+def test_doctor_allows_create_without_podman(app_ctx, host, fake_runner) -> None:
+    host.update(kubectl=PRESENT["kubectl"], crc=PRESENT["crc"])
+    fake_runner.ok(f"{PRESENT['kubectl']} version --client", "Client Version: v1.35.12")
+    fake_runner.ok("/usr/local/bin/crc version", "crc version 2.64.0")
+
+    assert ops.doctor(app_ctx, argparse.Namespace()) == 0
+    assert "podman: missing" in app_ctx.console.stdout

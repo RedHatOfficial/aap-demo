@@ -102,8 +102,9 @@ def _prerequisite_checks(
 
     Blocking mirrors what ``create`` raises on: the kubeconfig preflight
     requires kubectl (or oc, per ``has_kubectl``) and bootstrap requires crc.
-    podman drives CRC's VMs, so a missing one blocks too. The ``crc oc-env``
-    PATH hand-off is informational: aap-demo resolves CRC's bundled oc itself.
+    podman is optional. create registers a remote connection only when the
+    binary is already installed. CRC's VM driver is vfkit, Hyper-V, or
+    libvirt. The ``crc oc-env`` PATH hand-off is informational.
     """
     finder = which or shutil.which
     checks: List[Dict[str, Any]] = []
@@ -128,14 +129,17 @@ def _prerequisite_checks(
             "crc",
             ["crc", "version"],
             "Download from: https://console.redhat.com/openshift/create/local",
+            True,
         ),
         (
             "podman",
             ["podman", "--version"],
-            "Install podman: https://podman.io/getting-started/installation",
+            "Optional. Install podman to build images against the VM: "
+            "https://podman.io/getting-started/installation",
+            False,
         ),
     )
-    for name, argv, hint in tools:
+    for name, argv, hint, blocking in tools:
         path = finder(name)
         checks.append(
             {
@@ -143,7 +147,7 @@ def _prerequisite_checks(
                 "present": path is not None,
                 "path": path,
                 "version": _tool_version(ctx, [path, *argv[1:]]) if path else "",
-                "blocking": True,
+                "blocking": blocking,
                 "hint": "" if path else hint,
                 "detail": "",
             }
@@ -172,7 +176,6 @@ def _install_missing_tools(ctx: AppContext, checks: List[Dict[str, Any]]) -> Lis
     installers = {
         "kubectl or oc": toolchain.install_clients,
         "crc": toolchain.install_crc,
-        "podman": toolchain.install_podman,
     }
     outcomes: List[Any] = []
     for check in checks:
