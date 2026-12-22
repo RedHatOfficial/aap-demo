@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
+  merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
+  With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
+  `AAP_DEMO_DIR` takes precedence and uses `$AAP_DEMO_DIR/addons/apme-eap/vars.yml`.
 - PowerShell shell completion keeps skipping empty choices when newer argcomplete releases reshape
   the completion-file reader. The empty-line filter now matches argcomplete's `Get-Content` reader
   by the completion-file variable instead of the whole line, so upstream template changes
