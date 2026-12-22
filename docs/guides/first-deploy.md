@@ -53,10 +53,11 @@ aap-demo create
 This builds the virtual machine only. It does not install AAP yet. If a cluster is already running,
 `create` stops and tells you to deploy or destroy first.
 
-`create` downloads CRC 2.64.0 when the `crc` command on your PATH is older. That release's
-`crc setup` uses sudo to run `setcap cap_net_bind_service=+ep` on the binary. The capability
-is `CAP_NET_BIND_SERVICE`, so CRC can bind low ports without staying root. aap-demo does not
-run `setcap` itself. If sudo cannot prompt, `create` stops.
+If `crc setup` fails, run the setup command printed by `create` in a terminal.
+Include the bundle path if one is shown. On Linux, CRC can use `sudo` to run
+`setcap cap_net_bind_service=+ep` so it can bind low ports. On macOS, approve the
+administrator helper when prompted. On Windows, use PowerShell to run the printed command.
+Once setup succeeds, run `aap-demo create` again.
 
 `create` builds the newest OpenShift version aap-demo supports. To build another one, such as
 OpenShift 5, see [Choose an OpenShift version](openshift-version.md).
