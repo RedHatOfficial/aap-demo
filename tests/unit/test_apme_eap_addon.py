@@ -941,6 +941,15 @@ def test_disable_preserves_a_replacement_namespace(app_ctx):
     assert not app_ctx.runner.called(["kubectl", "delete"])
 
 
+def test_state_directory_vars_take_precedence(app_ctx):
+    path = app_ctx.paths.state_dir / "addons" / "apme-eap" / "vars.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("custom: current\n", encoding="utf-8")
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+    (app_ctx.paths.legacy_dir / "apme-eap-vars.yml").write_text("custom: stale\n")
+    assert apme_eap._load_user_vars(app_ctx) == {"custom": "current"}
+
+
 def test_legacy_vars_file_is_ignored(app_ctx):
     # The ADR-059 upgrade fallback is gone (#568): a stale pre-rebrand vars
     # file is no longer read, so it cannot contribute values to the run.
