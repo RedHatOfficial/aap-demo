@@ -27,6 +27,7 @@
   ansible.builtin.slurp:
     src: "{{ apme_pah_config_file }}"
   register: apme_pah_config_slurp
+  no_log: true
   delegate_to: localhost
   become: false
   when: apme_pah_has_pah_config | bool
@@ -133,6 +134,13 @@
           {{ apme_pah_admin_secret.resources[0].data.password | b64decode }}
       no_log: true
 
+    - name: Validate remote settings before making authenticated requests
+      ansible.builtin.assert:
+        that:
+          - not (apme_pah_has_galaxy_token | bool) or (apme_pah_galaxy_token | default('') | length > 0)
+          - apme_pah_external_url | default('') | length == 0 or apme_pah_external_url is match('^https://')
+        fail_msg: Use a nonempty offline token and an HTTPS external Hub URL.
+
     - name: Configure console.redhat.com collection remotes  # noqa: var-naming[no-role-prefix]
       when: apme_pah_has_galaxy_token | bool
       ansible.builtin.include_tasks: configure_remote.yml
@@ -147,36 +155,15 @@
         label: "{{ item.remote }}"
 
     - name: Configure the external PAH remote  # noqa: var-naming[no-role-prefix]
-      ansible.builtin.uri:
-        url: "{{ apme_pah_api_base }}/remotes/ansible/collection/"
-        method: POST
-        user: admin
-        password: "{{ apme_pah_admin_password }}"
-        force_basic_auth: true
-        body_format: json
-        body:
-          name: external-pah
+      ansible.builtin.include_tasks: configure_remote.yml
+      loop:
+        - remote: external-pah
           url: "{{ apme_pah_external_url | default('') }}"
-          token: "{{ apme_pah_external_token | default('') }}"
-          tls_validation: true
-        validate_certs: "{{ openshift_validate_certs | default(false) }}"
-        status_code: [201]
-      register: apme_pah_external_remote_result
-      failed_when: false
-      no_log: true
+      loop_control:
+        label: "{{ item.remote }}"
       when:
         - apme_pah_external_url | default('') | length > 0
         - apme_pah_external_token | default('') | length > 0
-
-    - name: Warn when the external PAH remote was not created  # noqa: var-naming[no-role-prefix]
-      ansible.builtin.debug:
-        msg: >-
-          external-pah remote not created (may already exist or invalid
-          config): HTTP
-          {{ apme_pah_external_remote_result.status | default('unreachable') }}
-      when:
-        - apme_pah_external_remote_result is not skipped
-        - (apme_pah_external_remote_result.status | default(0)) != 201
 
 - name: Resolve PAH catalog sync enablement  # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:

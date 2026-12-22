@@ -672,13 +672,23 @@ def test_pah_remotes_are_configured_without_the_missing_include() -> None:
         for task in configure["block"]
         if task.get("name") == "Configure the external PAH remote"
     )
-    names = [task.get("name") for task in remote]
+    steps = [step for task in remote for step in task.get("block", [task])]
+    names = [task.get("name") for task in steps]
+    assert external["ansible.builtin.include_tasks"] == "configure_remote.yml"
+    assert "repository" not in external["loop"][0]
+    assert all(
+        task["no_log"] and task["ansible.builtin.uri"]["follow_redirects"] == "none"
+        for task in steps
+        if "ansible.builtin.uri" in task
+    )
+    assert any("Validate the remote reference" in name for name in names)
+    assert any("Validate the repository reference" in name for name in names)
 
     assert included["when"] == "apme_pah_has_galaxy_token | bool"
     assert "apme_pah_has_galaxy_token" not in str(external["when"])
     assert "Look up the collection remote" in names
     assert "Update the token on an existing collection remote" in names
-    assert "Link a newly created remote to its repository" in names
+    assert "Link the remote to its repository" in names
     assert "Sync the collection repository" in names
     assert any(
         "Admin password not found" in str(task.get("ansible.builtin.assert", ""))

@@ -10,6 +10,7 @@
     user: admin
     password: "{{ apme_pah_admin_password }}"
     force_basic_auth: true
+    follow_redirects: none
     validate_certs: "{{ openshift_validate_certs | default(false) }}"
     timeout: 10
     status_code: [200]
@@ -23,19 +24,22 @@
         (apme_pah_remote_lookup.json.results | default([]) | first).pulp_href
         | default('')
       }}
-    apme_pah_remote_created: false
+
+- name: Validate the remote reference before using the Gateway credentials
+  ansible.builtin.assert:
+    that:
+      - (apme_pah_remote_href | urlsplit('scheme')) in ['', 'https']
+      - (apme_pah_remote_href | urlsplit('netloc')) in ['', apme_pah_route_host]
+      - not apme_pah_remote_href.startswith('//')
+    fail_msg: Unexpected Pulp remote URL. Check the Gateway route.
 
 - name: Build the collection remote URL  # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
     apme_pah_remote_url: >-
       {{
-        apme_pah_remote_href
-        if apme_pah_remote_href is search('^https?://')
-        else (
-          'https://' ~ apme_pah_route_host ~ apme_pah_remote_href
-          if apme_pah_remote_href is search('^/api/')
-          else apme_pah_api_base ~ '/' ~ apme_pah_remote_href.lstrip('/')
-        )
+        'https://' ~ apme_pah_route_host ~ (apme_pah_remote_href | urlsplit('path'))
+        if (apme_pah_remote_href | urlsplit('path')) is match('^/api/')
+        else apme_pah_api_base ~ '/' ~ (apme_pah_remote_href | urlsplit('path')).lstrip('/')
       }}
 
 - name: Update the token on an existing collection remote  # noqa: var-naming[no-role-prefix]
@@ -45,9 +49,12 @@
     user: admin
     password: "{{ apme_pah_admin_password }}"
     force_basic_auth: true
+    follow_redirects: none
     body_format: json
     body:
-      token: "{{ apme_pah_galaxy_token }}"
+      url: "{{ item.url }}"
+      token: >-
+        {{ apme_pah_external_token if item.remote == 'external-pah' else apme_pah_galaxy_token }}
     validate_certs: "{{ openshift_validate_certs | default(false) }}"
     timeout: 10
     status_code: [200, 202]
@@ -61,11 +68,13 @@
     user: admin
     password: "{{ apme_pah_admin_password }}"
     force_basic_auth: true
+    follow_redirects: none
     body_format: json
     body:
       name: "{{ item.remote }}"
       url: "{{ item.url }}"
-      token: "{{ apme_pah_galaxy_token }}"
+      token: >-
+        {{ apme_pah_external_token if item.remote == 'external-pah' else apme_pah_galaxy_token }}
       tls_validation: true
     validate_certs: "{{ openshift_validate_certs | default(false) }}"
     timeout: 10
@@ -77,88 +86,87 @@
 - name: Remember the created collection remote  # noqa: var-naming[no-role-prefix]
   ansible.builtin.set_fact:
     apme_pah_remote_href: "{{ apme_pah_remote_create.json.pulp_href | default('') }}"
-    apme_pah_remote_created: true
   when: apme_pah_remote_href | length == 0
 
-- name: Rebuild the collection remote URL after create  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.set_fact:
-    apme_pah_remote_url: >-
-      {{
-        apme_pah_remote_href
-        if apme_pah_remote_href is search('^https?://')
-        else (
-          'https://' ~ apme_pah_route_host ~ apme_pah_remote_href
-          if apme_pah_remote_href is search('^/api/')
-          else apme_pah_api_base ~ '/' ~ apme_pah_remote_href.lstrip('/')
-        )
-      }}
-  when: apme_pah_remote_created | bool
+- name: Verify the remote was returned
+  ansible.builtin.assert:
+    that: apme_pah_remote_href | length > 0
+    fail_msg: Pulp returned no remote reference for {{ item.remote }}.
 
-- name: Look up the collection repository  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.uri:
-    url: "{{ apme_pah_api_base }}/repositories/ansible/ansible/?name={{ item.repository }}"
-    method: GET
-    user: admin
-    password: "{{ apme_pah_admin_password }}"
-    force_basic_auth: true
-    validate_certs: "{{ openshift_validate_certs | default(false) }}"
-    timeout: 10
-    status_code: [200]
-  register: apme_pah_repo_lookup
-  no_log: true
+- name: Link and sync only remotes with a managed repository
+  when: item.repository is defined
+  block:
+    - name: Look up the collection repository  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.uri:
+        url: "{{ apme_pah_api_base }}/repositories/ansible/ansible/?name={{ item.repository }}"
+        method: GET
+        user: admin
+        password: "{{ apme_pah_admin_password }}"
+        force_basic_auth: true
+        follow_redirects: none
+        validate_certs: "{{ openshift_validate_certs | default(false) }}"
+        timeout: 10
+        status_code: [200]
+      register: apme_pah_repo_lookup
+      no_log: true
 
-- name: Remember the collection repository  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.set_fact:
-    apme_pah_repo_href: >-
-      {{
-        (apme_pah_repo_lookup.json.results | default([]) | first).pulp_href
-        | default('')
-      }}
+    - name: Remember the collection repository  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.set_fact:
+        apme_pah_repo_href: >-
+          {{
+            (apme_pah_repo_lookup.json.results | default([]) | first).pulp_href
+            | default('')
+          }}
 
-- name: Build the collection repository URL  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.set_fact:
-    apme_pah_repo_url: >-
-      {{
-        apme_pah_repo_href
-        if apme_pah_repo_href is search('^https?://')
-        else (
-          'https://' ~ apme_pah_route_host ~ apme_pah_repo_href
-          if apme_pah_repo_href is search('^/api/')
-          else apme_pah_api_base ~ '/' ~ apme_pah_repo_href.lstrip('/')
-        )
-      }}
+    - name: Validate the repository reference before using the Gateway credentials
+      ansible.builtin.assert:
+        that:
+          - (apme_pah_repo_href | urlsplit('scheme')) in ['', 'https']
+          - (apme_pah_repo_href | urlsplit('netloc')) in ['', apme_pah_route_host]
+          - not apme_pah_repo_href.startswith('//')
+        fail_msg: Unexpected Pulp repository URL. Check the Gateway route.
 
-- name: Link a newly created remote to its repository  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.uri:
-    url: "{{ apme_pah_repo_url }}"
-    method: PATCH
-    user: admin
-    password: "{{ apme_pah_admin_password }}"
-    force_basic_auth: true
-    body_format: json
-    body:
-      remote: "{{ apme_pah_remote_href }}"
-    validate_certs: "{{ openshift_validate_certs | default(false) }}"
-    timeout: 10
-    status_code: [200, 202]
-  when:
-    - apme_pah_remote_created | bool
-    - apme_pah_remote_href | length > 0
-    - apme_pah_repo_href | length > 0
-  no_log: true
+    - name: Build the collection repository URL  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.set_fact:
+        apme_pah_repo_url: >-
+          {{
+            'https://' ~ apme_pah_route_host ~ (apme_pah_repo_href | urlsplit('path'))
+            if (apme_pah_repo_href | urlsplit('path')) is match('^/api/')
+            else apme_pah_api_base ~ '/' ~ (apme_pah_repo_href | urlsplit('path')).lstrip('/')
+          }}
 
-- name: Sync the collection repository  # noqa: var-naming[no-role-prefix]
-  ansible.builtin.uri:
-    url: "{{ apme_pah_repo_url }}sync/"
-    method: POST
-    user: admin
-    password: "{{ apme_pah_admin_password }}"
-    force_basic_auth: true
-    body_format: json
-    body:
-      mirror: false
-    validate_certs: "{{ openshift_validate_certs | default(false) }}"
-    timeout: 10
-    status_code: [200, 202]
-  when: apme_pah_repo_href | length > 0
-  no_log: true
+    - name: Link the remote to its repository  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.uri:
+        url: "{{ apme_pah_repo_url }}"
+        method: PATCH
+        user: admin
+        password: "{{ apme_pah_admin_password }}"
+        force_basic_auth: true
+        follow_redirects: none
+        body_format: json
+        body:
+          remote: "{{ apme_pah_remote_href }}"
+        validate_certs: "{{ openshift_validate_certs | default(false) }}"
+        timeout: 10
+        status_code: [200, 202]
+      when:
+        - apme_pah_repo_href | length > 0
+        - (apme_pah_repo_lookup.json.results | first).remote | default('', true) != apme_pah_remote_href
+      no_log: true
+
+    - name: Sync the collection repository  # noqa: var-naming[no-role-prefix]
+      ansible.builtin.uri:
+        url: "{{ apme_pah_repo_url }}sync/"
+        method: POST
+        user: admin
+        password: "{{ apme_pah_admin_password }}"
+        force_basic_auth: true
+        follow_redirects: none
+        body_format: json
+        body:
+          mirror: false
+        validate_certs: "{{ openshift_validate_certs | default(false) }}"
+        timeout: 10
+        status_code: [200, 202]
+      when: apme_pah_repo_href | length > 0
+      no_log: true
