@@ -220,17 +220,9 @@ aap-demo deploys Ansible Automation Platform 2.7 to OpenShift Local (MicroShift)
 
 ## Collection Authentication
 
-aap-demo automatically configures Ansible Galaxy authentication for downloading certified and private collections:
-
-- **Red Hat Certified Collections**: offline token from console.redhat.com, stored with `aap-demo config secrets set galaxy-token`
-- **Private Automation Hub**: `aap-demo config secrets set pah-token`
-- **Priority-based fallback**: PAH → console.redhat.com → galaxy.ansible.com (community)
-
-Collections are installed automatically during deployment from `config/requirements.yml`. Skip with `SKIP_COLLECTIONS=true`.
-
-**Status**: View configured sources with `aap-demo status`
-**Diagnostics**: Validate authentication with `aap-demo diagnose`
-**Documentation**: See [docs/collection-authentication.md](docs/collection-authentication.md)
+To use certified content with Product Demos, store the Automation Hub token with
+`aap-demo config secrets set galaxy-token` and enable Product Demos.
+See [Galaxy authentication](collection-authentication.md) for token precedence, migration, and rotation.
 
 ## Deploy MCP Server
 
