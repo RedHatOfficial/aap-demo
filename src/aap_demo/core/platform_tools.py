@@ -15,10 +15,8 @@ def find_bash(
 ) -> Optional[str]:
     """Find Git Bash on Windows without selecting the WSL System32 launcher.
 
-    Holdout (tracked in #567): the v1-bash AO fleet-provision flow still
-    needs Bash, via the tests/unit/conftest.py bash fixture. Delete this
-    helper together with that fixture once the remaining v1-bash tests are
-    ported natively (#443, #559, and the AO v1 test track).
+    The unit-test bash fixture still uses this for AO fleet provisioning
+    and APME image selection. Remove it with the last fixture user (#567).
     """
     is_windows = os.name == "nt" if windows is None else windows
     if not is_windows:

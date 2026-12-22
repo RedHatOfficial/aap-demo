@@ -59,9 +59,8 @@ def _no_host_tools(monkeypatch: pytest.MonkeyPatch, _stub_dir: Path) -> None:
 def _find_bash() -> str:
     """Find usable Bash while skipping the Windows System32 WSL launcher.
 
-    Holdout (tracked in #567): this fixture exists only for the v1-bash AO
-    fleet-provision tests. Delete it together with find_bash() in
-    platform_tools.py once those tests are ported natively (#443, #559).
+    Remove this and find_bash() after the last Bash fixture user is ported
+    (#567). AO fleet provisioning and APME image selection still use it.
     """
     from aap_demo.core.platform_tools import find_bash
 
