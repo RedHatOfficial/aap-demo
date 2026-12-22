@@ -378,30 +378,16 @@ AutomationPortal CRD supports `spec.plugins.ociPluginImage`, `tag` and
 When retrying, keep the same RHDH channel and catalog. To switch profiles,
 disable Portal first.
 
-The remaining extras still use [the older command](older-command.md) until their
-individual guide says otherwise. Nothing you already run with the older command
-is being removed in this release candidate.
-
-### EDA Playground (experimental)
-
-Use the legacy Bash command on macOS or Linux. You need a running AAP demo
-cluster, a working `kubectl` connection, AAP Gateway, and OpenShift Routes.
-The Python command and native Windows support are deferred.
+The only bundled bash add-on on `aap-demo enable` is EDA Playground, and the
+[section above](#eda-playground-experimental) is the one to follow. It runs on
+macOS and Linux. Windows refuses it until the native port lands. The only name
+that still requires the older command is `setup-pah`:
 
 ```bash
-aap-demo-v1 enable eda-playground
-kubectl get route eda-playground -n eda-playground
+aap-demo-v1 enable setup-pah
 ```
 
-If the Bash command still has the `aap-demo` name, use that name instead of
-`aap-demo-v1`. Open the Route in a browser and finish AAP OAuth login manually.
-When the manual check is complete, remove the addon:
-
-```bash
-aap-demo-v1 disable eda-playground
-```
-
-The disposable-cluster smoke test waits for this browser check by default:
+EDA Playground's disposable-cluster smoke test waits for the browser check by default:
 
 ```bash
 AAP_DEMO_RUN_LIVE_TESTS=true bash test/test-eda-playground-live.sh
