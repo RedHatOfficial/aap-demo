@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import os
 import ssl
 import urllib.error
 import urllib.request
@@ -20,9 +21,23 @@ from typing import Any, Callable, Optional, Tuple
 from aap_demo.cluster import developer_subscription
 from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
-from aap_demo.core.paths import Paths, display_path
+from aap_demo.core.paths import Paths, display_path, user_home
 
 MANIFEST_GLOB = "manifest*.zip"
+
+
+def _warn_if_manifest_is_shared(ctx: AppContext, manifest: Path, shown: str) -> None:
+    """Warn on a POSIX mode that is not owner-only.
+
+    CPython reports an ordinary Windows file as 0666. That bit is not an ACL,
+    and ``chmod`` is not a Windows command.
+    """
+    if os.name == "nt":
+        return
+    if manifest.stat().st_mode & 0o077:
+        ctx.console.warn(f"{shown} is readable by other users. Run: chmod 600 {shown}")
+
+
 MANIFEST_DOWNLOAD = "https://access.redhat.com/management/subscription_allocations"
 CONFIG_PATH = "/api/controller/v2/config/"
 REQUEST_TIMEOUT = 90
@@ -142,7 +157,7 @@ def ensure(
 
         configured = str(ctx.config.get("deploy.manifest_path", "") or "")
         manifest = locate(configured, ctx.paths)
-        home = Path(ctx.env.get("HOME") or Path.home())
+        home = user_home(ctx.env)
         if manifest is None:
             if configured.strip():
                 ctx.console.warn(f"Subscription manifest not found: {configured}")
@@ -155,8 +170,7 @@ def ensure(
             return
 
         shown = display_path(manifest, home)
-        if manifest.stat().st_mode & 0o077:
-            ctx.console.warn(f"{shown} is readable by other users. Run: chmod 600 {shown}")
+        _warn_if_manifest_is_shared(ctx, manifest, shown)
         if not _agreed(ctx, manifest, shown, read):
             return
 

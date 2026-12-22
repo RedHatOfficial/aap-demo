@@ -32,6 +32,7 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.core.output import is_structured
+from aap_demo.core.paths import user_home
 from aap_demo.exec import ssh as ssh_mod
 
 ROUTER_SECRET = "router-certs-default"
@@ -157,12 +158,12 @@ def _certutil_available(system: str) -> bool:
 
 
 def _default_nss_database(ctx: AppContext) -> Path:
-    return Path(ctx.env.get("HOME") or Path.home()) / ".pki" / "nssdb"
+    return user_home(ctx.env) / ".pki" / "nssdb"
 
 
 def _nss_databases(ctx: AppContext) -> List[Path]:
     """Chromium's databases and every Firefox profile on this machine."""
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     found = [
         candidate
         for candidate in (_default_nss_database(ctx), home / ".local" / "share" / "pki" / "nssdb")
@@ -339,7 +340,7 @@ def offer_macos_trust(ctx: AppContext) -> None:
             if result.ok and system_trusts(ctx, cert):
                 ctx.console.success("Ingress CA trusted in the macOS System Keychain")
                 return
-    except (AapDemoError, OSError, ValueError, KeyboardInterrupt):
+    except (AapDemoError, OSError, ValueError):
         pass
     ctx.console.warn("Could not confirm Keychain trust. Retry with aap-demo trust-ca.")
 
@@ -485,7 +486,11 @@ def _thumbprint(pem: str) -> str:
 
 
 def _windows_add_command(path: Path) -> str:
-    return f'certutil.exe -user -addstore Root "{path}"'
+    """The System32 certutil the importer runs, not whichever certutil is first on PATH."""
+    # PowerShell single-quoted literals preserve dollar signs and backticks.
+    executable = WINDOWS_CERTUTIL.replace("'", "''")
+    certificate = str(path).replace("'", "''")
+    return f"& '{executable}' -user -addstore Root '{certificate}'"
 
 
 def _windows_trusts(ctx: AppContext, path: Path, _system: str) -> bool:
@@ -519,14 +524,14 @@ def _import_windows(ctx: AppContext, path: Path, system: str) -> List[str]:
     """Add the CA to the current user's Root store, then remove the ones it replaces."""
     command = _windows_add_command(path)
     if not prompts.can_ask(ctx.env):
-        return [f"Run this, and choose Yes when Windows asks: {command}"]
+        return [f"Run in PowerShell and choose Yes when Windows asks: {command}"]
     ctx.console.note("Windows will ask whether to install the ingress CA certificate. Choose Yes.")
     added = ctx.runner.run(
         [WINDOWS_CERTUTIL, "-user", "-addstore", "Root", str(path)],
         timeout=WINDOWS_CONFIRM_TIMEOUT,
     )
     if not added.ok or not _windows_trusts(ctx, path, system):
-        return [f"Windows did not add it. Run this, and choose Yes: {command}"]
+        return [f"Windows did not add it. Run in PowerShell and choose Yes: {command}"]
     current = _thumbprint(path.read_text(encoding="utf-8"))
     stale = _windows_stale_cas(ctx, current)
     if stale:

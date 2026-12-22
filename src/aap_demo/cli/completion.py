@@ -29,6 +29,7 @@ from typing import Callable, Dict, List, Optional
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
+from aap_demo.core.paths import user_home
 
 COMMAND = "aap-demo"
 BEGIN = "# >>> aap-demo completion >>>"
@@ -114,7 +115,7 @@ def _execution_policy(ctx: AppContext) -> str:
 
 
 def _home(ctx: AppContext) -> Path:
-    return Path(ctx.env.get("HOME") or Path.home())
+    return user_home(ctx.env)
 
 
 @dataclass(frozen=True)

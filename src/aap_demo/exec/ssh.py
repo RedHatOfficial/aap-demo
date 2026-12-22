@@ -21,9 +21,9 @@ CRC_SSH_USER = "core@127.0.0.1"
 
 def crc_home(env: Mapping[str, str]) -> Path:
     """CRC uses Go's UserHomeDir, which reads USERPROFILE on Windows."""
-    return Path(
-        (env.get("USERPROFILE") if os.name == "nt" else None) or env.get("HOME") or Path.home()
-    )
+    from aap_demo.core.paths import user_home
+
+    return user_home(env)
 
 
 def crc_machines_dir(env: Mapping[str, str]) -> Path:

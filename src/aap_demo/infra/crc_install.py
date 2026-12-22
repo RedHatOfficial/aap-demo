@@ -21,6 +21,7 @@ from typing import IO, Any, Callable, Dict, List, Mapping, Optional, cast
 
 from aap_demo.core import prompts
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
+from aap_demo.core.paths import user_home
 from aap_demo.exec.download import curl_argv
 from aap_demo.exec.download import failed as download_failed
 from aap_demo.infra.crc import managed_crc_release
@@ -315,7 +316,7 @@ def _install_from_archive(ctx: Any, archive: Path, release: str, current: Option
         extract_crc_zip(ctx, archive, install_dir)
     else:
         _extract_macos_pkg(ctx, archive, install_dir)
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     _publish(install_dir, current, home)
     if archive.suffix == ".pkg":
         # macOS setup records the binary path and rejects a different one on restart.
@@ -425,7 +426,8 @@ INSTALL_METHODS: Dict[str, InstallMethod] = {
 
 def _stop_stale_daemon(ctx: Any) -> None:
     """CRC 2.64's client rejects an older daemon. Stop one left from the previous binary."""
-    home = ctx.env.get("HOME")
+    profile = ctx.env.get("USERPROFILE") if os.name == "nt" else None
+    home = str(profile or "").strip() or str(ctx.env.get("HOME") or "").strip()
     if not home:
         return
     root = Path(home) / ".crc"

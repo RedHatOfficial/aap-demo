@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shlex
 import stat
 import tarfile
 from pathlib import Path
@@ -21,6 +22,17 @@ from aap_demo.infra import toolchain
 from aap_demo.infra.toolchain import InstallOutcome
 
 PINNED = toolchain.KUBECTL_VERSION
+
+
+def test_homebrew_install_line_is_one_complete_command() -> None:
+    line = toolchain.HOMEBREW_INSTALL
+    assert line.endswith('install.sh)"')
+    parsed = shlex.split(line)
+    assert parsed == [
+        "/bin/bash",
+        "-c",
+        "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)",
+    ]
 
 
 # -- helpers ----------------------------------------------------------------
