@@ -212,3 +212,27 @@ def test_native_ssh_accepts_guest_restart_options(tmp_path):
     assert "port 2222" in settings
     assert f"userknownhostsfile {os.devnull.lower()}" in settings
     assert command[-1] == "sudo systemctl restart microshift"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows client-go home precedence")
+def test_native_clients_with_competing_home_directories(clean_env, tmp_path):
+    home, profile, drive = (tmp_path / name for name in ("shell", "profile", "drive"))
+    for folder in (home, profile, drive):
+        folder.mkdir()
+    env = dict(
+        clean_env,
+        HOME=str(home),
+        USERPROFILE=str(profile),
+        HOMEDRIVE=drive.drive,
+        HOMEPATH=str(drive)[len(drive.drive) :],
+    )
+    assert kubeconfig.default_kubeconfig_file(env) == home / ".kube" / "config"
+    runner = SubprocessRunner(base_env=env)
+    for folder in (profile, drive, home):
+        target = folder / ".kube" / "config"
+        target.parent.mkdir()
+        target.write_text(f"apiVersion: v1\nkind: Config\ncurrent-context: {folder.name}\n")
+        assert kubeconfig.default_kubeconfig_file(env) == target
+        for client in ("oc", "kubectl"):
+            result = runner.run([client, "config", "current-context"], check=True)
+            assert result.stdout.strip() == folder.name

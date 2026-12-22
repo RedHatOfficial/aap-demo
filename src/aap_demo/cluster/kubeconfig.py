@@ -27,7 +27,7 @@ import yaml
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
-from aap_demo.core.paths import kubeconfig_env_value, user_home
+from aap_demo.core.paths import kubeconfig_env_value
 from aap_demo.exec import ssh as ssh_mod
 
 CONTEXT_NAME = "aap-demo"
@@ -211,6 +211,7 @@ def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
     """Match client-go's home-directory precedence for the default config."""
     if isinstance(env, Path):
         return env / ".kube" / "config"
+    home = env.get("HOME")
     if os.name == "nt":
         drive = (
             env.get("HOMEDRIVE", "") + env.get("HOMEPATH", "")
@@ -218,12 +219,17 @@ def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
             else None
         )
         profile = env.get("USERPROFILE")
-        home = env.get("HOME")
-        # An existing file still wins. Prefer the profile CRC uses, then HOME.
-        for candidate in (profile, home, drive):
+        for candidate in (home, drive, profile):
             if candidate and (Path(candidate) / ".kube" / "config").is_file():
                 return Path(candidate) / ".kube" / "config"
-    return user_home(env) / ".kube" / "config"
+        candidates = [Path(value) for value in (home, profile, drive) if value]
+        for directory in candidates:
+            if directory.is_dir() and os.access(directory, os.W_OK):
+                return directory / ".kube" / "config"
+        home = (
+            str(next((p for p in candidates if p.exists()), candidates[0])) if candidates else None
+        )
+    return Path(home or Path.home()) / ".kube" / "config"
 
 
 def sync_local_context(ctx: AppContext, key: Path) -> Path:

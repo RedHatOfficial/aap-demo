@@ -31,7 +31,7 @@ from aap_demo.core.console import Console
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, ConfigError, UsageError
 from aap_demo.core.events import ConsoleSink, EventEmitter
-from aap_demo.core.paths import Paths, resolve_paths, user_home
+from aap_demo.core.paths import Paths, previous_windows_config, resolve_paths, user_home
 from aap_demo.core.secrets import SecretStore
 from aap_demo.exec.runner import SubprocessRunner
 
@@ -836,6 +836,16 @@ def run(
 
     paths = resolve_paths(environ)
     console = Console(quiet=config_mod.is_true(environ.get("QUIET")), env=environ)
+    if not _peek_global(aap_argv, "--config") and not any(
+        option in aap_argv for option in ("--help", "-h", "--quiet", "-q")
+    ):
+        previous = previous_windows_config(environ, paths)
+        if previous is not None:
+            console.warn(
+                f"Found your previous configuration at {previous}. Windows now uses "
+                f"{paths.config_file}. Review and copy your settings there, or set "
+                "AAP_DEMO_CONFIG to the previous file to keep using it."
+            )
     secrets = SecretStore()
 
     # The one-time legacy migration runs before config is read, and is cheap on

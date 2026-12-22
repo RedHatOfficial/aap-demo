@@ -216,3 +216,15 @@ def resolve_paths(
         legacy_dir=legacy_dir,
         collapsed=False,
     )
+
+
+def previous_windows_config(env: Mapping[str, str], paths: Paths) -> Optional[Path]:
+    """Locate the old HOME-based YAML before startup can create a fresh config."""
+    if os.name != "nt" or not env.get("HOME") or not env.get("USERPROFILE"):
+        return None
+    if paths.collapsed or env.get("AAP_DEMO_CONFIG") or env.get("XDG_CONFIG_HOME", "").strip():
+        return None
+    previous = resolve_paths(env, home=Path(env["HOME"])).config_file
+    if previous != paths.config_file and not paths.config_file.exists() and previous.is_file():
+        return previous
+    return None

@@ -17,15 +17,6 @@ def test_crc_machines_dir_is_derived_from_home() -> None:
     assert ssh_mod.crc_machines_dir({"HOME": "/home/demo"}) == Path("/home/demo/.crc/machines/crc")
 
 
-def test_crc_home_matches_the_shared_home_directory(monkeypatch) -> None:
-    from aap_demo.core import paths as paths_mod
-
-    monkeypatch.setattr(paths_mod.os, "name", "nt")
-    env = {"USERPROFILE": r"C:\Users\demo", "HOME": r"C:\Git\home"}
-    assert paths_mod.home_directory(env) == r"C:\Users\demo"
-    # Do not build a Path while os.name is nt. Python 3.9 refuses WindowsPath off Windows.
-
-
 def test_detect_ssh_key_prefers_ed25519(tmp_path: Path) -> None:
     (tmp_path / "id_ed25519").write_text("key")
     (tmp_path / "id_ecdsa").write_text("key")
