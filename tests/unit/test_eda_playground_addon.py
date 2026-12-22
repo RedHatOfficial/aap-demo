@@ -76,7 +76,10 @@ def test_valid_domain() -> None:
 
 
 def test_resolve_image_requires_digest_or_opt_in() -> None:
-    assert resolve_image(_Env({}), "ghcr.io/x@sha256:abc") == "ghcr.io/x@sha256:abc"
+    image = "ghcr.io/x@sha256:" + "a" * 64
+    assert resolve_image(_Env({}), image) == image
+    with pytest.raises(AddonError):
+        resolve_image(_Env({}), "ghcr.io/x@sha256:abc")
     with pytest.raises(AddonError):
         resolve_image(_Env({"EDA_PLAYGROUND_IMAGE": "ghcr.io/y:tag"}), "")
     assert (
@@ -157,6 +160,7 @@ def test_oauth_state_roundtrip(tmp_path) -> None:
 
     state.remove_state()
     assert not state.credentials.exists()
+    assert state.load_ownership() == ""
 
 
 def test_oauth_state_conflict_is_refused(tmp_path) -> None:
@@ -203,3 +207,37 @@ def test_render_deployment_and_route() -> None:
         "eda.example.com",
     )
     assert "eda.example.com" in route and "namespace: ns3" in route
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_failed_cleanup_retains_ownership(tmp_path, monkeypatch, owned):
+    from types import SimpleNamespace
+
+    from aap_demo.addons import eda_playground as eda
+
+    state = OAuthState(tmp_path / "eda")
+    state.save({"oauth_app_id": "7", "client_id": "c", "client_secret": "s"}, "7")
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        value = ""
+        if "namespace" in argv:
+            value = (
+                "namespace/eda-playground"
+                if "name" in argv
+                else (eda.MANAGED_BY if owned else "other")
+            )
+        return SimpleNamespace(ok=True, stdout=value, stderr="")
+
+    ctx = SimpleNamespace(
+        env={"EDA_PLAYGROUND_STATE_DIR": str(state.dir)}, runner=SimpleNamespace(run=run)
+    )
+    monkeypatch.setattr(eda.shutil, "which", lambda _: "/bin/kubectl")
+    with pytest.raises(AddonError, match="credentials unavailable" if owned else "not owned"):
+        eda.EdaPlaygroundAddon().disable(ctx, None)
+    assert state.load_ownership() == "7"
+    assert state.read_credentials()["client_id"] == "c"
+    assert not any("delete" in call for call in calls)
+    if not owned:
+        assert not any("route" in call for call in calls)

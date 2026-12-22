@@ -46,7 +46,7 @@ _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 def validate_namespace(namespace: str, aap_namespace: str) -> str:
     """Mirror the bash namespace-safety guard exactly."""
     if (
-        not _NS_RE.match(namespace)
+        not _NS_RE.fullmatch(namespace)
         or len(namespace) > 63
         or namespace == aap_namespace
         or namespace in {"aap-operator", "default"}
@@ -76,13 +76,13 @@ def resolve_image(ctx, default_image: str) -> str:
     allow_unpinned = ctx.env.get("EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE", "false") == "true"
     if not image:
         raise AddonError("EDA_PLAYGROUND_IMAGE must be set to an immutable image digest")
+    if not re.fullmatch(r"[a-zA-Z0-9._:/-]+(?:@sha256:[0-9a-f]{64})?", image):
+        raise AddonError("EDA_PLAYGROUND_IMAGE must be a valid image reference")
     if "@sha256:" not in image and not allow_unpinned:
         raise AddonError(
             "EDA_PLAYGROUND_IMAGE must use a sha256 digest; set "
             "EDA_PLAYGROUND_ALLOW_UNPINNED_IMAGE=true only for disposable testing"
         )
-    if "|" in image or "\n" in image:
-        raise AddonError("EDA_PLAYGROUND_IMAGE contains unsupported characters")
     return image
 
 
@@ -313,6 +313,7 @@ class OAuthState:
 
     def remove_state(self) -> None:
         self.credentials.unlink(missing_ok=True)
+        self.tombstone.unlink(missing_ok=True)
         try:
             self.dir.rmdir()
         except OSError:
@@ -324,6 +325,13 @@ def current_ne(target: Path, new: Path) -> bool:
     if not target.exists():
         return False
     return target.read_bytes() != new.read_bytes()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Only the configured Gateway may receive authenticated requests."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class Gateway:
@@ -342,7 +350,9 @@ class Gateway:
             context.verify_mode = ssl.CERT_NONE
         else:
             context = ssl.create_default_context()
-        self._context = context
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=context), _NoRedirect()
+        )
 
     def request(
         self, method: str, url: str, payload: Optional[dict] = None, *, timeout: int = _HTTP_TIMEOUT
@@ -350,9 +360,7 @@ class Gateway:
         data = json.dumps(payload).encode() if payload is not None else None
         request = urllib.request.Request(url, data=data, headers=self._headers, method=method)
         try:
-            with urllib.request.urlopen(
-                request, timeout=timeout, context=self._context
-            ) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 return response.status, response.read().decode(errors="replace")
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read().decode(errors="replace")
@@ -687,7 +695,10 @@ class EdaPlaygroundAddon:
                 "ingress domain is invalid; check cluster configuration and domain "
                 "override, then retry deployment"
             )
-        route_host = f"{DEFAULT_NAMESPACE}.{cluster_domain}"
+        # Keep separately named installations from competing for one Route.
+        route_host = f"{namespace}.{cluster_domain}"
+        if len(route_host) > 253 or route_host == aap_route:
+            raise AddonError("Invalid or conflicting EDA Playground route host")
 
         state: OAuthState = settings["state"]
         state.dir.mkdir(parents=True, exist_ok=True)
@@ -878,6 +889,8 @@ class EdaPlaygroundAddon:
         if not probe.ok:
             raise AddonError("kubectl is not connected to a cluster; refusing cleanup")
 
+        # Refuse an unrelated namespace before touching Gateway or local credentials.
+        namespace_exists = self._namespace_owned(ctx, namespace)
         app_id = ""
         try:
             aap_route = kubectl_output(
@@ -937,45 +950,24 @@ class EdaPlaygroundAddon:
             except AddonError as exc:
                 errors.append(str(exc))
 
-        try:
-            exists = kubectl(
-                ctx, "get", "namespace", namespace, "--ignore-not-found", "-o", "name", check=False
-            )
-            if not exists.ok or (
-                exists.stdout.strip() and not self._namespace_owned_quiet(ctx, namespace, errors)
-            ):
-                if exists.stdout.strip():
-                    errors.append(
-                        f"namespace {namespace} is not owned by the EDA Playground addon;"
-                        f"refusing deletion"
-                    )
-                elif not exists.ok:
-                    errors.append(f"namespace {namespace} lookup failed")
-            elif exists.stdout.strip():
-                self._remove_scc(ctx, namespace, errors)
+        if saved_id and (not aap_route or not admin_password) and not errors:
+            errors.append("AAP credentials unavailable, keeping OAuth ownership for retry")
+        if namespace_exists and not errors:
+            self._remove_scc(ctx, namespace, errors)
+            if not errors and self._namespace_owned(ctx, namespace):
                 removal = kubectl(
                     ctx, "delete", "namespace", namespace, "--ignore-not-found", check=False
                 )
                 if not removal.ok:
                     errors.append(f"namespace {namespace} deletion failed")
-        except AddonError as exc:
-            errors.append(str(exc))
-
+        if errors:
+            raise AddonError("EDA Playground cleanup incomplete: " + "; ".join(errors))
         try:
             state.remove_state()
         except OSError as exc:
-            errors.append(f"local OAuth credential removal failed: {exc}")
-        if errors:
-            raise AddonError("EDA Playground cleanup incomplete: " + "; ".join(errors))
+            raise AddonError("Local OAuth credential removal failed") from exc
         ctx.console.out(f"EDA Playground removed (namespace {namespace}).")
         return 0
-
-    def _namespace_owned_quiet(self, ctx, namespace: str, errors: List[str]) -> bool:
-        try:
-            return self._namespace_owned(ctx, namespace)
-        except AddonError:
-            errors.append(f"namespace {namespace} ownership lookup failed")
-            return False
 
     def _remove_scc(self, ctx, namespace: str, errors: List[str]) -> None:
         """Port of the anyuid SCC removal with NotFound tolerance and rolebinding verification."""
@@ -1020,6 +1012,10 @@ class EdaPlaygroundAddon:
             check=False,
         )
         if not binding.ok:
+            if "NotFound" not in binding.stderr:
+                errors.append(
+                    f"SCC subject absence could not be confirmed in namespace {namespace}"
+                )
             return
         try:
             rolebinding = json.loads(binding.stdout)
