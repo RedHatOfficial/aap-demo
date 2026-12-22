@@ -24,6 +24,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Literal, Optional, Tuple
@@ -292,6 +293,16 @@ def _interactive_terminal() -> bool:
     return all(s and s.isatty() for s in (sys.stdin, sys.stdout, sys.stderr))
 
 
+def _verify_macos_import(ctx: AppContext, cert: Path) -> bool:
+    """Allow time for Keychain trust to become visible without repeating sudo."""
+    for delay in (0, 0.25, 0.5, 1.0):
+        if delay:
+            time.sleep(delay)
+        if system_trusts(ctx, cert):
+            return True
+    return False
+
+
 def offer_macos_trust(ctx: AppContext) -> None:
     """Called by the CLI only after AAP is ready and live output has stopped."""
     if (
@@ -337,7 +348,7 @@ def offer_macos_trust(ctx: AppContext) -> None:
                 ],
                 capture=False,
             )
-            if result.ok and system_trusts(ctx, cert):
+            if result.ok and _verify_macos_import(ctx, cert):
                 ctx.console.success("Ingress CA trusted in the macOS System Keychain")
                 return
     except (AapDemoError, OSError, ValueError):
