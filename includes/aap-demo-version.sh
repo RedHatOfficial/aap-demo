@@ -44,6 +44,7 @@ aap_demo_version_line() {
 
 aap_demo_print_version() {
   printf 'aap-demo %s\n' "$AAP_DEMO_VERSION"
+  printf '  This is the frozen bash command. The published package is `aap-demo version`.\n'
   printf '  built:    %s\n' "$AAP_DEMO_GIT_DATE"
   printf '  commit:   %s\n' "$AAP_DEMO_GIT_SHA_FULL"
   printf '  branch:   %s\n' "$AAP_DEMO_GIT_BRANCH"
