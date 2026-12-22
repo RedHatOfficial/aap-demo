@@ -698,15 +698,31 @@ def _pending_mac(app_ctx, monkeypatch, tmp_path):
     return ca
 
 
-@pytest.mark.parametrize("approve", [False, True])
-@pytest.mark.parametrize("verified", [False, True])
+@pytest.mark.parametrize(
+    ("approve", "exit_code", "results", "delays"),
+    [
+        (False, 0, [], []),
+        (True, 1, [], []),
+        (True, 0, [True], []),
+        (True, 0, [False, True], [0.25]),
+        (True, 0, [False, False, False, True], [0.25, 0.5, 1.0]),
+        (True, 0, [False] * 4, [0.25, 0.5, 1.0]),
+    ],
+)
 def test_keychain_offer_requires_consent_and_verification(
-    app_ctx, monkeypatch, tmp_path, approve, verified
+    app_ctx, monkeypatch, tmp_path, approve, exit_code, results, delays
 ):
     ca = _pending_mac(app_ctx, monkeypatch, tmp_path)
     monkeypatch.setattr(ingress_ca.prompts, "confirm", lambda question: approve)
-    checks = iter([False, verified])
-    monkeypatch.setattr(ingress_ca, "system_trusts", lambda *_: next(checks))
+    sleeps = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    checks = [False, *results]
+
+    def verify(ctx, path):
+        assert path.read_text(encoding="utf-8") == ca
+        return checks.pop(0)
+
+    monkeypatch.setattr(ingress_ca, "system_trusts", verify)
     run = app_ctx.runner.run
     calls = []
 
@@ -715,14 +731,16 @@ def test_keychain_offer_requires_consent_and_verification(
             assert kwargs == {"capture": False}
             assert Path(argv[-1]).read_text(encoding="utf-8") == ca
             calls.append(argv)
-            return CompletedCommand((), 0)
+            return CompletedCommand((), exit_code)
         return run(argv, **kwargs)
 
     monkeypatch.setattr(app_ctx.runner, "run", record)
     ingress_ca.offer_macos_trust(app_ctx)
-    assert bool(calls) == approve
-    assert ("CA trusted in" in app_ctx.console.stdout) == (approve and verified)
-    assert ("Retry with" in app_ctx.console.stderr) == (approve and not verified)
+    assert len(calls) == int(approve)
+    assert not checks
+    assert sleeps == delays
+    assert ("CA trusted in" in app_ctx.console.stdout) == any(results)
+    assert ("Retry with" in app_ctx.console.stderr) == (approve and not any(results))
 
 
 def test_keychain_offer_lets_ctrl_c_cancel(app_ctx, monkeypatch, tmp_path):
