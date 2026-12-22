@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -734,7 +736,40 @@ def test_create_keeps_an_older_bundle_when_config_lowers_the_floor(app_ctx, tmp_
     assert runner.called("crc setup")
 
 
-def test_metrics_server_survives_a_brief_network_problem(app_ctx) -> None:
+def test_metrics_server_verifies_download_before_apply(app_ctx, monkeypatch):
+    data = b"kind: Deployment"
+    responses = iter([None, data])
+
+    def download(url, timeout):
+        assert url == bootstrap.METRICS_SERVER_URL
+        result = next(responses)
+        if result is None:
+            raise OSError("interrupted")
+        return io.BytesIO(result)
+
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", download)
+    monkeypatch.setattr(bootstrap, "METRICS_SERVER_SHA256", hashlib.sha256(data).hexdigest())
+    runner = FakeRunner().fail("kubectl get").ok("kubectl apply -f -").ok("kubectl patch")
+    app_ctx.runner = runner
+    slept = []
+    bootstrap._install_metrics(app_ctx, sleep=slept.append)
+    assert runner.calls[1].input == data.decode()
+    assert slept == [bootstrap.METRICS_APPLY_RETRY_SECONDS]
+
+
+def test_metrics_server_rejects_changed_content_and_skips_existing(app_ctx, monkeypatch):
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b"bad"))
+    app_ctx.runner = FakeRunner().fail("kubectl get")
+    with pytest.raises(AapDemoError, match="checksum mismatch"):
+        bootstrap._install_metrics(app_ctx)
+    assert not app_ctx.runner.called("kubectl apply")
+    app_ctx.runner = FakeRunner().ok("kubectl get")
+    bootstrap._install_metrics(app_ctx)
+    assert len(app_ctx.runner.calls) == 1
+
+
+def test_metrics_server_survives_a_brief_network_problem(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(bootstrap, "_metrics_manifest", lambda sleep: "verified")
     results = iter([1, 0])
     runner = FakeRunner().fail("kubectl get deployment metrics-server")
     runner.register(
@@ -748,7 +783,8 @@ def test_metrics_server_survives_a_brief_network_problem(app_ctx) -> None:
     assert slept == [bootstrap.METRICS_APPLY_RETRY_SECONDS]
 
 
-def test_metrics_server_still_fails_when_the_network_stays_down(app_ctx) -> None:
+def test_metrics_server_still_fails_when_the_network_stays_down(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(bootstrap, "_metrics_manifest", lambda sleep: "verified")
     runner = FakeRunner().fail("kubectl get deployment metrics-server")
     runner.fail(["kubectl", "apply", "-f"], stderr="lookup github.com: no such host")
     app_ctx.runner = runner

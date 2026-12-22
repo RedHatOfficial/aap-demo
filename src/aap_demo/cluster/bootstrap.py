@@ -8,6 +8,7 @@ wait from upstream #199.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -15,6 +16,7 @@ import re
 import shlex
 import shutil
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -45,6 +47,10 @@ NODE_READY_ATTEMPTS = 90
 NODE_READY_PAUSE_SECONDS = 10.0
 DESTROY_CONFIRM_SECONDS = 10
 METRICS_SERVER_VERSION = "v0.9.2"
+# SHA-256 of the release's components.yaml. Update alongside the tag.
+METRICS_SERVER_SHA256 = (
+    "2c8b89d78dadd8e0b73c8d00a684d5e5e067f622616ef0f6af9b0278638cf504"  # pragma: allowlist secret
+)
 METRICS_SERVER_URL = (
     "https://github.com/kubernetes-sigs/metrics-server/releases/download/"
     f"{METRICS_SERVER_VERSION}/components.yaml"
@@ -361,19 +367,35 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
     ctx.console.warn("MicroShift API not ready after 5 minutes — continuing anyway")
 
 
+def _metrics_manifest(sleep: Callable[[float], None]) -> str:
+    """Fetch the pinned asset once and pass only verified content to kubectl."""
+    for attempt in range(METRICS_APPLY_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(METRICS_SERVER_URL, timeout=30) as response:
+                data = response.read(1024 * 1024)
+            break
+        except OSError as exc:
+            if attempt == METRICS_APPLY_RETRIES:
+                raise AapDemoError(f"Could not fetch metrics-server: {exc}") from exc
+            sleep(METRICS_APPLY_RETRY_SECONDS)
+    if hashlib.sha256(data).hexdigest() != METRICS_SERVER_SHA256:
+        raise AapDemoError("metrics-server manifest checksum mismatch. Nothing was applied.")
+    return data.decode("utf-8")
+
+
 def _install_metrics(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> None:
     ctx.console.step("Installing metrics-server")
     if ctx.runner.run(["kubectl", "get", "deployment", "metrics-server", "-n", "kube-system"]).ok:
         ctx.console.checkpoint("metrics-server already installed")
         return
-    # The manifest is on GitHub, so a brief network problem shouldn't end create.
-    applied = ctx.runner.run(["kubectl", "apply", "-f", METRICS_SERVER_URL])
+    manifest = _metrics_manifest(sleep)
+    applied = ctx.runner.run(["kubectl", "apply", "-f", "-"], input=manifest)
     for _attempt in range(METRICS_APPLY_RETRIES):
         if applied.ok:
             break
-        ctx.console.progress("Could not fetch metrics-server. Trying again")
+        ctx.console.progress("Could not apply metrics-server. Trying again")
         sleep(METRICS_APPLY_RETRY_SECONDS)
-        applied = ctx.runner.run(["kubectl", "apply", "-f", METRICS_SERVER_URL])
+        applied = ctx.runner.run(["kubectl", "apply", "-f", "-"], input=manifest)
     if not applied.ok:
         raise AapDemoError(
             f"Failed to apply metrics-server: {applied.stderr.strip() or applied.stdout.strip()}",
