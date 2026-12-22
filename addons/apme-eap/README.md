@@ -56,7 +56,15 @@ For certified collection access and the repositories **catalog** view, configure
 
 ```bash
 # console.redhat.com offline token → ~/.aap-demo/galaxy-token
-echo "YOUR_OFFLINE_TOKEN" > ~/.aap-demo/galaxy-token && chmod 600 ~/.aap-demo/galaxy-token
+(
+  umask 077
+  mkdir -p ~/.aap-demo
+  read -rs -p "Automation Hub offline token: " hub_token && printf '\n'
+  if [[ -n "$hub_token" ]]; then
+    touch ~/.aap-demo/galaxy-token && chmod 600 ~/.aap-demo/galaxy-token &&
+      printf '%s\n' "$hub_token" > ~/.aap-demo/galaxy-token
+  fi
+)
 
 # optional external PAH → ~/.aap-demo/pah-config.yml
 aap-demo enable amce
@@ -110,8 +118,8 @@ This will:
    guidance when one is missing instead of auto-installing it
 2. Create venv with full Ansible + collections (if not exists)
 3. Auto-discover your aap-demo environment (KUBECONFIG, cluster domain, AAP route/credentials)
-4. Configure the AAP hub remotes **natively** when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists
-5. Generate the per-run playbook vars from `~/.aap-demo/apme-eap/vars.yml` and the discovered environment
+4. Configure the AAP hub remotes when `~/.aap-demo/galaxy-token` or `pah-config.yml` exists
+5. Generate playbook variables from `~/.local/state/aap-demo/addons/apme-eap/vars.yml` and the discovered environment
 6. Validate the selected portal image, or build it locally with the verified APME plugins, and run the portal Helm chart
 7. Seed AMCE galaxy servers from AAP (+ external PAH when configured) and enable PAH catalog sync
 
