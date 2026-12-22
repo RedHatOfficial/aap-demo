@@ -287,6 +287,32 @@ def test_config_edit_goes_through_the_runner(app_ctx: AppContext, fake_runner: F
     assert fake_runner.calls[-1].argv == ("vi", str(app_ctx.paths.config_file))
 
 
+def test_config_edit_splits_editor_arguments(app_ctx: AppContext, fake_runner: FakeRunner) -> None:
+    app_ctx.env = {"EDITOR": "code --wait"}
+    fake_runner.ok(["code"])
+
+    rc = ops.config(app_ctx, argparse_namespace(config_action="edit"))
+
+    assert rc == 0
+    assert fake_runner.calls[-1].argv == ("code", "--wait", str(app_ctx.paths.config_file))
+
+
+def test_config_edit_keeps_a_quoted_editor_path(
+    app_ctx: AppContext, fake_runner: FakeRunner
+) -> None:
+    app_ctx.env = {"VISUAL": r'"C:\Program Files\Vim\vim.exe" -f'}
+    fake_runner.ok([r"C:\Program Files\Vim\vim.exe"])
+
+    rc = ops.config(app_ctx, argparse_namespace(config_action="edit"))
+
+    assert rc == 0
+    assert fake_runner.calls[-1].argv == (
+        r"C:\Program Files\Vim\vim.exe",
+        "-f",
+        str(app_ctx.paths.config_file),
+    )
+
+
 def test_config_secrets_migrate_uses_the_public_migration_api(
     app_ctx: AppContext, tmp_path: Path, monkeypatch
 ) -> None:
@@ -363,3 +389,29 @@ def test_config_set_pull_secret_stores_the_path_the_user_gave(app_ctx: AppContex
     text = app_ctx.paths.config_file.read_text(encoding="utf-8")
     assert "pull-secret.txt" in text
     assert "pull-secret =" in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize(
+    ("editor", "expected"),
+    [
+        (r"C:\Tools\vim.exe -f", [r"C:\Tools\vim.exe", "-f"]),
+        (r"\\server\share\vim.exe", [r"\\server\share\vim.exe"]),
+        (
+            r""""C:\Users\O'Brien\My Tools\edit.exe" --wait""",
+            [r"C:\Users\O'Brien\My Tools\edit.exe", "--wait"],
+        ),
+    ],
+)
+def test_windows_editor_paths(editor, expected):
+    assert ops._editor_command(editor, windows=True) == expected
+
+
+@pytest.mark.parametrize("editor", ["  ", '"" --wait', '"broken'])
+@pytest.mark.parametrize("windows", [True, False])
+def test_invalid_editor_raises_usage_error(editor, windows):
+    with pytest.raises(ops.UsageError, match="EDITOR"):
+        ops._editor_command(editor, windows=windows)
+
+
+def test_posix_editor_keeps_escaped_spaces():
+    assert ops._editor_command(r"/my\ tools/vim -f", windows=False) == ["/my tools/vim", "-f"]

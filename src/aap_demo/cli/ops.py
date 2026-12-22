@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -267,6 +268,27 @@ def ocp_version_list(ctx: AppContext, args: argparse.Namespace) -> int:
     return 0
 
 
+def _editor_command(editor: str, *, windows: bool) -> List[str]:
+    """Parse an executable and arguments without invoking a shell."""
+    try:
+        if windows:
+            # Windows paths use literal backslashes. Only double quotes group
+            # words, and a user name can contain a literal apostrophe.
+            lexer = shlex.shlex(editor, posix=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            lexer.escape = ""
+            lexer.quotes = '"'
+            argv = list(lexer)
+        else:
+            argv = shlex.split(editor)
+    except ValueError as exc:
+        raise UsageError(f"Invalid VISUAL or EDITOR: {exc}") from None
+    if not argv or not argv[0].strip():
+        raise UsageError("Set VISUAL or EDITOR to a non-empty editor command.")
+    return argv
+
+
 def config(ctx: AppContext, args: argparse.Namespace) -> int:
     action = getattr(args, "config_action", None)
     if getattr(args, "clear_credentials", False):
@@ -328,11 +350,13 @@ def config(ctx: AppContext, args: argparse.Namespace) -> int:
                 "no editor configured",
                 hint=f"Set $EDITOR or $VISUAL, or edit {config_file} directly.",
             )
+        argv = _editor_command(editor, windows=os.name == "nt")
         if not config_file.is_file():
             config_mod.write(config_file, ctx.config.stored_dict())
+        argv.append(str(config_file))
         # Through the runner seam like every other subprocess, with
         # capture off so the editor inherits the terminal.
-        return ctx.runner.run([editor, str(config_file)], capture=False).returncode
+        return ctx.runner.run(argv, capture=False).returncode
 
     if action == "migrate":
         return _config_migrate(ctx, args)
