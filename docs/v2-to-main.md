@@ -1,3 +1,9 @@
+---
+type: Reference
+title: Moving to the Python command
+description: How to run the Python and legacy Bash commands side by side.
+---
+
 # v2 to main
 
 The cutover is done. `main` is the Python command, published as `aap-demo` 2.0.0rc5.
@@ -7,10 +13,10 @@ New installs start at the [install guide](guides/install.md):
 pipx install aap-demo
 ```
 
-The bash command remains available as `aap-demo-v1`.
-Install that from a checkout with `./install.sh` only when you need the frozen command.
-The steps are in [The older command](guides/older-command.md).
-`./install.sh` is not the supported install for `aap-demo`.
+On macOS and Linux, `./install.sh` initially creates the Bash launcher as `~/.local/bin/aap-demo`.
+If Python already owns that name, run `./aap-demo.sh` directly from a checkout for legacy work.
+If Bash is already installed, follow the rename steps below before installing Python.
+On Windows, [the PowerShell installer](../powershell/README.md) registers both names.
 
 ## Where the Python command keeps files
 
@@ -38,7 +44,8 @@ The `VERSION` file is the frozen bash command, not this package.
 
 ## If a bash command is already named aap-demo
 
-Move it aside before pipx installs, or let the first Python run offer to rename it:
+On macOS and Linux, first check that `~/.local/bin/aap-demo` points to `aap-demo.sh` and
+that `~/.local/bin/aap-demo-v1` is free. Then run these commands.
 
 ```bash
 mv ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1

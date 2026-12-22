@@ -26,9 +26,9 @@ There are two commands, on purpose.
 | What to use it for | Create the cluster, deploy AAP, day-to-day cluster care, and listed Python v2 addons | Commands and addons that Python v2 has not implemented |
 
 On Windows, `powershell/install.ps1` installs Python v2 as `aap-demo` and
-registers the checkout-based Bash command as `aap-demo-v1`. Some addons listed
-by Python v2 still invoke bundled Bash scripts and require Git for Windows. The
-Windows-specific install, migration, rollback, and capability details are in
+registers the checkout-based Bash command as `aap-demo-v1`. Git for Windows runs the older command.
+Use `aap-demo addon list` to see which commands run on your platform. EDA Playground requires macOS or Linux.
+The Windows-specific install, migration, rollback, and capability details are in
 [Windows Python migration](../reference/windows-python-migration.md).
 
 You can keep both. If the older command is installed as `aap-demo`, rename it to `aap-demo-v1` before you

@@ -27,13 +27,14 @@ transition setup.
 | --- | --- | --- |
 | Core cluster lifecycle and diagnostics | Python v2 (`aap-demo`) | Python 3.11+, pipx, CRC, and `oc` |
 | Fleet addon | Python v2 | Python/CRC prerequisites |
-| Automation Orchestrator, OPA, product demos, MCP Server, and Ollama | Native Python handlers | Cluster access and addon configuration |
+| Automation Orchestrator, OPA, Product Demos, and MCP Server | Native Python handlers | Cluster access and addon configuration |
+| Ollama | Runs on the host | Start Ollama before enabling AO. Use `disable ollama` for old in-cluster installations |
 | EDA Playground | Bundled bash installer | Refused on Windows. Use macOS or Linux |
 | `storage`, `wire`, `keycloak configure`, and `setup-pah` | Bash v1 (`aap-demo-v1`) | A checkout and Git for Windows |
 
-During the transition, Python v2 reports its implemented addons with
-`aap-demo enable` and names the v1 command for unsupported addons. It does not
-silently route an entire command to Bash.
+Use `aap-demo addon list` to see the available add-ons and `aap-demo addon info NAME` for an individual one.
+The installer generates `aap-demo.cmd` to run Python and `aap-demo-v1.cmd` to run the checkout through Git Bash.
+The old `powershell/aap-demo.ps1` wrapper is a separate entry point.
 
 ## Target Windows runtime
 
@@ -61,6 +62,14 @@ Python v2 uses XDG-style paths under `%USERPROFILE%` by default:
 | Ingress CA | `%USERPROFILE%\.local\state\aap-demo\certs\crc-ingress-ca.crt` |
 | Legacy Bash state | `%USERPROFILE%\.aap-demo\` |
 | CRC VM data | `%USERPROFILE%\.crc\` |
+
+If your shell sets `HOME` to a different folder, check that folder for an existing
+`.config\aap-demo\config.yaml`. Review your settings before copying them to your Windows profile.
+Set `AAP_DEMO_CONFIG` to the old file to keep using it. Explicit XDG overrides still apply.
+
+The shared Kubernetes configuration follows the same search order as `oc` and `kubectl`.
+For an existing `.kube\config`, the clients check `HOME`, then `HOMEDRIVE` with `HOMEPATH`, then
+`USERPROFILE`. Use `KUBECONFIG` to choose a specific file. The managed copy stays in the state directory.
 
 The first Python command checks for legacy `~/.aap-demo` state and migrates
 supported settings, kubeconfig, certificates, and credentials into the Python
