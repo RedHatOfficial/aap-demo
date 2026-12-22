@@ -669,6 +669,26 @@ def _shell_command(argv: List[str], *, windows: Optional[bool] = None) -> str:
     return " ".join(arg if _PLAIN_ARG.fullmatch(arg) else f'"{arg}"' for arg in argv)
 
 
+def _crc_setup_hint(setup_argv: List[str]) -> str:
+    """Explain a failed ``crc setup`` for this host.
+
+    Linux setup can need sudo and setcap. macOS uses the admin helper.
+    Windows uses neither. Do not suggest a MicroShift release below the floor.
+    """
+    rerun = f"Run `{_shell_command(setup_argv)}` in a terminal, then `aap-demo create` again."
+    system = platform.system()
+    if system == "Linux":
+        return (
+            "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
+            "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
+            "ports without staying root. aap-demo does not grant that "
+            f"capability. {rerun}"
+        )
+    if system == "Darwin":
+        return f"crc setup uses the macOS admin helper. {rerun}"
+    return rerun
+
+
 def create(
     ctx: AppContext,
     *,
@@ -868,16 +888,7 @@ def _create(
             release = infra_crc.managed_crc_release()
             raise AapDemoError(
                 f"crc setup failed for CRC {release}",
-                hint=(
-                    "crc setup uses sudo to run setcap cap_net_bind_service=+ep "
-                    "on the crc binary (CAP_NET_BIND_SERVICE) so CRC can bind low "
-                    "ports without staying root. aap-demo does not grant that "
-                    f"capability. Run `{_shell_command(setup_argv)}` in a terminal where "
-                    "sudo can prompt, then `aap-demo create` again. To keep an older CRC "
-                    "that is already installed, lower the MicroShift floor for "
-                    "this command: CRC_VERSION=4.21 aap-demo create. That is the "
-                    "same override `aap-demo deploy` accepts."
-                ),
+                hint=_crc_setup_hint(setup_argv),
             )
 
     for setting, value in (

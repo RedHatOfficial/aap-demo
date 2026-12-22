@@ -704,8 +704,19 @@ def test_failed_domain_restart_stops_before_api_checks(app_ctx, tmp_path, stdout
     assert len(app_ctx.runner.calls) == 2
 
 
-def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
-    """CRC 2.64 setup needs sudo setcap. A failed setup must not continue."""
+@pytest.mark.parametrize(
+    ("system", "expected", "absent"),
+    [
+        ("Linux", ("setcap", "CAP_NET_BIND_SERVICE", "sudo"), ("CRC_VERSION=4.21",)),
+        ("Darwin", ("admin helper",), ("setcap", "sudo", "CRC_VERSION=4.21")),
+        ("Windows", ("aap-demo create",), ("setcap", "sudo", "CRC_VERSION=4.21")),
+    ],
+)
+def test_create_stops_when_crc_setup_fails(
+    app_ctx, tmp_path, monkeypatch, system, expected, absent
+) -> None:
+    """A failed setup must not continue, and the hint must match the host."""
+    monkeypatch.setattr(bootstrap.platform, "system", lambda: system)
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
     runner._rules.insert(
         0,
@@ -714,7 +725,7 @@ def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
             CompletedCommand(
                 argv=("crc", "setup"),
                 returncode=1,
-                stderr="sudo: a password is required\n",
+                stderr="setup failed\n",
             ),
         ),
     )
@@ -729,10 +740,10 @@ def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     except AapDemoError as exc:
         assert "crc setup failed" in exc.message
         hint = exc.hint or ""
-        assert "CAP_NET_BIND_SERVICE" in hint
-        assert "setcap" in hint
-        assert "CRC_VERSION=4.21" in hint
-        assert "does not grant" in hint
+        for phrase in expected:
+            assert phrase in hint
+        for phrase in absent:
+            assert phrase not in hint
     else:
         raise AssertionError("failed crc setup must stop create")
 
