@@ -581,6 +581,30 @@ def ensure_databases(ctx: AppContext) -> None:
     ctx.console.success("PostgreSQL databases ready (" + ", ".join(DATABASES) + ")")
 
 
+def _repair_connections(ctx: AppContext) -> None:
+    """Fill gaps on adoption without replacing any existing Secret."""
+    missing = {
+        name
+        for name in DATABASE_SECRETS
+        if not _name_if_present(ctx, "secret", name, "-n", NAMESPACE, what=name)
+    }
+    if not missing:
+        return
+    password = _secret_value(ctx, "orchestrator-postgres-secret", "password")
+    if not password:
+        raise AddonError(
+            "Cannot restore AO database connections without the original PostgreSQL password.",
+            hint="Restore orchestrator-postgres-secret and retry aap-demo enable ao.",
+        )
+    manifest = json.loads(database_secrets_manifest(password))
+    for item in manifest["items"]:
+        name = item["metadata"]["name"]
+        if name in missing:
+            result = _kubectl(ctx, "create", "-f", "-", stdin=json.dumps(item))
+            if not result.ok:
+                raise AddonError(f"Could not create AO database Secret {name}.")
+
+
 def reconcile(ctx: AppContext, aap_namespace: str) -> None:
     """On a running AO: reapply postgres.yaml and pick up a rotated CA.
 
@@ -592,12 +616,15 @@ def reconcile(ctx: AppContext, aap_namespace: str) -> None:
     try:
         apply_manifest(ctx, aap_namespace)
         wait_ready(ctx)
-        ctx.console.success("PostgreSQL up to date")
     except AddonError as exc:
         ctx.console.warn(
             f"Could not update PostgreSQL ({exc.message}); check: "
             f"kubectl describe statefulset {STATEFULSET} -n {NAMESPACE}"
         )
+    else:
+        ensure_databases(ctx)
+        _repair_connections(ctx)
+        ctx.console.success("PostgreSQL up to date")
     try:
         changed = sync_ca(ctx)
     except AddonError:

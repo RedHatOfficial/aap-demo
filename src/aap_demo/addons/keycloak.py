@@ -49,7 +49,9 @@ class KeycloakAddon:
         if getattr(args, "oidc", None):
             from aap_demo.addons.keycloak_oidc import configure
 
+            ctx.console.addon_step("Configure Keycloak OIDC")
             return configure(ctx, args)
+        ctx.console.addon_step("Check Keycloak routes and credentials")
         _cluster(ctx)
         state = ctx.paths.addon_dir(self.name)
         state.mkdir(parents=True, exist_ok=True)
@@ -87,6 +89,7 @@ class KeycloakAddon:
         (state / "ao-redirect-uri").write_text(ao_redirect, encoding="utf-8")
         for path in state.iterdir():
             path.chmod(0o600 if path.is_file() else 0o700)
+        ctx.console.addon_step("Apply Keycloak resources")
         manifest = _manifest(credentials, keycloak_host, aap_redirect, ao_redirect)
         _ensure_namespace(ctx)
         result = ctx.runner.run(
@@ -104,6 +107,7 @@ class KeycloakAddon:
             raise AddonError(
                 "could not apply Keycloak resources", hint=result.stderr.strip() or None
             )
+        ctx.console.addon_step("Wait for Keycloak rollout")
         rollout = ctx.runner.run(
             [
                 "kubectl",

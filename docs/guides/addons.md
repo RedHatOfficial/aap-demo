@@ -13,6 +13,13 @@ resource: https://github.com/RedHatOfficial/aap-demo
 Add-ons are optional extras on top of AAP: monitoring, a self-service portal, demo job
 templates, a local model, and practice machines.
 
+In an interactive terminal, `aap-demo enable` shows the current installation
+stage and elapsed time. Stages appear as the installer reaches them. For
+example, Product Demos shows each selected domain and Fleet shows the import
+step only when you request an import. A dependency can report progress under
+its parent step. Use `--output basic` for a plain log. Quiet and structured
+output omit the checklist.
+
 ## Check capacity before installing several add-ons
 
 The [default cluster size](../reference/settings.md#cluster-size) is a starting
@@ -224,8 +231,13 @@ aap-demo disable eda-playground
 of the new command and needs only `kubectl`, so it does not need Bash ([ADR-045](../adr/045-ao-on-python-command.md)).
 AO is not in the OpenShift 5 catalog yet, so it needs the default OpenShift 4 cluster.
 
-An AO that the older command installed is adopted as it is, with its database and admin password. If its
-database is still in CloudNativePG, AO keeps running on it; moving it to the new PostgreSQL needs
+For AO 2026.8 and later, use the Python CLI **2.0.0rc5 or later** on macOS and Linux.
+Run `aap-demo version` to check. If it reports 1.x,
+[switch from Bash to Python](install.md#if-an-older-aap-demo-is-already-on-this-computer).
+Both commands accept `aap-demo enable ao`, but Bash creates only three of the four databases.
+
+The new command keeps an existing AO installation, including its database and admin password. If its
+database is still in CloudNativePG, AO keeps running on it. Moving it to the new PostgreSQL needs
 `aap-demo enable ao --force`, which deletes AO's data.
 
 ```bash
@@ -236,10 +248,17 @@ aap-demo enable ao
 AO needs the `mcp-server` add-on, the MCP server for AAP, and `enable ao` installs it first when it is
 missing.
 
-If a fresh install stopped because the operator could not find
-`automation-orchestrator-execution-plane-database`, update aap-demo and run `aap-demo enable ao`
-again. The installer creates the missing `execution_plane` database and Secret with the existing
-PostgreSQL credentials. Leave off `--force` to keep your data.
+If a fresh install stalled with `SecretNotFound` for
+`automation-orchestrator-execution-plane-database`, retry with the version above.
+If pipx installed an earlier v2 release, run `pipx upgrade aap-demo` first.
+
+```bash
+aap-demo enable ao
+```
+
+The installer creates the missing `execution_plane` database and Secret using the existing
+PostgreSQL credentials. **Leave off `--force`** to keep your data. If AO is already running
+successfully, you can skip this retry.
 
 AO links its workflows to the product demos' job templates when it installs. When no product demos are
 enabled, `enable ao` says so and carries on. Enable them and run `aap-demo enable ao` again to link them later.
@@ -304,11 +323,14 @@ that address with `/v1`, or use `external`.
 
 Earlier releases ran Ollama in the cluster. `aap-demo disable ollama` removes that install.
 
-To reinstall AO, run `aap-demo enable ao --force`. To remove it:
+A forced reinstall with `aap-demo enable ao --force` deletes AO data.
+Both removal commands below delete the AO namespace and its PostgreSQL claim.
+Back up any data you need before choosing one. Keeping the admin password
+does not guarantee database recovery.
 
 ```bash
 aap-demo disable ao
-AO_PURGE_DATA=1 aap-demo disable ao   # also remove its database and saved admin password
+AO_PURGE_DATA=1 aap-demo disable ao   # explicitly reset storage and forget the v2 admin password
 ```
 
 `disable ao` leaves `mcp-server` installed. Disable it by name.
@@ -356,30 +378,16 @@ AutomationPortal CRD supports `spec.plugins.ociPluginImage`, `tag` and
 When retrying, keep the same RHDH channel and catalog. To switch profiles,
 disable Portal first.
 
-The remaining extras still use [the older command](older-command.md) until their
-individual guide says otherwise. Nothing you already run with the older command
-is being removed in this release candidate.
-
-### EDA Playground (experimental)
-
-Use the legacy Bash command on macOS or Linux. You need a running AAP demo
-cluster, a working `kubectl` connection, AAP Gateway, and OpenShift Routes.
-The Python command and native Windows support are deferred.
+The only bundled bash add-on on `aap-demo enable` is EDA Playground, and the
+[section above](#eda-playground-experimental) is the one to follow. It runs on
+macOS and Linux. Windows refuses it until the native port lands. The only name
+that still requires the older command is `setup-pah`:
 
 ```bash
-aap-demo-v1 enable eda-playground
-kubectl get route eda-playground -n eda-playground
+aap-demo-v1 enable setup-pah
 ```
 
-If the Bash command still has the `aap-demo` name, use that name instead of
-`aap-demo-v1`. Open the Route in a browser and finish AAP OAuth login manually.
-When the manual check is complete, remove the addon:
-
-```bash
-aap-demo-v1 disable eda-playground
-```
-
-The disposable-cluster smoke test waits for this browser check by default:
+EDA Playground's disposable-cluster smoke test waits for the browser check by default:
 
 ```bash
 AAP_DEMO_RUN_LIVE_TESTS=true bash test/test-eda-playground-live.sh

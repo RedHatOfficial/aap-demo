@@ -154,8 +154,10 @@ class Install(Session):
             raise AddonError("Refusing to replace an unrelated AO workflow.")
         self.run(["helm", "version", "--short"])
         self.ctx.console.info("Preparing the Controller review and publication templates...")
+        self.ctx.console.addon_step("Prepare Controller templates")
         jobs = provision_jobs(self)
         self.ctx.console.info("Installing the read-only OpenShift MCP server...")
+        self.ctx.console.addon_step("Install the review MCP server")
         host, integration = install_mcp(self)
         definition = json.loads((HERE / "workflow.json").read_text())
         definition["name"] = self.workflow
@@ -167,6 +169,7 @@ class Install(Session):
             node["parameters"].update(
                 job_template_id=job, integration_id=aap["id"], credential_id=cred["id"]
             )
+        self.ctx.console.addon_step("Validate and publish the review workflow")
         validation = self.ao_request(
             "POST", "/workflows/validate", {"workflow_definition": definition}
         )
@@ -283,6 +286,7 @@ class PrTestingAddon:
     needs_cluster = True
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        ctx.console.addon_step("Check AO and AAP access")
         Install(ctx).enable()
         set_enabled_names(ctx, list(dict.fromkeys([*enabled_names(ctx), NAME])), save=True)
         ctx.console.success("AO PR validation workflow published")

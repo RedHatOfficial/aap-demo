@@ -69,24 +69,15 @@ oc adm policy add-scc-to-group privileged system:serviceaccounts:aap-operator
 
 ### Commands target a remote cluster
 **Symptom**: `Kubeconfig points at a remote cluster`, or `AAP not found in namespace aap-operator` while the CRC VM is running
-**Cause**: `oc login` changed the current context of `~/.aap-demo/kubeconfig.microshift`
-**Fix**: `kubectl config use-context microshift`, or `aap-demo kubeconfig` to refresh the local file. Cluster commands refuse the remote API before they change it.
+**Cause**: `oc login` changed the `aap-demo` context
+**Fix**: `aap-demo kubeconfig` refreshes the local file and the merged context. Cluster commands refuse the remote API before they change it.
 
 ## File Structure
 
 ```
-aap-demo.sh                    # Main CLI script
-includes/
-  crc-create.sh               # OpenShift Local cluster creation (nip.io, NFS, metrics-server)
-config/
-  crs/                         # AAP Custom Resource templates
-    aap-minimal.yaml           # Default CR (RWX via nfs-local-rwx)
-  manifests/
-    nfs-server.yaml            # In-cluster NFS server
-    nfs-provisioner.yaml       # NFS subdir provisioner (__NFS_SERVER_IP__ template)
-  olm/                         # OLM subscription and catalog
-addons/                        # Optional addons (console, registry, mcp-server, etc.)
-ansible/                       # Ansible playbook alternative
+src/aap_demo/                  # Python command. This is the CLI
+includes/                      # Frozen bash command helpers
+addons/                        # Add-on installers and native playbooks
 ```
 
 ## Key Technical Details
@@ -94,8 +85,8 @@ ansible/                       # Ansible playbook alternative
 - **SCCs**: Granted at namespace group level (`system:serviceaccounts:$NAMESPACE`) not per-SA
 - **nfs-local-rwx**: In-cluster NFS server backed by topolvm PVC. Provisioner manifest uses `__NFS_SERVER_IP__` placeholder resolved at deploy time because kubelet can't resolve cluster DNS for NFS mounts on MicroShift
 - **idle_aap**: Standard AAP CR field — patches `spec.idle_aap: true/false` to scale all components via the gateway operator
-- **KUBECONFIG**: CRC uses `~/.crc/machines/crc/kubeconfig`
-- **Config file**: `~/.aap-demo/config` stores INFRA type, CRC preset, addons
+- **KUBECONFIG**: `~/.local/state/aap-demo/kubeconfig.microshift`, merged as the `aap-demo` context in `~/.kube/config`
+- **Config file**: `~/.config/aap-demo/config.yaml`. On Windows that home is `%USERPROFILE%` when it is set
 
 ## When Helping Users
 
@@ -144,8 +135,7 @@ ADRs document:
 
 **Use the `/aap-addon-development` skill** to:
 - Create new addons with proper structure
-- Generate `deploy.sh` with deploy and delete modes
-- Register addon in `AVAILABLE_ADDONS` in `aap-demo.sh`
+- Register the add-on in the Python registry under `src/aap_demo/addons/`
 - Document dependencies and prerequisites
 - Test enable/disable lifecycle
 

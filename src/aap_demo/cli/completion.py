@@ -20,6 +20,7 @@ import argparse
 import codecs
 import os
 import platform
+import re
 import shutil
 import sys
 from dataclasses import dataclass
@@ -56,11 +57,15 @@ def _argcomplete(shell: str) -> str:
     return argcomplete.shellcode([COMMAND], shell=shell)
 
 
-#: argcomplete's PowerShell reader, and the same reader skipping empty lines.
-#: An empty choice, such as ``--cr ''``, makes CompletionResult throw, and
-#: PowerShell then drops every completion and lists files instead.
-_PS_READ = "Get-Content $completion_file | ForEach-Object"
-_PS_READ_NON_EMPTY = "Get-Content $completion_file | Where-Object { $_ } | ForEach-Object"
+#: Splices an empty-line filter in front of the ``ForEach-Object`` that reads
+#: argcomplete's completion file. An empty choice, such as ``--cr ''``, makes
+#: CompletionResult throw, and PowerShell then drops every completion and lists
+#: files instead. The reader line changed shape across argcomplete releases
+#: (3.9 added ``-Encoding UTF8`` and a script block), so match on the
+#: completion-file variable rather than the whole line, and stay idempotent.
+_PS_READ_FILTER = re.compile(
+    r"(\$completion_file\s*\|\s*)(?:Where-Object \{ \$_ \} \| )?ForEach-Object"
+)
 
 
 def _powershell_script() -> str:
@@ -69,7 +74,10 @@ def _powershell_script() -> str:
     if launcher is not None:
         target = str(launcher).replace("'", "''")
         lines.append(f"Set-Alias -Name {COMMAND} -Value '{target}' -Scope Global")
-    lines.append(_argcomplete("powershell").replace(_PS_READ, _PS_READ_NON_EMPTY))
+    filtered = _PS_READ_FILTER.sub(
+        r"\g<1>Where-Object { $_ } | ForEach-Object", _argcomplete("powershell")
+    )
+    lines.append(filtered)
     return "\n".join(lines) + "\n"
 
 

@@ -72,10 +72,11 @@ PowerShell wrapper, rerun the installer with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\install.ps1
 ```
 
-For shell-backed addons such as Product Demos, EDA Playground, MCP Server, and
-Ollama, install Git for Windows and the external tools each addon needs. The
-installer reports missing optional tools but does not install them. Install
-`jq` and a Python runtime for Product Demos when they are not already
+Product demos, MCP Server, Ollama, Automation Orchestrator, and OPA are native
+Python add-ons. EDA Playground is still a bash installer, and the Python
+command refuses it on Windows. `storage`, `wire`, and `setup-pah` belong to
+`aap-demo-v1`. Install Git for Windows only when you use that older command.
+Install `jq` and a Python runtime for Product Demos when they are not already
 available:
 
 ```powershell
@@ -96,10 +97,11 @@ aap-demo status        # Python CLI: routes, credentials, pod counts
 aap-demo-v1 status     # Legacy Bash compatibility path
 ```
 
-`aap-demo create` asks for CPUs, memory, disk size, and persistent-volume size.
-Those values are saved to
-`%USERPROFILE%\.config\aap-demo\config.yaml`. Change the disk later with
-`aap-demo storage`. An existing VM keeps its current disk until
+`aap-demo create` asks for CPUs and memory. Disk size and the persistent-volume
+pool come from the saved settings (120 GB disk and 100 GB for persistent
+volumes, unless you change them). Those values are saved to
+`%USERPROFILE%\.config\aap-demo\config.yaml`. `aap-demo storage` is an
+`aap-demo-v1` command. An existing VM keeps its current disk until
 `aap-demo destroy` and `aap-demo create`.
 
 After deploy, open the AAP route from `aap-demo status`. If your browser shows a
@@ -113,8 +115,6 @@ All commands run in PowerShell. Run `aap-demo help` for the full list.
 | Command                        | Description                                                        |
 | ------------------------------ | ------------------------------------------------------------------ |
 | `aap-demo create`              | Create OpenShift Local cluster (NFS, CoreDNS, OLM, metrics-server) |
-| `aap-demo storage`             | Show or change the VM disk and persistent-volume size              |
-| `aap-demo storage 160 100`     | Set a 160GB disk and a 100GB persistent-volume pool                |
 | `aap-demo deploy`              | Deploy AAP 2.7 operator and instance via OLM                       |
 | `aap-demo deploy --force`      | Deploy even if an AAP CR already exists                             |
 | `aap-demo redeploy`            | Clean namespace and redeploy AAP                                   |
@@ -131,19 +131,17 @@ All commands run in PowerShell. Run `aap-demo help` for the full list.
 | `aap-demo kubeconfig`          | Sync kubeconfig (context: `aap-demo`)                              |
 | `aap-demo ssh`                 | SSH into CRC VM                                                    |
 | `aap-demo enable` / `disable`  | Enable or disable addons                                           |
-| `aap-demo wire`                | Apply addon integrations after deployment                          |
 | `aap-demo must-gather`         | Collect diagnostic bundle                                          |
 | `aap-demo redhat-status`       | Check Red Hat registry status                                      |
 | `aap-demo config`              | Show or set Python CLI configuration                               |
 | `aap-demo update`              | Upgrade the pipx-installed Python package                          |
 | `aap-demo help`                | Show command help                                                  |
 
-Python v2 currently lists `fleet`, `product-demos`, `product-demo-satellite`,
-`eda-playground`, `ao`, `mcp-server`, `ollama`, and `opa`. Fleet, AO, and OPA
-use native Python handlers. Product Demos, EDA Playground, MCP Server, and
-Ollama use bundled Bash installers launched by Python and need Git for
-Windows; `aap-demo-v1` remains the separate legacy CLI for commands not yet
-implemented in Python.
+Fleet, product demos, Automation Orchestrator, MCP Server, Ollama, and OPA use
+native Python handlers. EDA Playground is the bundled bash add-on, and
+`aap-demo enable eda-playground` is refused on Windows. `aap-demo-v1` is the
+frozen bash command for `storage`, `wire`, `keycloak configure`, and
+`setup-pah`.
 
 ## Environment variables
 
@@ -156,9 +154,9 @@ specific addon.
 | Variable            | Default                                      | Description                                        |
 | ------------------- | -------------------------------------------- | -------------------------------------------------- |
 | `CRC_CPUS`          | `8`                                          | VM CPU count                                       |
-| `CRC_MEMORY`        | `16384`                                      | VM memory (MiB)                                    |
-| `CRC_DISK`          | `120`                                        | VM disk (GiB). Minimum 31. Prompted on create      |
-| `CRC_PV_SIZE`       | `70`                                         | Persistent-volume pool (GiB). Minimum 15 and `< CRC_DISK` |
+| `CRC_MEMORY`        | `24576`                                      | VM memory (MiB). Create asks for this in GB        |
+| `CRC_DISK`          | `120`                                        | VM disk (GiB). Minimum 60. Not a create prompt     |
+| `CRC_PV_SIZE`       | `100`                                        | Persistent-volume pool (GiB). Minimum 10 and `< CRC_DISK` |
 | `NFS_BACKING_STORAGE_SIZE` | `5Gi`                                  | LVMS-backed storage reserved for the NFS server      |
 | `NAMESPACE`         | `aap-operator`                               | Kubernetes namespace                               |
 | `QUIET`             | `false`                                      | Suppress interactive prompts                       |
@@ -255,10 +253,9 @@ command is installed independently.
 
 ### Git Bash addon requirements
 
-The Python CLI is the default command. Some addon handlers still run their
-bundled Bash installers, so install Git for Windows and make `bash`, `curl`, and
-`jq` available on `PATH` before using those addons. `aap-demo-v1` runs the
-legacy Bash CLI directly for commands that have not moved to Python.
+The Python CLI is the default command. Its add-ons are native, except EDA
+Playground, which is refused on Windows. Install Git for Windows when you use
+`aap-demo-v1` for `storage`, `wire`, `keycloak configure`, or `setup-pah`.
 
 ### `oc` or `crc` not found
 

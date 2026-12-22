@@ -56,6 +56,7 @@ class DeployResult:
     route: str = ""
     ready: bool = False
     skipped_existing: bool = False
+    trust_pending: bool = False
     warnings: List[str] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
@@ -251,7 +252,7 @@ def run(
 
     from aap_demo.cluster import ingress_ca
 
-    ingress_ca.trust_step(ctx)
+    result.trust_pending = not ingress_ca.trust_step(ctx)
 
     ctx.console.step("Waiting for cluster networking")
     wait_for_ovn(ctx, sleep=sleep, clock=clock)

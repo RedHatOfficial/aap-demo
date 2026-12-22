@@ -159,7 +159,22 @@ def test_disable_keeps_the_password_and_waits_for_the_namespace(app_ctx, monkeyp
     assert app_ctx.config.get("addons.enabled") == ["mcp-server"]
 
 
-def test_disable_with_purge_forgets_the_password(app_ctx, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("value", "purge"),
+    [
+        ("", False),
+        ("0", False),
+        ("false", False),
+        ("off", False),
+        ("no", False),
+        ("typo", False),
+        ("1", True),
+        (" TRUE ", True),
+        ("yes", True),
+        ("on", True),
+    ],
+)
+def test_disable_purge_requires_opt_in(app_ctx, monkeypatch, value, purge) -> None:
     seen: List[str] = []
     monkeypatch.setattr(ao_pkg.admin, "forget", lambda ctx: seen.append("forget"))
     monkeypatch.setattr(ao_pkg.admin, "save", lambda ctx: seen.append("save"))
@@ -174,7 +189,7 @@ def test_disable_with_purge_forgets_the_password(app_ctx, monkeypatch) -> None:
         ("catalog", "remove"),
     ):
         monkeypatch.setattr(getattr(ao_pkg, module), name, lambda *_a, **_k: None)
-    app_ctx.env = {"AO_PURGE_DATA": "1"}
+    app_ctx.env = {"AO_PURGE_DATA": value}
     app_ctx.runner.ok("kubectl delete").fail("kubectl get namespace", stderr="NotFound")
     AoAddon(sleep=lambda _s: None).disable(app_ctx, argparse.Namespace())
-    assert seen == ["forget", "reset"]
+    assert seen == (["forget", "reset"] if purge else ["save"])

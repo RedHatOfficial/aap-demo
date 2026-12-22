@@ -71,9 +71,7 @@ Resource allocation for CRC VM:
   Create temp swap for deploy? [Y/n]:
   Temp swap size in GB [16]:
   CPUs [8]:
-  Memory in GB [16]:
-  Disk in GB [120]:
-  Persistent volume storage in GB [70]:
+  Memory in GB [24]:
 ```
 
 Host prep for pull secret, libvirt, and CRC setup:
@@ -141,13 +139,12 @@ If a bash `aap-demo` is still earlier on `PATH`, the first v2 command asks wheth
 
 Download from [console.redhat.com](https://console.redhat.com/openshift/install/pull-secret).
 The CLI reads `~/.local/state/aap-demo/pull-secret.txt`. Cluster credentials
-live at `~/.local/state/aap-demo/kubeconfig.microshift` and are not merged
-into `~/.kube/config`.
+live at `~/.local/state/aap-demo/kubeconfig.microshift` and are merged into
+`~/.kube/config` as the `aap-demo` context.
 
 ```bash
 mkdir -p ~/.local/state/aap-demo
 cp ~/Downloads/pull-secret.txt ~/.local/state/aap-demo/pull-secret.txt
-export KUBECONFIG=~/.local/state/aap-demo/kubeconfig.microshift
 ```
 
 On Windows the same paths are under your user profile:
@@ -160,8 +157,8 @@ Copy-Item "$env:USERPROFILE\Downloads\pull-secret.txt" "$env:USERPROFILE\.local\
 #### Deploy
 
 ```bash
-aap-demo deploy        # Deploy AAP 2.7
-aap-demo status        # Check deployment status
+aap-demo deploy --channel stable-2.7   # default channel
+aap-demo status                        # Check deployment status
 ```
 
 Config lives at `~/.config/aap-demo/config.yaml`. Credentials such as the
@@ -182,11 +179,6 @@ Namespaces:
 Credentials:
 ------------
   aap-operator:        admin / <password>
-
-Enabled Addons:
----------------
-  console         https://console.apps.127.0.0.1.nip.io
-  registry        https://registry.apps.127.0.0.1.nip.io
 ```
 
 ### Self-Service Portal (AAP 2.7)
@@ -293,10 +285,10 @@ design, storage, OLM, addons, and cross-platform support).
 ## Environment Variables
 
 ```bash
-CRC_CPUS=8                   # VM CPU count (default: 8)
-CRC_MEMORY=24576             # VM memory in MiB (default: 24576, use 16384 for AAP-only)
-CRC_DISK=120                 # VM disk size in GiB (default: 120, minimum 31; prompted on create)
-CRC_PV_SIZE=70               # Persistent-volume pool in GiB (default: 70, minimum 15, must be < CRC_DISK; prompted on create)
+CRC_CPUS=8                   # VM CPU count (default: 8). create asks for this
+CRC_MEMORY=24576             # VM memory in MiB (default: 24576). create asks for this in GB
+CRC_DISK=120                 # VM disk size in GiB (default: 120, minimum 60)
+CRC_PV_SIZE=100              # Persistent-volume pool in GiB (default: 100, minimum 10, must be < CRC_DISK)
 NAMESPACE=aap-operator       # Target namespace
 QUIET=true                   # Suppress disclaimer
 ```
@@ -316,10 +308,9 @@ aap-demo destroy && aap-demo create && aap-demo deploy   # Full rebuild
 labels, AAP CR status, pod health, PVC binding, and DNS. It provides actionable fix
 suggestions for any issues found.
 
-If `oc login` has switched `~/.aap-demo/kubeconfig.microshift` to a remote API,
-cluster commands stop with `Kubeconfig points at a remote cluster` instead of
-deploying there. Switch back with `kubectl config use-context microshift`, or
-refresh the local file with `aap-demo kubeconfig`.
+If `oc login` has switched the `aap-demo` context to a remote API, cluster
+commands stop with `Kubeconfig points at a remote cluster` instead of deploying
+there. Refresh the local file with `aap-demo kubeconfig`.
 
 `aap-demo must-gather` collects aap-demo config, CRC status, storage/PVC/pod/event
 data, and runs the official [AAP must-gather](https://github.com/ansible/aap-must-gather)

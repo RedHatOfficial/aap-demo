@@ -16,6 +16,7 @@ from aap_demo.addons.ao import admin, catalog, deps, instance, olm, postgres, wi
 from aap_demo.addons.ao.demos import run as demos
 from aap_demo.addons.base import AddonKind
 from aap_demo.addons.common.state import enabled_names, set_enabled_names
+from aap_demo.core.config import is_true
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.exec import kubectl
@@ -68,9 +69,11 @@ class AoAddon:
 
         running = None if force else instance.already_running(ctx, channel=olm.channel(ctx))
         if running is not None:
+            ctx.console.addon_step("Update the existing AO installation")
             self._adopt(ctx, aap_ns, host=host, cnpg=cnpg, running=running)
         else:
             self._install(ctx, aap_ns, host=host, cnpg=cnpg, force=force, pull_secret=pull_secret)
+        ctx.console.addon_step("Connect AO to AAP and MCP")
         self._connect(ctx, aap_ns, fleet_host=fleet_host)
         _record(ctx)
         ctx.console.success("Automation Orchestrator enabled")
@@ -104,6 +107,7 @@ class AoAddon:
     def _install(
         self, ctx: AppContext, aap_ns: str, *, host: str, cnpg: str, force: bool, pull_secret: str
     ) -> None:
+        ctx.console.addon_step("Prepare the AO namespace")
         ctx.console.info("Creating namespace and SCC grants...")
         kubectl.run(ctx.runner, "create", "namespace", NAMESPACE)
         # OLM runs the local catalog pod as a ServiceAccount named after the
@@ -114,6 +118,7 @@ class AoAddon:
             admin.ensure(ctx)
         ctx.console.success("Namespace ready")
 
+        ctx.console.addon_step("Check the AO operator catalog")
         ctx.console.info("Checking AAP redhat-operators catalog (for index and fallback image)...")
         catalog.require_aap_catalog(ctx)
         state = catalog.Catalog(refresh=str(ctx.env.get("AO_REFRESH_CATALOG") or "") != "")
@@ -124,6 +129,7 @@ class AoAddon:
             raise catalog.not_in_catalog(ctx, state)
         ctx.console.success(f"Operator package found in AO catalog ({olm.channel(ctx)})")
 
+        ctx.console.addon_step("Prepare AO PostgreSQL storage")
         ctx.console.info("Creating PostgreSQL for Automation Orchestrator...")
         if cnpg and not force:
             raise AddonError(
@@ -147,10 +153,12 @@ class AoAddon:
         postgres.apply_manifest(ctx, aap_ns)
         postgres.ensure_ca(ctx, sleep=self.sleep)
         ctx.console.info("Waiting for PostgreSQL to be ready...")
+        ctx.console.addon_step("Wait for PostgreSQL and verify databases")
         postgres.wait_ready(ctx)
         ctx.console.success("PostgreSQL ready")
         postgres.ensure_databases(ctx)
 
+        ctx.console.addon_step("Install the AO operator")
         mode = olm.approval(ctx)
         if force:
             olm.clear_for_force(ctx, aap_ns, sleep=self.sleep)
@@ -163,6 +171,7 @@ class AoAddon:
             # The CR's admin Secret is read only when the database is created,
             # and --force just emptied it.
             admin.generate(ctx)
+        ctx.console.addon_step("Wait for Automation Orchestrator")
         instance.apply(ctx, host=host)
         instance.wait_ready(ctx, sleep=self.sleep)
         ctx.console.success("Automation Orchestrator operator and instance applied")
@@ -173,6 +182,7 @@ class AoAddon:
         instance.show_access(ctx, password=admin.saved(ctx))
         session = wiring.wire(ctx, aap_ns, sleep=self.sleep)
         if session is not None:
+            ctx.console.addon_step("Install AO demo workflows")
             demos.run(
                 ctx,
                 session.ao,
@@ -189,7 +199,7 @@ class AoAddon:
         del args
         aap_ns = ctx.namespace
         ctx.console.info("Removing Automation Orchestrator...")
-        if str(ctx.env.get("AO_PURGE_DATA") or "") not in ("", "0"):
+        if is_true(ctx.env.get("AO_PURGE_DATA")):
             ctx.console.info("Purging retained AO database and credentials...")
             admin.forget(ctx)
             kubectl.run(

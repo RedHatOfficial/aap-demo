@@ -22,12 +22,16 @@ Red Hat Automation Hub offline tokens allow CLI access to certified collections.
 2. Navigate to **Ansible** → **Automation Hub** → **Connect to Hub**
 3. Click **Load token**
 4. Copy the **Offline Token** (long base64 string, ~1500 characters)
-5. Save to `~/.aap-demo/galaxy-token`:
+5. Store it with the Python command:
 
    ```bash
-   echo "YOUR_OFFLINE_TOKEN_HERE" > ~/.aap-demo/galaxy-token
-   chmod 600 ~/.aap-demo/galaxy-token
+   aap-demo config secrets set galaxy-token
    ```
+
+   An existing install may still have the token in `~/.aap-demo/galaxy-token`.
+   Migration imports that file into the credential store.
+   Do not create that file for a new install.
+   `GALAXY_TOKEN_FILE` can point at a token file when you need one.
 
 ### Token Scope
 
@@ -110,7 +114,7 @@ aap-demo uses the first available source:
 
 When you run `aap-demo deploy`, the tool automatically:
 
-1. **Detects credentials**: Checks `~/.aap-demo/galaxy-token` and `~/.aap-demo/pah-config.yml`
+1. **Detects credentials**: Reads the Galaxy token from the credential store. An existing install may still have `~/.aap-demo/galaxy-token`
 2. **Validates authentication**: Verifies token formats and configuration
 3. **Generates ansible.cfg**: Creates galaxy server configuration with detected sources
 4. **Installs collections**: Runs `ansible-galaxy collection install -r config/requirements.yml`
@@ -205,19 +209,8 @@ Collection Sources:
 
 **Solutions**:
 
-1. **Verify token format**:
-
-   ```bash
-   wc -c ~/.aap-demo/galaxy-token
-   # Should show ~1500 characters for offline token
-   ```
-
-2. **Test connectivity**:
-
-   ```bash
-   curl -H "Authorization: Bearer $(cat ~/.aap-demo/galaxy-token)" \
-     https://console.redhat.com/api/automation-hub/v3/collections/
-   ```
+1. **Store the token again** with `aap-demo config secrets set galaxy-token`. An offline token is about 1500 characters.
+2. **Test connectivity** with the token you just copied from the console.
 
 3. **Check subscription access**:
    - Log into https://console.redhat.com
@@ -277,20 +270,17 @@ SKIP_COLLECTIONS=true aap-demo deploy
 
 ## Security Considerations
 
-**Token Storage**: Tokens are stored in plaintext files. Protect with file permissions:
+**Token storage**: Store the Galaxy token with `aap-demo config secrets set galaxy-token`.
+That uses the OS credential store.
+An existing install may still have `~/.aap-demo/galaxy-token`.
+Migration imports it. On Windows the legacy copy stays for the older command;
+on macOS and Linux the import deletes the file.
 
-```bash
-chmod 600 ~/.aap-demo/galaxy-token
-chmod 600 ~/.aap-demo/pah-config.yml
-```
+**Token rotation**: Offline tokens don't expire automatically, but should be rotated periodically:
 
-**Token Rotation**: Offline tokens don't expire automatically, but should be rotated periodically:
-
-1. Generate new token from console.redhat.com
-2. Update `~/.aap-demo/galaxy-token`
-3. No redeployment needed — new collections will use new token
-
-**Future Enhancement**: Keyring integration for encrypted credential storage (tracked in future ADR).
+1. Generate a new token from console.redhat.com
+2. Run `aap-demo config secrets set galaxy-token` again
+3. No redeployment is needed. New collection installs use the new token
 
 ## References
 

@@ -275,14 +275,14 @@ def _reset(ctx: AppContext, aap_namespace: str, *, mode: str, sleep: Sleep) -> N
 def resolution_error(ctx: AppContext, catalog: catalog_mod.Catalog) -> AddonError:
     if not catalog_mod.package_in_catalog(ctx, catalog.namespace):
         return catalog_mod.not_in_catalog(ctx, catalog)
-    retry = (
-        "Fallback index was already applied. Retry:"
-        if catalog.fallback_used
-        else "This is usually a stale subscription from when the catalog was unhealthy. Retry:"
-    )
+    fallback = "Fallback index was already applied. " if catalog.fallback_used else ""
     return AddonError(
         "OLM could not resolve automation-orchestrator-operator subscription.",
-        hint=f"{failure_detail(ctx)}\n{retry} aap-demo disable ao && aap-demo enable ao --force",
+        hint=(
+            f"{failure_detail(ctx)}\n{fallback}"
+            f"Check: kubectl describe subscription {SUBSCRIPTION} -n {NAMESPACE}\n"
+            "After correcting the catalog or subscription, retry with aap-demo enable ao."
+        ),
     )
 
 

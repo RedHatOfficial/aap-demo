@@ -22,12 +22,16 @@ import platform
 import re
 import shlex
 import shutil
+import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Literal, Optional, Tuple
 
 from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
+from aap_demo.core.errors import AapDemoError
+from aap_demo.core.output import is_structured
 from aap_demo.exec import ssh as ssh_mod
 
 ROUTER_SECRET = "router-certs-default"
@@ -281,6 +285,63 @@ def install_result(ctx: AppContext, *, system: Optional[str] = None) -> InstallR
     for problem in problems:
         ctx.console.warn(f"Ingress CA saved but not trusted yet. {problem}")
     return InstallResult(status="needs_user_action", trusted=False, messages=tuple(problems))
+
+
+def _interactive_terminal() -> bool:
+    return all(s and s.isatty() for s in (sys.stdin, sys.stdout, sys.stderr))
+
+
+def offer_macos_trust(ctx: AppContext) -> None:
+    """Called by the CLI only after AAP is ready and live output has stopped."""
+    if (
+        platform.system() != "Darwin"
+        or not _enabled(ctx)
+        or ctx.quiet
+        or ctx.assume_yes
+        or is_structured(ctx.output)
+        or ctx.env.get("CI")
+        or not _interactive_terminal()
+    ):
+        return
+    try:
+        path = ctx.paths.ingress_ca
+        if not path.is_file() or system_trusts(ctx, path):
+            return
+        # The VM or saved file may have changed during a long deployment.
+        pem = fetch_cluster_ca(ctx)
+        if not pem or path.read_text(encoding="utf-8") != pem:
+            ctx.console.warn("Ingress CA unavailable or changed. Check with aap-demo trust-ca.")
+            return
+        ctx.console.out(f"Cluster ingress CA (SHA-256) {fingerprint(pem)}")
+        if not prompts.confirm(
+            "Trust this CA for all users in the macOS System Keychain? "
+            "Administrator approval required [y/N] "
+        ):
+            return
+        # Use only the certificate just shown. Let sudo own the terminal directly.
+        with tempfile.TemporaryDirectory() as folder:
+            cert = Path(folder) / "ingress-ca.crt"
+            cert.write_text(pem, encoding="utf-8")
+            result = ctx.runner.run(
+                [
+                    "/usr/bin/sudo",
+                    "/usr/bin/security",
+                    "add-trusted-cert",
+                    "-d",
+                    "-r",
+                    "trustRoot",
+                    "-k",
+                    SYSTEM_KEYCHAIN,
+                    str(cert),
+                ],
+                capture=False,
+            )
+            if result.ok and system_trusts(ctx, cert):
+                ctx.console.success("Ingress CA trusted in the macOS System Keychain")
+                return
+    except (AapDemoError, OSError, ValueError, KeyboardInterrupt):
+        pass
+    ctx.console.warn("Could not confirm Keychain trust. Retry with aap-demo trust-ca.")
 
 
 def _import_darwin(ctx: AppContext, path: Path, _system: str) -> List[str]:
