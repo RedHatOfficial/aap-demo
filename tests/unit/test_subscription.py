@@ -186,7 +186,22 @@ def test_loose_permissions_warn(ready: AppContext) -> None:
     path = _manifest(ready.paths.config_dir)
     path.chmod(0o644)
     _run(ready, _Api())
-    assert "chmod 600" in ready.console.stdout + ready.console.stderr
+    text = ready.console.stdout + ready.console.stderr
+    if os.name == "nt":
+        assert "chmod" not in text
+    else:
+        assert "chmod 600" in text
+
+
+def test_windows_mode_bits_do_not_warn(ready: AppContext, monkeypatch, tmp_path: Path) -> None:
+    path = tmp_path / "manifest.zip"
+    path.write_bytes(b"zip")
+    path.chmod(0o666)
+    monkeypatch.setattr(subscription.os, "name", "nt")
+    subscription._warn_if_manifest_is_shared(ready, path, "manifest.zip")
+    text = ready.console.stdout + ready.console.stderr
+    assert "chmod" not in text
+    assert "readable by other users" not in text
 
 
 def test_without_the_ingress_ca_nothing_is_sent(ready: AppContext) -> None:

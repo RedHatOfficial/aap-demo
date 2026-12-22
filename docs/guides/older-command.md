@@ -16,9 +16,12 @@ sources:
 
 # The older command
 
-Some jobs still belong to the original bash command: Automation Orchestrator and a handful of other
-legacy operations. That command keeps working. Use it for those jobs, and use the new command for
-create, deploy, day-to-day cluster care, the Automation Portal, and product demos (`aap-demo enable product-demos`).
+Use the Python v2 command for [Automation Orchestrator](addons.md#automation-orchestrator).
+AO 2026.8 and later need an execution-plane database that the Bash installer does not create.
+If you have v1, [switch to v2](install.md#if-an-older-aap-demo-is-already-on-this-computer)
+before you enable AO.
+
+Keep the older command for legacy operations such as [QEMU Fleet](#fleet-on-the-older-command).
 
 ## Install it from a checkout
 
@@ -42,19 +45,8 @@ Its kubeconfig is `~/.aap-demo/kubeconfig.microshift`. Unlike the new command, t
 
 ## Use both commands
 
-Rename the bash command so the new one can have the `aap-demo` name:
-
-```bash
-mv ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
-pipx install aap-demo
-```
-
-Then:
-
-```bash
-aap-demo deploy
-aap-demo enable portal
-```
+Follow the [installation steps](install.md#if-an-older-aap-demo-is-already-on-this-computer)
+to keep Bash as `aap-demo-v1` and use `aap-demo` for Python v2.
 
 If you would rather call the script directly, `./aap-demo.sh` in a checkout is the same program.
 
@@ -68,7 +60,7 @@ mean the new kind.
 
 We are not turning the older command off. It is feature-frozen, though: new features and new platform
 support land only in the new command. When a platform change needs new installer work — for example
-the Automation Orchestrator 2026.8 execution-plane database — the support ships in the v2
-installers (the Python native path, and the PowerShell native path on Windows), and the affected
+the Automation Orchestrator 2026.8 execution-plane database — the support ships in the Python CLI
+on supported platforms, and the affected
 addon's page says the new way to run it. Fixing something the older command itself broke is
 different; report it as an issue. See [ADR-054](../adr/054-v1-bash-feature-freeze.md).

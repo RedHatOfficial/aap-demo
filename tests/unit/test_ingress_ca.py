@@ -625,7 +625,7 @@ def test_windows_never_opens_the_confirm_dialog_without_a_terminal(
 
     assert ingress_ca.install(app_ctx, system="Windows") is False
     assert store.ran("-user", "-addstore") == []
-    assert "certutil.exe -user -addstore Root" in app_ctx.console.stderr
+    assert f"& '{ingress_ca.WINDOWS_CERTUTIL}' -user -addstore Root" in app_ctx.console.stderr
     assert "nss-tools" not in app_ctx.console.stderr
     assert "no known CA trust directory" not in app_ctx.console.stderr
 
@@ -684,3 +684,93 @@ def test_trust_step_only_checks_off_a_trusted_ca(app_ctx: AppContext, monkeypatc
 def test_every_system_has_a_complete_trust_store() -> None:
     assert set(ingress_ca.TRUST_STORES) >= {"Darwin", "Linux", "Windows"}
     assert ingress_ca._store("FreeBSD") is ingress_ca.TRUST_STORES["Linux"]
+
+
+def _pending_mac(app_ctx, monkeypatch, tmp_path):
+    monkeypatch.setattr(ingress_ca.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(ingress_ca, "_interactive_terminal", lambda: True)
+    app_ctx.env = {}
+    ca = _cert(tmp_path, "ingress-ca")
+    app_ctx.paths.ingress_ca.parent.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.ingress_ca.write_text(ca, encoding="utf-8")
+    app_ctx.runner = FakeRunner()
+    _router_secret(app_ctx.runner, ca)
+    return ca
+
+
+@pytest.mark.parametrize("approve", [False, True])
+@pytest.mark.parametrize("verified", [False, True])
+def test_keychain_offer_requires_consent_and_verification(
+    app_ctx, monkeypatch, tmp_path, approve, verified
+):
+    ca = _pending_mac(app_ctx, monkeypatch, tmp_path)
+    monkeypatch.setattr(ingress_ca.prompts, "confirm", lambda question: approve)
+    checks = iter([False, verified])
+    monkeypatch.setattr(ingress_ca, "system_trusts", lambda *_: next(checks))
+    run = app_ctx.runner.run
+    calls = []
+
+    def record(argv, **kwargs):
+        if argv[0] == "/usr/bin/sudo":
+            assert kwargs == {"capture": False}
+            assert Path(argv[-1]).read_text(encoding="utf-8") == ca
+            calls.append(argv)
+            return CompletedCommand((), 0)
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(app_ctx.runner, "run", record)
+    ingress_ca.offer_macos_trust(app_ctx)
+    assert bool(calls) == approve
+    assert ("CA trusted in" in app_ctx.console.stdout) == (approve and verified)
+    assert ("Retry with" in app_ctx.console.stderr) == (approve and not verified)
+
+
+def test_keychain_offer_lets_ctrl_c_cancel(app_ctx, monkeypatch, tmp_path):
+    _pending_mac(app_ctx, monkeypatch, tmp_path)
+    monkeypatch.setattr(ingress_ca.prompts, "confirm", lambda question: True)
+    monkeypatch.setattr(ingress_ca, "system_trusts", lambda *_args: False)
+
+    def cancel(argv, **kwargs):
+        del argv, kwargs
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(app_ctx.runner, "run", cancel)
+    with pytest.raises(KeyboardInterrupt):
+        ingress_ca.offer_macos_trust(app_ctx)
+    assert "Retry with" not in app_ctx.console.stderr
+
+
+@pytest.mark.parametrize(
+    "mode", ["ci", "pipe", "quiet", "yes", "json", "yaml", "disabled", "linux"]
+)
+def test_keychain_offer_skips_unattended_runs(app_ctx, monkeypatch, tmp_path, mode):
+    _pending_mac(app_ctx, monkeypatch, tmp_path)
+    app_ctx.env = {"CI": "true"} if mode == "ci" else {"AAP_DEMO_INTERACTIVE": "1"}
+    app_ctx.assume_yes = mode == "yes"
+    app_ctx.console.quiet = mode == "quiet"
+    app_ctx.output = mode if mode in ("json", "yaml") else "rich"
+    if mode == "disabled":
+        app_ctx.config.set("trust.install_ca", False)
+    if mode == "pipe":
+        monkeypatch.setattr(ingress_ca, "_interactive_terminal", lambda: False)
+    if mode == "linux":
+        monkeypatch.setattr(ingress_ca.platform, "system", lambda: "Linux")
+    ingress_ca.offer_macos_trust(app_ctx)
+    assert not app_ctx.runner.calls
+
+
+def test_keychain_offer_refuses_a_changed_certificate(app_ctx, monkeypatch, tmp_path):
+    _pending_mac(app_ctx, monkeypatch, tmp_path)
+    app_ctx.paths.ingress_ca.write_text("changed", encoding="utf-8")
+    app_ctx.runner.fail("security verify-cert")
+    ingress_ca.offer_macos_trust(app_ctx)
+    assert "changed" in app_ctx.console.stderr
+    assert not app_ctx.runner.called("/usr/bin/sudo")
+
+
+def test_windows_manual_import_uses_powershell_literals(monkeypatch):
+    exe = r"C:\Windows Tools\System32\certutil.exe"
+    monkeypatch.setattr(ingress_ca, "WINDOWS_CERTUTIL", exe)
+    path = Path("O'Brien $demo & files") / "ca.crt"
+    escaped = str(path).replace("'", "''")
+    assert ingress_ca._windows_add_command(path) == f"& '{exe}' -user -addstore Root '{escaped}'"

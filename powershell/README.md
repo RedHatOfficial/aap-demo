@@ -13,16 +13,14 @@ PyPI. The legacy repository Bash implementation remains available as
 | **OpenShift CLI (`oc`)**    | Installed by Python setup via winget when missing.                              |
 | **Red Hat pull secret**     | [Download](https://console.redhat.com/openshift/install/pull-secret)            |
 | **Python 3.11+**            | Required by current pipx; the installer bootstraps Python, then setup installs pipx. |
-| **Git for Windows**         | Required by `aap-demo-v1` and Python v2 addons whose installers still use Bash. |
+| **Git for Windows**         | Used to clone the repo and run the legacy `aap-demo-v1` command. |
 | **OpenSSH client**          | Used during `create` to configure the cluster VM (`ssh` on PATH).               |
 
 The aap-demo package itself supports Python 3.9+, but the Windows installer
 requires Python 3.11+ because current pipx releases need that runtime.
 
-Some Python v2 addon installers still run their bundled Bash scripts through
-Git for Windows. Those commands also require `jq`; Python provisions AAP demo
-content and imports AO demo workflows. The Python CLI remains the command
-entrypoint, while `aap-demo-v1` is the separate legacy Bash CLI.
+The Python CLI runs supported Windows add-ons directly. Git Bash and `jq` may be
+needed for older commands. Run `aap-demo addon list` to check each install path.
 
 ## Install
 
@@ -55,7 +53,7 @@ Open a **new** PowerShell window when install finishes, then:
 
 ```powershell
 aap-demo --help
-aap-demo-v1 --help
+aap-demo addon list
 ```
 
 The PowerShell script only locates or bootstraps Python and starts the Python
@@ -72,34 +70,19 @@ PowerShell wrapper, rerun the installer with:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\powershell\install.ps1
 ```
 
-For shell-backed addons such as Product Demos, EDA Playground, MCP Server, and
-Ollama, install Git for Windows and the external tools each addon needs. The
-installer reports missing optional tools but does not install them. Install
-`jq` and a Python runtime for Product Demos when they are not already
-available:
-
-```powershell
-winget install --id jqlang.jq -e --source winget
-winget install --id Python.Python.3.12 -e --source winget
-```
-
-Python is used by AAP demo provisioning and AO workflow import steps. Those
-addon commands stop with an actionable missing-tool message instead of silently
-skipping demo content.
-
 ## Quick start
 
 ```powershell
 aap-demo create        # Python CLI: create OpenShift Local cluster
 aap-demo deploy        # Python CLI: deploy AAP 2.7
 aap-demo status        # Python CLI: routes, credentials, pod counts
-aap-demo-v1 status     # Legacy Bash compatibility path
 ```
 
-`aap-demo create` asks for CPUs, memory, disk size, and persistent-volume size.
-Those values are saved to
-`%USERPROFILE%\.config\aap-demo\config.yaml`. Change the disk later with
-`aap-demo storage`. An existing VM keeps its current disk until
+`aap-demo create` asks for CPUs and memory. Disk size and the persistent-volume
+pool come from the saved settings (120 GB disk and 100 GB for persistent
+volumes, unless you change them). Those values are saved to
+`%USERPROFILE%\.config\aap-demo\config.yaml`. Use `aap-demo-v1 storage` for legacy storage settings.
+An existing VM keeps its current disk until
 `aap-demo destroy` and `aap-demo create`.
 
 After deploy, open the AAP route from `aap-demo status`. If your browser shows a
@@ -113,8 +96,6 @@ All commands run in PowerShell. Run `aap-demo help` for the full list.
 | Command                        | Description                                                        |
 | ------------------------------ | ------------------------------------------------------------------ |
 | `aap-demo create`              | Create OpenShift Local cluster (NFS, CoreDNS, OLM, metrics-server) |
-| `aap-demo storage`             | Show or change the VM disk and persistent-volume size              |
-| `aap-demo storage 160 100`     | Set a 160GB disk and a 100GB persistent-volume pool                |
 | `aap-demo deploy`              | Deploy AAP 2.7 operator and instance via OLM                       |
 | `aap-demo deploy --force`      | Deploy even if an AAP CR already exists                             |
 | `aap-demo redeploy`            | Clean namespace and redeploy AAP                                   |
@@ -131,19 +112,17 @@ All commands run in PowerShell. Run `aap-demo help` for the full list.
 | `aap-demo kubeconfig`          | Sync kubeconfig (context: `aap-demo`)                              |
 | `aap-demo ssh`                 | SSH into CRC VM                                                    |
 | `aap-demo enable` / `disable`  | Enable or disable addons                                           |
-| `aap-demo wire`                | Apply addon integrations after deployment                          |
 | `aap-demo must-gather`         | Collect diagnostic bundle                                          |
 | `aap-demo redhat-status`       | Check Red Hat registry status                                      |
 | `aap-demo config`              | Show or set Python CLI configuration                               |
 | `aap-demo update`              | Upgrade the pipx-installed Python package                          |
 | `aap-demo help`                | Show command help                                                  |
 
-Python v2 currently lists `fleet`, `product-demos`, `product-demo-satellite`,
-`eda-playground`, `ao`, `mcp-server`, `ollama`, and `opa`. Fleet, AO, and OPA
-use native Python handlers. Product Demos, EDA Playground, MCP Server, and
-Ollama use bundled Bash installers launched by Python and need Git for
-Windows; `aap-demo-v1` remains the separate legacy CLI for commands not yet
-implemented in Python.
+Fleet, Product Demos, Automation Orchestrator (AO), MCP Server, and OPA have native Python handlers.
+For local AI, [run Ollama on your host](../docs/guides/addons.md#ollama-on-this-machine) before enabling AO.
+Use `aap-demo disable ollama` only to clean up an older in-cluster installation.
+Run EDA Playground on macOS or Linux. The Windows CLI refuses its bundled Bash installer.
+Use `aap-demo-v1` for `storage`, `wire`, `keycloak configure`, and `enable setup-pah`.
 
 ## Environment variables
 
@@ -156,9 +135,9 @@ specific addon.
 | Variable            | Default                                      | Description                                        |
 | ------------------- | -------------------------------------------- | -------------------------------------------------- |
 | `CRC_CPUS`          | `8`                                          | VM CPU count                                       |
-| `CRC_MEMORY`        | `16384`                                      | VM memory (MiB)                                    |
-| `CRC_DISK`          | `120`                                        | VM disk (GiB). Minimum 31. Prompted on create      |
-| `CRC_PV_SIZE`       | `70`                                         | Persistent-volume pool (GiB). Minimum 15 and `< CRC_DISK` |
+| `CRC_MEMORY`        | `24576`                                      | VM memory (MiB). Create asks for this in GB        |
+| `CRC_DISK`          | `120`                                        | VM disk (GiB). Minimum 60. Not a create prompt     |
+| `CRC_PV_SIZE`       | `100`                                        | Persistent-volume pool (GiB). Minimum 15 and `< CRC_DISK` |
 | `NFS_BACKING_STORAGE_SIZE` | `5Gi`                                  | LVMS-backed storage reserved for the NFS server      |
 | `NAMESPACE`         | `aap-operator`                               | Kubernetes namespace                               |
 | `QUIET`             | `false`                                      | Suppress interactive prompts                       |
@@ -168,8 +147,7 @@ specific addon.
 | `AO_LLM_BASE_URL`    | `https://api.openai.com/v1` for `external`     | External LLM API base URL                         |
 | `AO_LLM_MODEL`       | `gpt-6-luna` for `external`                   | External LLM model; `luna` is an alias            |
 | `AO_LLM_API_KEY`     | unset                                         | External provider key; saved under Python state, never in shared config |
-| `GALAXY_TOKEN_FILE`  | `%USERPROFILE%\.aap-demo\galaxy-token`      | Red Hat Galaxy/Automation Hub offline token file  |
-| `PAH_CONFIG_FILE`    | `%USERPROFILE%\.aap-demo\pah-config.yml`    | Private Automation Hub URL and credentials        |
+| `GALAXY_TOKEN_FILE` | unset | Optional Product Demos token file. Takes precedence over the stored Galaxy token. |
 
 Example:
 
@@ -185,10 +163,8 @@ Python v2 reads non-secret settings from process environment variables or
 `config.yaml`. Do not put passwords, API keys, or tokens in that shared file or
 on a command line. AO keeps its external API key in
 `%USERPROFILE%\.local\state\aap-demo\addons\ao\llm-api-key` and can import
-the prior `%USERPROFILE%\.aap-demo\ao\llm-api-key` file. Some listed addons
-use bundled Bash installers; the Python CLI supplies their kubeconfig and
-required environment. For addons not listed above, use the explicit
-`aap-demo-v1` compatibility command.
+the prior `%USERPROFILE%\.aap-demo\ao\llm-api-key` file. Store the Product Demos
+token with `aap-demo config secrets set galaxy-token`.
 
 `aap-demo start` restores the cluster kubeconfig and MicroShift DNS state.
 `aap-demo trust-ca` fetches the current ingress CA and updates Windows trust
@@ -255,10 +231,9 @@ command is installed independently.
 
 ### Git Bash addon requirements
 
-The Python CLI is the default command. Some addon handlers still run their
-bundled Bash installers, so install Git for Windows and make `bash`, `curl`, and
-`jq` available on `PATH` before using those addons. `aap-demo-v1` runs the
-legacy Bash CLI directly for commands that have not moved to Python.
+The Python CLI is the default command. Its add-ons are native, except EDA
+Playground, which is refused on Windows. Install Git for Windows when you use
+`aap-demo-v1` for `storage`, `wire`, `keycloak configure`, or `setup-pah`.
 
 ### `oc` or `crc` not found
 
@@ -332,7 +307,7 @@ the Windows certificate manager can import the saved file manually. A command
 line fallback is also available:
 
 ```powershell
-certutil.exe -user -addstore Root "$env:USERPROFILE\.local\state\aap-demo\certs\crc-ingress-ca.crt"
+& "$env:SystemRoot\System32\certutil.exe" -user -addstore Root "$env:USERPROFILE\.local\state\aap-demo\certs\crc-ingress-ca.crt"
 ```
 
 Or import the same file through **certmgr.msc** → Current User → Trusted Root
@@ -358,10 +333,8 @@ Then run commands with `pwsh` instead of `powershell`.
 ## How it works
 
 ```
-aap-demo (text shim in ~/.local/bin → pipx venv python -m aap_demo)
-  └── Python v2 CLI
-        ├── Python command and lifecycle handlers
-        └── selected addon installers → bundled Bash scripts via Git for Windows
+aap-demo.cmd → pipx Python → python -m aap_demo
+  └── Python lifecycle and add-on handlers
 
 aap-demo-v1.cmd
   └── Git for Windows bash.exe → repository aap-demo.sh

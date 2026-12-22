@@ -13,13 +13,12 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from aap_demo.addons.common import mcp
 from aap_demo.core import version as version_mod
 from aap_demo.core.context import AppContext
-from aap_demo.core.paths import display_path
+from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import crc as infra_crc
 
@@ -400,7 +399,7 @@ def gather(ctx: AppContext) -> StatusReport:
 
     data = infra_crc.status_json(runner)
     report.cluster_state = infra_crc.state_from_status(data)
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     if report.cluster_state == infra_crc.STATE_NOT_CREATED and infra_crc.machine_exists(home):
         report.cluster_state = infra_crc.STATE_UNKNOWN
     if report.cluster_state != infra_crc.STATE_RUNNING:
@@ -412,7 +411,7 @@ def gather(ctx: AppContext) -> StatusReport:
     report.cluster_version = version or None
     report.aap_csv = _aap_csv(runner, ctx.namespace)
     report.aap_version = _aap_version(runner, ctx.namespace, report.aap_csv)
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     report.kubeconfig = display_path(ctx.kubeconfig, home)
     report.source = info.source
     report.branch = info.git_branch

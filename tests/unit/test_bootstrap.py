@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -14,6 +16,14 @@ from aap_demo.cluster import bootstrap
 from aap_demo.core.errors import AapDemoError
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 from aap_demo.infra.crc import managed_crc_release
+
+
+def test_metrics_server_manifest_is_a_pinned_release() -> None:
+    assert "/releases/latest/" not in bootstrap.METRICS_SERVER_URL
+    assert bootstrap.METRICS_SERVER_URL.endswith(
+        f"/releases/download/{bootstrap.METRICS_SERVER_VERSION}/components.yaml"
+    )
+
 
 KUBECONFIG = """\
 apiVersion: v1
@@ -248,6 +258,62 @@ def test_create_starts_microshift_and_waits_for_stability(app_ctx, tmp_path) -> 
     assert "aap-demo deploy" in app_ctx.console.stdout
     assert "aap-demo oc cluster-info" in app_ctx.console.stdout
     assert "MicroShift cluster ready" not in app_ctx.console.stdout
+    assert "Resources:" in stdout
+    assert "inotify limits configured" in stdout
+
+
+def test_create_stops_when_a_vm_size_setting_fails(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    cpus = str(app_ctx.config.get("crc.cpus"))
+    setting = ("crc", "config", "set", "cpus", cpus)
+    runner._rules.insert(
+        0, (setting, CompletedCommand(argv=setting, returncode=1, stderr="rejected"))
+    )
+    with pytest.raises(AapDemoError, match="Could not set CRC cpus") as exc:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    assert "rejected" in (exc.value.hint or "")
+    assert "Resources:" not in app_ctx.console.stdout
+    assert not runner.called("crc start")
+
+
+def test_create_does_not_claim_a_podman_connection_that_failed(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    runner._rules.insert(
+        0,
+        (
+            ("podman", "system", "connection", "add"),
+            CompletedCommand(argv=("podman",), returncode=1, stderr="connection refused"),
+        ),
+    )
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    text = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Could not register the podman connection" in text
+    assert "connection refused" in text
+    assert "Podman remote connection registered" not in text
+    assert "Resources:" in app_ctx.console.stdout
+
+
+def test_create_does_not_claim_inotify_limits_that_were_not_set(app_ctx, tmp_path) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+
+    def ssh_result(argv):
+        if any("sysctl" in part for part in argv):
+            return CompletedCommand(argv=tuple(argv), returncode=1, stderr="sysctl: denied")
+        return _ssh(argv)
+
+    runner._rules.insert(0, (("ssh",), ssh_result))
+    bootstrap.create(
+        app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+    )
+    text = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "Could not set inotify limits" in text
+    assert "sysctl: denied" in text
+    assert "inotify limits configured" not in text
+    assert "Next:" in app_ctx.console.stdout
 
 
 def test_create_upgrades_a_bundle_older_than_the_managed_release(
@@ -331,6 +397,60 @@ def test_missing_pull_secret_stops_create_before_crc_changes(
         )
     assert upgraded == []
     assert not any(c[:2] in (["crc", "setup"], ["crc", "config"]) for c in runner.commands)
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_create_waits_for_api_before_configuring_cluster(app_ctx, tmp_path, ready):
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    probes = 0
+
+    def ssh(argv):
+        nonlocal probes
+        if "cluster-info" in " ".join(argv):
+            probes += 1
+            if not ready or probes < bootstrap.API_ATTEMPTS:
+                return CompletedCommand(tuple(argv), 1, stderr="connection refused")
+        return _ssh(argv)
+
+    runner._rules.insert(0, (("ssh",), ssh))
+
+    def create():
+        bootstrap.create(app_ctx, sleep=lambda _: None, host=(8, 32768), which=lambda n: n)
+
+    if ready:
+        create()
+    else:
+        with pytest.raises(AapDemoError, match="MicroShift API not ready") as exc:
+            create()
+        assert "connection refused" in exc.value.hint
+        assert "journalctl" in exc.value.hint
+        assert "aap-demo stop" in exc.value.hint
+    assert probes == bootstrap.API_ATTEMPTS
+    assert app_ctx.paths.kubeconfig.exists() is ready
+    for operation in ("get deployment metrics-server", "get sc nfs-local-rwx", "get configmap"):
+        assert runner.called("kubectl " + operation) is ready
+
+
+def test_api_wait_limits_slow_probes_to_remaining_budget(app_ctx, tmp_path, monkeypatch):
+    elapsed = [0.0]
+
+    def advance(seconds):
+        elapsed[0] += seconds
+
+    def ssh(argv):
+        if "cluster-info" in " ".join(argv):
+            advance(app_ctx.runner.calls[-1].timeout)
+            raise AapDemoError("command timed out")
+        return _ssh(argv)
+
+    monkeypatch.setattr(bootstrap.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(bootstrap, "API_WAIT_SECONDS", 22)
+    app_ctx.runner = FakeRunner().register("ssh", ssh)
+    with pytest.raises(AapDemoError, match="MicroShift API not ready") as exc:
+        bootstrap._configure_nipio(app_ctx, tmp_path / "key", sleep=advance)
+    assert "timed out" in exc.value.hint
+    assert [c.timeout for c in app_ctx.runner.calls[2:]] == [15, 2]
+    assert elapsed[0] == 22
 
 
 def test_create_uses_a_state_pull_secret_without_config(app_ctx, tmp_path) -> None:
@@ -640,8 +760,19 @@ def test_failed_domain_restart_stops_before_api_checks(app_ctx, tmp_path, stdout
     assert len(app_ctx.runner.calls) == 2
 
 
-def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
-    """CRC 2.64 setup needs sudo setcap. A failed setup must not continue."""
+@pytest.mark.parametrize(
+    ("system", "expected", "absent"),
+    [
+        ("Linux", ("setcap", "CAP_NET_BIND_SERVICE", "sudo"), ("CRC_VERSION=4.21",)),
+        ("Darwin", ("admin helper",), ("setcap", "sudo", "CRC_VERSION=4.21")),
+        ("Windows", ("aap-demo create",), ("setcap", "sudo", "CRC_VERSION=4.21")),
+    ],
+)
+def test_create_stops_when_crc_setup_fails(
+    app_ctx, tmp_path, monkeypatch, system, expected, absent
+) -> None:
+    """A failed setup must not continue, and the hint must match the host."""
+    monkeypatch.setattr(bootstrap.platform, "system", lambda: system)
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
     runner._rules.insert(
         0,
@@ -650,7 +781,7 @@ def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
             CompletedCommand(
                 argv=("crc", "setup"),
                 returncode=1,
-                stderr="sudo: a password is required\n",
+                stderr="setup failed\n",
             ),
         ),
     )
@@ -665,10 +796,10 @@ def test_create_stops_when_crc_setup_fails(app_ctx, tmp_path) -> None:
     except AapDemoError as exc:
         assert "crc setup failed" in exc.message
         hint = exc.hint or ""
-        assert "CAP_NET_BIND_SERVICE" in hint
-        assert "setcap" in hint
-        assert "CRC_VERSION=4.21" in hint
-        assert "does not grant" in hint
+        for phrase in expected:
+            assert phrase in hint
+        for phrase in absent:
+            assert phrase not in hint
     else:
         raise AssertionError("failed crc setup must stop create")
 
@@ -726,7 +857,40 @@ def test_create_keeps_an_older_bundle_when_config_lowers_the_floor(app_ctx, tmp_
     assert runner.called("crc setup")
 
 
-def test_metrics_server_survives_a_brief_network_problem(app_ctx) -> None:
+def test_metrics_server_verifies_download_before_apply(app_ctx, monkeypatch):
+    data = b"kind: Deployment"
+    responses = iter([None, data])
+
+    def download(url, timeout):
+        assert url == bootstrap.METRICS_SERVER_URL
+        result = next(responses)
+        if result is None:
+            raise OSError("interrupted")
+        return io.BytesIO(result)
+
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", download)
+    monkeypatch.setattr(bootstrap, "METRICS_SERVER_SHA256", hashlib.sha256(data).hexdigest())
+    runner = FakeRunner().fail("kubectl get").ok("kubectl apply -f -").ok("kubectl patch")
+    app_ctx.runner = runner
+    slept = []
+    bootstrap._install_metrics(app_ctx, sleep=slept.append)
+    assert runner.calls[1].input == data.decode()
+    assert slept == [bootstrap.METRICS_APPLY_RETRY_SECONDS]
+
+
+def test_metrics_server_rejects_changed_content_and_skips_existing(app_ctx, monkeypatch):
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(b"bad"))
+    app_ctx.runner = FakeRunner().fail("kubectl get")
+    with pytest.raises(AapDemoError, match="checksum mismatch"):
+        bootstrap._install_metrics(app_ctx)
+    assert not app_ctx.runner.called("kubectl apply")
+    app_ctx.runner = FakeRunner().ok("kubectl get")
+    bootstrap._install_metrics(app_ctx)
+    assert len(app_ctx.runner.calls) == 1
+
+
+def test_metrics_server_survives_a_brief_network_problem(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(bootstrap, "_metrics_manifest", lambda sleep: "verified")
     results = iter([1, 0])
     runner = FakeRunner().fail("kubectl get deployment metrics-server")
     runner.register(
@@ -740,7 +904,8 @@ def test_metrics_server_survives_a_brief_network_problem(app_ctx) -> None:
     assert slept == [bootstrap.METRICS_APPLY_RETRY_SECONDS]
 
 
-def test_metrics_server_still_fails_when_the_network_stays_down(app_ctx) -> None:
+def test_metrics_server_still_fails_when_the_network_stays_down(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(bootstrap, "_metrics_manifest", lambda sleep: "verified")
     runner = FakeRunner().fail("kubectl get deployment metrics-server")
     runner.fail(["kubectl", "apply", "-f"], stderr="lookup github.com: no such host")
     app_ctx.runner = runner
@@ -1168,3 +1333,37 @@ def test_create_bounds_setup_timeouts_with_diagnostics(app_ctx, tmp_path, monkey
     assert call.timeout is not None
     assert "github.com/crc-org/crc/issues" in (caught.value.hint or "")
     assert "Next:" not in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_optional_steps_stay_failed_when_create_advances(app_ctx, tmp_path, monkeypatch, timeout):
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    states = {}
+    monkeypatch.setattr(
+        app_ctx.console, "finish_checklist", lambda: states.update(app_ctx.console.task_states())
+    )
+
+    def optional(argv):
+        if argv[0] == "podman" or "sysctl" in " ".join(argv):
+            if timeout:
+                raise AapDemoError("command timed out")
+            return CompletedCommand(tuple(argv), 1, stderr="unavailable")
+        return _ssh(argv)
+
+    runner._rules[:0] = [(("podman",), optional), (("ssh",), optional)]
+    bootstrap.create(app_ctx, sleep=lambda _: None, host=(8, 32768), which=lambda name: name)
+    assert states["Registering the podman remote connection"] == "failed"
+    assert states["Setting inotify limits"] == "failed"
+    assert states["Installing metrics-server"] == "done"
+    assert "Next:" in app_ctx.console.stdout
+
+
+def test_microshift_volume_floor_is_checked_before_crc(app_ctx):
+    from aap_demo.core import config
+    from aap_demo.core.errors import ConfigError
+
+    for size in (10, 14):
+        with pytest.raises(ConfigError, match="pv_size_gb"):
+            config.resolve(env={"CRC_PV_SIZE": str(size)})
+    assert config.resolve(env={"CRC_PV_SIZE": "15"}).get("crc.pv_size_gb") == 15
+    assert not app_ctx.runner.calls

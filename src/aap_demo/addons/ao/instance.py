@@ -92,7 +92,7 @@ def _conditions(ctx: AppContext) -> Dict[str, Tuple[str, str]]:
 
 
 def route_host(ctx: AppContext) -> str:
-    return kubectl.jsonpath(ctx.runner, "routes", "-n", NAMESPACE, path="{.items[0].spec.host}")
+    return kubectl.jsonpath(ctx.runner, "route", NAME, "-n", NAMESPACE, path="{.spec.host}")
 
 
 def _pods(ctx: AppContext) -> List[Tuple[str, str]]:
@@ -122,21 +122,31 @@ def wait_ready(
         conditions = _conditions(ctx)
         ready = conditions.get("Ready", ("", ""))[0]
         degraded, reason = conditions.get("Degraded", ("", ""))
+        valid, config_reason = conditions.get("ConfigurationValid", ("", ""))
+        config_error = (config_reason or "unknown") if valid == "False" else ""
         running = sum(
             1
             for name, status in _pods(ctx)
             if status == "Running" and not name.startswith("redhat-operators-")
         )
-        if ready == "True" and degraded != "True" and route_host(ctx) and running > 3:
+        if (
+            ready == "True"
+            and degraded != "True"
+            and not config_error
+            and route_host(ctx)
+            and running > 3
+        ):
             ctx.console.success("Route ready")
             return
         elapsed = clock() - started
         ctx.console.progress(
             f"running={running} ready={ready or 'unknown'} degraded={reason or 'none'} "
-            f"({int(elapsed)}s)"
+            f"configuration_error={config_error or 'none'} ({int(elapsed)}s)"
         )
         if elapsed >= timeout:
             hint = f"Check: kubectl get automationorchestrator,pods,routes -n {NAMESPACE}"
+            if config_error:
+                hint = f"ConfigurationValid=False ({config_error})\n{hint}"
             if reason:
                 hint = f"Degraded reason: {reason}\n{hint}"
             raise AddonError(

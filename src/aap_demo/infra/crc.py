@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
-from aap_demo.core.paths import kubeconfig_env_value
+from aap_demo.core.paths import kubeconfig_env_value, user_home
 from aap_demo.exec.runner import CompletedCommand
 
 STATE_RUNNING = "running"
@@ -468,9 +468,7 @@ def ensure_managed_crc(ctx: Any, *, which: Callable[[str], Optional[str]]) -> Tu
 
     crc_install.install_managed_release(ctx, current=found, current_version=client, ready=ready)
     if microshift:
-        removed = crc_install.remove_old_bundle_cache(
-            Path(ctx.env.get("HOME") or Path.home()), microshift
-        )
+        removed = crc_install.remove_old_bundle_cache(user_home(ctx.env), microshift)
         if removed:
             ctx.console.out(f"Removed {removed} old CRC bundle cache file(s).")
     result = ctx.runner.run(["crc", "version"])
@@ -489,7 +487,7 @@ def health_failure_hint(env: Mapping[str, str], platform: str) -> str:
     """Help collect CRC diagnostics without assuming a particular failure cause."""
     hint = "Check CRC diagnostics: crc status --log-level debug."
     if platform == "Darwin":
-        home = Path(env.get("HOME") or Path.home())
+        home = user_home(env)
         hint += f" VM serial log, if present: {home / '.crc/machines/crc/vfkit.log'}."
     return (
         hint

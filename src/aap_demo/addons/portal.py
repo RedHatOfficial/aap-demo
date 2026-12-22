@@ -68,6 +68,7 @@ class PortalAddon:
         del args
         if _bool_env(ctx, "PORTAL_GITHUB_ENABLED", False):
             _github_auth_type(ctx)
+        ctx.console.addon_step("Check Portal prerequisites")
         _cpu_preflight(ctx)
         namespace = _namespace(ctx)
         state = _load_state(ctx)
@@ -87,9 +88,11 @@ class PortalAddon:
                 hint=f"kubectl get secrets -n {aap_namespace}",
             )
 
+        ctx.console.addon_step("Prepare the Portal catalog")
         _ensure_namespace(ctx, namespace, state)
         source_namespace = _prepare_catalog_source(ctx, namespace, aap_namespace, state)
         _ensure_rhdh_namespace(ctx, source_namespace, state)
+        ctx.console.addon_step("Install the Portal operator")
         _install_operator(ctx, namespace, source_namespace, state, sleep=self.sleep)
         route_host = _route_host(ctx, aap_url)
         document = _portal_document(
@@ -100,10 +103,12 @@ class PortalAddon:
         )
         _check_plugin_schema(ctx, document)
         _configure_rhdh_subscription(ctx, source_namespace, state, channel=channel)
+        ctx.console.addon_step("Wait for the Developer Hub bundle")
         _wait_for_rhdh_bundle(
             ctx, state, sleep=self.sleep, local_catalog=source_namespace != "openshift-marketplace"
         )
 
+        ctx.console.addon_step("Prepare Portal credentials")
         organization = _ensure_organization(ctx, aap_url, admin_password)
         credentials = _ensure_credentials(
             ctx,
@@ -121,10 +126,12 @@ class PortalAddon:
             message="could not apply the Automation Portal resource",
         )
 
+        ctx.console.addon_step("Wait for the Portal deployment")
         deployment = _wait_for_deployment(ctx, namespace, sleep=self.sleep)
         _wait_for_rollout(ctx, deployment, namespace)
         _patch_router_host_alias(ctx, deployment, aap_url, namespace)
         _wait_for_rollout(ctx, deployment, namespace)
+        ctx.console.addon_step("Check Portal readiness and OAuth")
         _wait_for_portal(ctx, namespace, sleep=self.sleep)
         _patch_oauth_redirect(ctx, aap_url, admin_password, credentials["oauth_app_id"], route_host)
 

@@ -37,6 +37,7 @@ class FleetAddon:
     needs_cluster = True
 
     def enable(self, ctx: AppContext, args: argparse.Namespace) -> int:
+        ctx.console.addon_step("Prepare Fleet images and SSH access")
         discover_image(ctx, addon="fleet")
         no_import = bool(getattr(args, "no_import", False))
         private, public = sshkey.load_or_create(ctx)
@@ -47,9 +48,11 @@ class FleetAddon:
         # A later --no-import must not forget that Controller objects exist.
         if not (no_import and fleet.get("import") is True):
             fleet["import"] = not no_import
+        ctx.console.addon_step("Provision Fleet nodes")
         runner.provision(ctx, nodes, public_key=public, state="present", scope="all")
         _commit_fleet(ctx, fleet)
         if not no_import:
+            ctx.console.addon_step("Import Fleet nodes into AAP")
             runner.import_nodes(ctx, nodes, private_key=private, state="present")
         set_enabled(ctx, True)
         _commit_fleet(ctx, fleet)

@@ -18,6 +18,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | Command | What it does |
 | --- | --- |
 | `create` | Build the local MicroShift cluster. |
+| `doctor` | Check that this computer can run `create`. `--install-tools` installs the tools `create` requires. The prerequisite list is in the [install guide](../guides/install.md#check-host-prerequisites). |
 | `deploy` | Install AAP. Default channel is `stable-2.7`. See [Choose a version](../guides/choose-a-version.md) and [Subscription](../guides/subscription.md). |
 | `status` | Show the web address, the admin password, and whether things are up, including the current ingress CA trust state. It reports trust; it does not change the trust store. |
 | `start` / `stop` | Turn the cluster on or off. |

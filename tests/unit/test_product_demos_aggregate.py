@@ -148,7 +148,11 @@ def test_missing_fleet_warns_and_prompts_only_when_interactive(
 
 
 @pytest.mark.parametrize("provider", ["", "external"])
-def test_fleet_host_enables_ao_without_changing_caller_environment(app_ctx, lifecycle, provider):
+@pytest.mark.parametrize("force", [False, True])
+def test_fleet_host_enables_ao_without_changing_caller_environment(
+    app_ctx, lifecycle, provider, force
+):
+    app_ctx.force = force
     lifecycle.discover_fleet_host.side_effect = None
     lifecycle.discover_fleet_host.return_value = "fleet-ubi9"
     if provider:
@@ -159,6 +163,8 @@ def test_fleet_host_enables_ao_without_changing_caller_environment(app_ctx, life
     lifecycle.enable_ao.assert_called_once()
     ao_ctx, args = lifecycle.enable_ao.call_args.args
     assert args.fleet_host == "fleet-ubi9"
+    assert not ao_ctx.force
+    assert app_ctx.force is force
     assert llm.configured_provider(ao_ctx) == (provider or "none")
     assert app_ctx.env == {}
     assert app_ctx.config.get("addons.enabled") == [AGGREGATE, BASE]
@@ -188,7 +194,12 @@ def test_ao_failure_only_removes_new_aggregate_state(
         ProductDemosAddon().enable(app_ctx, argparse.Namespace())
 
     assert "private" not in str(error.value) + (error.value.hint or "")
-    assert "OLLAMA_MODEL" in (error.value.hint or "")
+    hint = error.value.hint or ""
+    assert "OLLAMA_MODEL" in hint
+    assert "aap-demo enable ao" in hint
+    assert "aap-demo enable product-demos" in hint
+    assert ("LLM provider settings" in hint) == (error_class is UsageError)
+    assert ("kubectl get" in hint) == (error_class is AddonError)
     assert error.value.__context__ is None
     assert app_ctx.config.get("addons.enabled") == [*initial, BASE, "mcp-server"]
 
@@ -230,7 +241,7 @@ def nested_ao(app_ctx, monkeypatch):
     runner.ok("kubectl cluster-info").ok("kubectl get route aap", "aap.apps.example.test")
     runner.ok("kubectl get ingresses.config/cluster").ok("kubectl apply")
     runner.ok("kubectl get deployment aap-mcp-server").ok("kubectl rollout status")
-    runner.ok("kubectl get routes", "ao.example.test")
+    runner.ok("kubectl get route automation-orchestrator", "ao.example.test")
     runner.ok("kubectl get secret aap-admin-password", "cHc=")
     runner.fail("curl")
 

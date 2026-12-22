@@ -286,7 +286,7 @@ Contributors still skip fields or provide incomplete info.
 
 ### 2. CLI Tooling (aap-demo issue, aap-demo adr, etc.)
 
-Build commands into aap-demo.sh for issue/ADR creation.
+Build issue and ADR commands into the Python CLI.
 
 **Why not chosen**:
 - Limited to aap-demo repository context

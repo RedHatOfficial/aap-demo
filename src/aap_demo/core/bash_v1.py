@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, List, Mapping, Optional, Sequence, TextIO
 
 from aap_demo.core import config as config_mod
+from aap_demo.core.paths import user_home
 
 COMPLETION_RELATIVE = (
     (".zsh", "completions", "_aap-demo"),
@@ -141,7 +142,7 @@ def maybe_offer(
         return
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         return
-    home = Path(env.get("HOME") or Path.home())
+    home = user_home(env)
     launchers = bash_launchers(env, our=our if our is not None else Path(sys.argv[0]))
     if not launchers:
         return

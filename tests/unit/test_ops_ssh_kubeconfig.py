@@ -16,7 +16,7 @@ import yaml
 
 from aap_demo.cli import ops
 from aap_demo.core.context import AppContext
-from aap_demo.core.errors import AapDemoError, ClusterUnreachableError
+from aap_demo.core.errors import AapDemoError, ClusterUnreachableError, UsageError
 from aap_demo.exec.runner import FakeRunner
 
 SAMPLE_KUBECONFIG = """\
@@ -287,6 +287,32 @@ def test_config_edit_goes_through_the_runner(app_ctx: AppContext, fake_runner: F
     assert fake_runner.calls[-1].argv == ("vi", str(app_ctx.paths.config_file))
 
 
+def test_config_edit_splits_editor_arguments(app_ctx: AppContext, fake_runner: FakeRunner) -> None:
+    app_ctx.env = {"EDITOR": "code --wait"}
+    fake_runner.ok(["code"])
+
+    rc = ops.config(app_ctx, argparse_namespace(config_action="edit"))
+
+    assert rc == 0
+    assert fake_runner.calls[-1].argv == ("code", "--wait", str(app_ctx.paths.config_file))
+
+
+def test_config_edit_keeps_a_quoted_editor_path(
+    app_ctx: AppContext, fake_runner: FakeRunner
+) -> None:
+    app_ctx.env = {"VISUAL": r'"C:\Program Files\Vim\vim.exe" -f'}
+    fake_runner.ok([r"C:\Program Files\Vim\vim.exe"])
+
+    rc = ops.config(app_ctx, argparse_namespace(config_action="edit"))
+
+    assert rc == 0
+    assert fake_runner.calls[-1].argv == (
+        r"C:\Program Files\Vim\vim.exe",
+        "-f",
+        str(app_ctx.paths.config_file),
+    )
+
+
 def test_config_secrets_migrate_uses_the_public_migration_api(
     app_ctx: AppContext, tmp_path: Path, monkeypatch
 ) -> None:
@@ -322,6 +348,34 @@ def test_config_migrate_preserves_legacy_sources_when_requested(
     assert app_ctx.paths.legacy_config_file.read_text() == "NAMESPACE=aap-operator\n"
 
 
+def test_config_migrate_force_dry_run_keeps_the_current_file(app_ctx: AppContext) -> None:
+    app_ctx.paths.legacy_dir.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.legacy_config_file.write_text("NAMESPACE=legacy-ns\n", encoding="utf-8")
+    app_ctx.paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.config_file.write_text("kept: true\n", encoding="utf-8")
+
+    rc = ops.config(
+        app_ctx,
+        argparse_namespace(config_action="migrate", force=True, dry_run=True),
+    )
+
+    assert rc == 0
+    assert app_ctx.paths.config_file.read_text(encoding="utf-8") == "kept: true\n"
+
+
+def test_config_migrate_force_refuses_when_the_legacy_file_is_gone(app_ctx: AppContext) -> None:
+    app_ctx.paths.config_file.parent.mkdir(parents=True, exist_ok=True)
+    app_ctx.paths.config_file.write_text("kept: true\n", encoding="utf-8")
+
+    with pytest.raises(UsageError, match="replace config.yaml with defaults"):
+        ops.config(
+            app_ctx,
+            argparse_namespace(config_action="migrate", force=True, dry_run=False),
+        )
+
+    assert app_ctx.paths.config_file.read_text(encoding="utf-8") == "kept: true\n"
+
+
 def test_config_set_pull_secret_stores_the_path_the_user_gave(app_ctx: AppContext) -> None:
     rc = ops.config(
         app_ctx,
@@ -335,3 +389,29 @@ def test_config_set_pull_secret_stores_the_path_the_user_gave(app_ctx: AppContex
     text = app_ctx.paths.config_file.read_text(encoding="utf-8")
     assert "pull-secret.txt" in text
     assert "pull-secret =" in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize(
+    ("editor", "expected"),
+    [
+        (r"C:\Tools\vim.exe -f", [r"C:\Tools\vim.exe", "-f"]),
+        (r"\\server\share\vim.exe", [r"\\server\share\vim.exe"]),
+        (
+            r""""C:\Users\O'Brien\My Tools\edit.exe" --wait""",
+            [r"C:\Users\O'Brien\My Tools\edit.exe", "--wait"],
+        ),
+    ],
+)
+def test_windows_editor_paths(editor, expected):
+    assert ops._editor_command(editor, windows=True) == expected
+
+
+@pytest.mark.parametrize("editor", ["  ", '"" --wait', '"broken'])
+@pytest.mark.parametrize("windows", [True, False])
+def test_invalid_editor_raises_usage_error(editor, windows):
+    with pytest.raises(ops.UsageError, match="EDITOR"):
+        ops._editor_command(editor, windows=windows)
+
+
+def test_posix_editor_keeps_escaped_spaces():
+    assert ops._editor_command(r"/my\ tools/vim -f", windows=False) == ["/my tools/vim", "-f"]

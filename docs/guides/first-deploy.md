@@ -53,10 +53,11 @@ aap-demo create
 This builds the virtual machine only. It does not install AAP yet. If a cluster is already running,
 `create` stops and tells you to deploy or destroy first.
 
-`create` downloads CRC 2.64.0 when the `crc` command on your PATH is older. That release's
-`crc setup` uses sudo to run `setcap cap_net_bind_service=+ep` on the binary. The capability
-is `CAP_NET_BIND_SERVICE`, so CRC can bind low ports without staying root. aap-demo does not
-run `setcap` itself. If sudo cannot prompt, `create` stops.
+If `crc setup` fails, run the setup command printed by `create` in a terminal.
+Include the bundle path if one is shown. On Linux, CRC can use `sudo` to run
+`setcap cap_net_bind_service=+ep` so it can bind low ports. On macOS, approve the
+administrator helper when prompted. On Windows, use PowerShell to run the printed command.
+Once setup succeeds, run `aap-demo create` again.
 
 `create` builds the newest OpenShift version aap-demo supports. To build another one, such as
 OpenShift 5, see [Choose an OpenShift version](openshift-version.md).
@@ -74,6 +75,12 @@ if there is none and starts one that was stopped. It does not add extra demo con
 `status` prints the web address and the admin password. Open that address in your browser.
 
 AAP runs without a subscription, but it needs one before it can add hosts. See [Subscription](subscription.md).
+
+On macOS, if the cluster certificate still needs approval after AAP is ready,
+an interactive terminal offers to add it to the System Keychain for all users.
+Approve only a cluster CA you recognize. Press Enter to skip. If you choose yes,
+macOS may ask for an administrator password. You can run `aap-demo trust-ca`
+later for the manual command. Quiet, unattended, JSON and YAML runs skip the prompt.
 
 ## Restart after a shutdown
 

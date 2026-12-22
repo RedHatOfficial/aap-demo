@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from aap_demo.core.errors import (
     UsageError,
 )
 from aap_demo.core.output import is_structured
-from aap_demo.core.paths import display_path
+from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import oc as oc_mod
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import bundle_mirror, ocp_list, toolchain
@@ -102,8 +103,9 @@ def _prerequisite_checks(
 
     Blocking mirrors what ``create`` raises on: the kubeconfig preflight
     requires kubectl (or oc, per ``has_kubectl``) and bootstrap requires crc.
-    podman drives CRC's VMs, so a missing one blocks too. The ``crc oc-env``
-    PATH hand-off is informational: aap-demo resolves CRC's bundled oc itself.
+    podman is optional. create registers a remote connection only when the
+    binary is already installed. CRC's VM driver is vfkit, Hyper-V, or
+    libvirt. The ``crc oc-env`` PATH hand-off is informational.
     """
     finder = which or shutil.which
     checks: List[Dict[str, Any]] = []
@@ -128,14 +130,17 @@ def _prerequisite_checks(
             "crc",
             ["crc", "version"],
             "Download from: https://console.redhat.com/openshift/create/local",
+            True,
         ),
         (
             "podman",
             ["podman", "--version"],
-            "Install podman: https://podman.io/getting-started/installation",
+            "Optional. Install podman to build images against the VM: "
+            "https://podman.io/getting-started/installation",
+            False,
         ),
     )
-    for name, argv, hint in tools:
+    for name, argv, hint, blocking in tools:
         path = finder(name)
         checks.append(
             {
@@ -143,7 +148,7 @@ def _prerequisite_checks(
                 "present": path is not None,
                 "path": path,
                 "version": _tool_version(ctx, [path, *argv[1:]]) if path else "",
-                "blocking": True,
+                "blocking": blocking,
                 "hint": "" if path else hint,
                 "detail": "",
             }
@@ -174,7 +179,6 @@ def _install_missing_tools(ctx: AppContext, checks: List[Dict[str, Any]]) -> Lis
     installers: Dict[str, Callable[[AppContext], List[toolchain.InstallOutcome]]] = {
         "kubectl or oc": toolchain.install_clients,
         "crc": toolchain.install_crc,
-        "podman": toolchain.install_podman,
     }
     outcomes: List[Any] = []
     for check in checks:
@@ -266,6 +270,27 @@ def ocp_version_list(ctx: AppContext, args: argparse.Namespace) -> int:
     return 0
 
 
+def _editor_command(editor: str, *, windows: bool) -> List[str]:
+    """Parse an executable and arguments without invoking a shell."""
+    try:
+        if windows:
+            # Windows paths use literal backslashes. Only double quotes group
+            # words, and a user name can contain a literal apostrophe.
+            lexer = shlex.shlex(editor, posix=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            lexer.escape = ""
+            lexer.quotes = '"'
+            argv = list(lexer)
+        else:
+            argv = shlex.split(editor)
+    except ValueError as exc:
+        raise UsageError(f"Invalid VISUAL or EDITOR: {exc}") from None
+    if not argv or not argv[0].strip():
+        raise UsageError("Set VISUAL or EDITOR to a non-empty editor command.")
+    return argv
+
+
 def config(ctx: AppContext, args: argparse.Namespace) -> int:
     action = getattr(args, "config_action", None)
     if getattr(args, "clear_credentials", False):
@@ -327,11 +352,13 @@ def config(ctx: AppContext, args: argparse.Namespace) -> int:
                 "no editor configured",
                 hint=f"Set $EDITOR or $VISUAL, or edit {config_file} directly.",
             )
+        argv = _editor_command(editor, windows=os.name == "nt")
         if not config_file.is_file():
             config_mod.write(config_file, ctx.config.stored_dict())
+        argv.append(str(config_file))
         # Through the runner seam like every other subprocess, with
         # capture off so the editor inherits the terminal.
-        return ctx.runner.run([editor, str(config_file)], capture=False).returncode
+        return ctx.runner.run(argv, capture=False).returncode
 
     if action == "migrate":
         return _config_migrate(ctx, args)
@@ -343,26 +370,30 @@ def config(ctx: AppContext, args: argparse.Namespace) -> int:
 
 
 def _config_migrate(ctx: AppContext, args: argparse.Namespace) -> int:
-    if getattr(args, "force", False) and ctx.paths.config_file.is_file():
-        ctx.paths.config_file.unlink()
-
+    dry_run = bool(getattr(args, "dry_run", False))
+    force = bool(getattr(args, "force", False))
     plan = migration.plan(
         ctx.paths,
         secrets_available=ctx.secrets.available(),
         preserve_legacy=_preserve_legacy_migration_sources(),
+        replace=force,
     )
+    if force and plan.reason == "fresh":
+        raise UsageError(
+            "config migrate --force would replace config.yaml with defaults",
+            hint=f"No legacy configuration found at {ctx.paths.legacy_config_file}.",
+        )
     if not plan.needed:
         ctx.console.info(f"Already migrated: {ctx.paths.config_file}")
         return 0
 
-    log = migration.apply(
-        ctx.paths, plan, secret_store=ctx.secrets, dry_run=bool(getattr(args, "dry_run", False))
-    )
+    # The writer replaces the YAML atomically after state and credentials succeed.
+    log = migration.apply(ctx.paths, plan, secret_store=ctx.secrets, dry_run=dry_run)
     for line in log:
         ctx.console.out(line)
     for warning in plan.warnings:
         ctx.console.warn(warning)
-    if not getattr(args, "dry_run", False):
+    if not dry_run:
         ctx.console.success(f"Configuration is now at {ctx.paths.config_file}")
     return 0
 
@@ -460,7 +491,7 @@ def kubeconfig(ctx: AppContext, args: argparse.Namespace) -> int:
     preset = ctx.config.get("crc.preset", "microshift")
     ctx.console.out(f"  Extracting kubeconfig from {infra_crc.get_name(preset)}...")
     kubeconfig_mod.sync_local_context(ctx, key)
-    home = Path(ctx.env.get("HOME") or Path.home())
+    home = user_home(ctx.env)
     activated = ctx.kubeconfig
     shown = display_path(ctx.kubeconfig, home)
     ctx.console.checkpoint(f"Saved to {shown}")

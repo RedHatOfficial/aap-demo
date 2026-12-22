@@ -99,3 +99,10 @@ def test_forget_leaves_the_bash_copy(app_ctx) -> None:
     admin.forget(app_ctx)
     assert not admin.path(app_ctx).exists()
     assert legacy.is_file()
+    assert admin.saved(app_ctx) is None
+    app_ctx.runner = _runner()
+    admin.ensure(app_ctx)
+    value = admin.saved(app_ctx)
+    assert value and value not in {"from-bash", "kept"}
+    assert _applied_password(app_ctx.runner) == value
+    assert legacy.read_text() == "from-bash"

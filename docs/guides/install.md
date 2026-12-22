@@ -41,11 +41,12 @@ To try a release candidate after that, name it, as in `pipx install 'aap-demo==2
 
 ## Check host prerequisites
 
-`aap-demo doctor` reports, in one read-only pass, every tool `create` needs on this host:
-`kubectl` (or `oc`), `crc`, `podman`, and the `oc` PATH hand-off from `crc oc-env`. Each
-prerequisite is shown as present (with its version) or missing, with copy-pasteable install
-commands for your OS, and the command exits non-zero when a blocking prerequisite is missing.
-It never contacts a cluster, so it is safe to run on any machine.
+Run `aap-demo doctor` before creating the cluster. A missing `crc` or the absence of both
+`kubectl` and `oc` causes a nonzero exit. The command also reports two optional checks.
+
+- Podman lets you build images against the VM. You can create the cluster without it.
+- The `oc` PATH check shows whether the client is available. The CLI can find CRC's bundled
+  client without running `crc oc-env` in your shell.
 
 ```text
 $ aap-demo doctor
@@ -57,15 +58,11 @@ $ aap-demo doctor
 
 ### Install the missing tools for me
 
-`aap-demo doctor --install-tools` is the opt-in installer: it provisions every missing blocking
-prerequisite first, then re-checks. Nothing is ever installed unless you pass the flag —
-`pipx install` and `create` never run it. Each tool comes from the best source for your OS:
-Homebrew or the OpenShift client mirror on macOS (checksum-verified, installed to
-`~/.local/bin`), the pinned `dl.k8s.io` release on Linux (checksum mandatory), winget on
-Windows, and `dnf`/`apt-get` for podman on Linux. CRC is the pinned release from
-`console.redhat.com`, verified before use. When a step needs something the installer cannot do
-here — a Red Hat sign-in, a package manager that is not installed — it prints the manual steps
-instead of guessing, and exits non-zero only if a blocking prerequisite is still missing.
+`aap-demo doctor --install-tools` tries to install missing blocking tools and checks again.
+It leaves Podman installation up to you. The installer uses Homebrew or the OpenShift client
+mirror on macOS, a pinned `kubectl` release on Linux, and WinGet on Windows. It verifies
+direct client downloads and uses the managed CRC installer for OpenShift Local.
+If a step needs your help, follow the printed instructions and run `aap-demo doctor` again.
 
 ```text
 $ aap-demo doctor --install-tools
@@ -169,13 +166,26 @@ pipx upgrade aap-demo
 
 ## If an older aap-demo is already on this computer
 
-The older installer puts a bash script on your `PATH` at `~/.local/bin/aap-demo`. pipx wants that same spot.
-Move the old command out of the way first:
+On macOS or Linux, check which command your shell runs. Pulling the latest checkout
+does not switch the Bash command to Python.
 
 ```bash
-mv ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
+type -a aap-demo
+aap-demo version
+```
+
+If the active command is Bash v1 at `~/.local/bin/aap-demo`, rename it before installing
+v2 with [pipx](https://pipx.pypa.io/). If you use a shell alias or a different path,
+update that alias or path instead of moving an unrelated file.
+
+```bash
+mv -i ~/.local/bin/aap-demo ~/.local/bin/aap-demo-v1
 pipx install aap-demo
 ```
+
+Open a new terminal and check that `aap-demo version` reports v2. If you already have
+a running cluster, confirm that `aap-demo status` shows the expected environment before
+enabling add-ons. You do not need to recreate the cluster.
 
 Keep `aap-demo-v1` if you still need a feature the new command does not have.
 See [The older command](older-command.md).

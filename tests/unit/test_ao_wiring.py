@@ -410,6 +410,23 @@ def test_local_hosts() -> None:
     assert not instance.is_local_host("aap.example.com")
 
 
+def test_wait_ready_reports_invalid_configuration(app_ctx) -> None:
+    conditions = [
+        {"type": "Ready", "status": "True"},
+        {"type": "ConfigurationValid", "status": "False", "reason": "SecretNotFound"},
+    ]
+    status = json.dumps({"status": {"conditions": conditions}})
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("kubectl get automationorchestrator", status)
+        .ok("kubectl get pods", "ao 1/1 Running\n" * 4)
+        .ok("kubectl get route", "ao.example")
+    )
+    with pytest.raises(AddonError) as error:
+        instance.wait_ready(app_ctx, timeout=0)
+    assert "ConfigurationValid=False (SecretNotFound)" in (error.value.hint or "")
+
+
 def test_wait_ready_times_out_with_the_degraded_reason(app_ctx) -> None:
     status = '{"status":{"conditions":[{"type":"Degraded","status":"True","reason":"DbDown"}]}}'
     app_ctx.runner = (
@@ -517,3 +534,15 @@ def test_an_unreadable_caller_is_not_treated_as_configured(app_ctx) -> None:
     wiring.network_access(app_ctx, routes, "aap-operator", sleep=lambda _s: None)
     assert app_ctx.runner.called("kubectl patch deployment automation-orchestrator-backend")
     assert "allow-list on automation-orchestrator-worker" in app_ctx.console.stderr
+
+
+@pytest.mark.parametrize("host", ["ao.example", ""])
+def test_ao_route_is_selected_by_name(app_ctx, host) -> None:
+    app_ctx.runner = (
+        FakeRunner()
+        .ok("kubectl get route automation-orchestrator -n automation-orchestrator", host)
+        .ok("kubectl get routes", "other.example")
+        .ok("kubectl get route -n", "other.example")
+    )
+    assert instance.route_host(app_ctx) == host
+    assert app_ctx.runner.called("kubectl get route automation-orchestrator")

@@ -22,6 +22,7 @@ The [project home page](../README.md) is the short start. These pages are the re
 - [Subscription](guides/subscription.md) - Get a manifest and apply it, or sign in through AAP.
 - [Daily use](guides/daily-use.md) - Start, stop, pause, and check the cluster.
 - [Add-ons](guides/addons.md) - Python CLI add-ons, plus extras that still use the older command.
+- [Galaxy authentication](collection-authentication.md) - Store and refresh the token used by Product Demos.
 - [Monitoring](monitoring.md) - Optional AAP-focused Prometheus and Grafana dashboards.
 - [OPA Policy as Code](../addons/opa/README.md) - Install Open Policy Agent and configure AAP policy job templates.
 - [The older command](guides/older-command.md) - Keep using the bash command for work that has not moved over.

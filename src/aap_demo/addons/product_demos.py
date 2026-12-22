@@ -34,13 +34,18 @@ def _enable_ao(ctx: AppContext, fleet_host: str) -> None:
         provider = llm.configured_provider(ctx)
         if not provider:
             env["AO_LLM_PROVIDER"] = "none"
-        child = replace(ctx, console=Console(quiet=True), output="basic", env=env)
+        child = replace(ctx, console=Console(quiet=True), output="basic", env=env, force=False)
         get("ao").enable(child, args)
         return
     except Exception as exc:
         # AO credential errors can contain the API response in their message or hint.
         error = UsageError if isinstance(exc, UsageError) else AddonError
-    hint = "Check the AO configuration and run aap-demo enable product-demos again."
+    hint = (
+        "Check the AO configuration and LLM provider settings."
+        if error is UsageError
+        else "Check AO with kubectl get automationorchestrator,pods -n automation-orchestrator."
+    )
+    hint += " Run aap-demo enable ao for details, then retry aap-demo enable product-demos."
     if provider == "ollama":
         hint += " If Ollama has several models, set OLLAMA_MODEL=<model> before retrying."
     raise error(
@@ -87,6 +92,8 @@ class ProductDemosAddon:
             try:
                 install_domain(ctx, client, DOMAINS[category])
             except AddonError:
+                if ctx.console.task_states():
+                    ctx.console.fail_step(f"Installation failed for {category} demos")
                 failed.append(category)
 
         enabled = enabled_names(ctx)
@@ -95,8 +102,11 @@ class ProductDemosAddon:
             if name not in enabled:
                 enabled.append(name)
         set_enabled_names(ctx, enabled, save=True)
+        ctx.console.addon_step("Connect Product Demos credentials")
         wire_credentials(ctx, client)
         if failed:
+            if ctx.console.task_states():
+                ctx.console.checkpoint("Product Demos credentials connected")
             raise AddonError(
                 f"{self.name} installed with failed demo domains ({', '.join(failed)})",
                 hint=f"Run aap-demo enable {self.name} again to retry them.",
@@ -104,6 +114,7 @@ class ProductDemosAddon:
 
         if fleet_host:
             try:
+                ctx.console.addon_step("Configure Automation Orchestrator")
                 _enable_ao(ctx, fleet_host)
             except (AddonError, UsageError):
                 if not was_enabled:

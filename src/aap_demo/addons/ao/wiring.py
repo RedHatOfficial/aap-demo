@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 from aap_demo.addons.ao import llm as llm_mod
 from aap_demo.addons.ao.admin import SECRET as ADMIN_SECRET
 from aap_demo.addons.ao.api import AoClient, Http, Response, aap_token, error_text, quote
-from aap_demo.addons.ao.instance import CALLERS, pr_testing_hosts
+from aap_demo.addons.ao.instance import CALLERS, pr_testing_hosts, route_host
 from aap_demo.addons.ao.postgres import NAMESPACE
 from aap_demo.addons.common.kube import as_dict
 from aap_demo.cluster import ingress_ca
@@ -79,7 +79,7 @@ class Routes:
         mcp = next((h for h in listed.splitlines() if "mcp" in h), "")
         return cls(
             aap=aap,
-            ao=kubectl.jsonpath(ctx.runner, "route", "-n", NAMESPACE, path="{.items[0].spec.host}"),
+            ao=route_host(ctx),
             mcp=mcp,
             llm=llm_host(ctx),
             extra_hosts=pr_testing_hosts(ctx),

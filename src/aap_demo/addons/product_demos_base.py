@@ -597,6 +597,7 @@ def monitor_job(
 
 def ensure_base(ctx: AppContext) -> ProductDemosClient:
     """Reconcile the Default org bootstrap resources and run the base install."""
+    ctx.console.addon_step("Check Product Demos prerequisites")
     job_wait = _job_wait_settings(ctx)
     client = client_for_context(ctx)
     org = _wait_for_default_org(ctx, client)
@@ -613,9 +614,11 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
     playbook = ctx.env.get("APD_INSTALL_PLAYBOOK") or "install-apd-aap-demo.yml"
     overlays = _playbook_overlays(playbook)
 
+    ctx.console.addon_step("Prepare Product Demos credentials")
     hostname = _job_hostname(ctx, client, namespace)
     credential = _installer_credential(ctx, client, org, hostname)
     project = _bootstrap_project(ctx, client, org, project_name, repo, branch)
+    ctx.console.addon_step("Synchronize the bootstrap project")
     _sync_project(ctx, client, project, attempts, delay)
     pod = _controller_pod(ctx, namespace)
     _apply_overlays(ctx, namespace, pod, project, overlays)
@@ -671,6 +674,7 @@ def ensure_base(ctx: AppContext) -> ProductDemosClient:
     _cleanup(ctx, client, path, matches, keep=template)
     client.attach_credential(template, credential)
     _apply_overlays(ctx, namespace, pod, project, overlays)
+    ctx.console.addon_step("Install the Product Demos base")
     launch = client.call("controller", "POST", f"{path}{template}/launch/", {"extra_vars": extra})
     job = _id(as_dict(launch.body))
     try:
@@ -695,6 +699,7 @@ class ProductDemosBaseAddon:
         if self.name not in enabled:
             enabled.append(self.name)
         set_enabled_names(ctx, enabled, save=True)
+        ctx.console.addon_step("Connect Product Demos credentials")
         wire_credentials(ctx, client)
         completion(ctx, self.name, "Product Demos base enabled", enabled=True)
         ctx.console.note(
