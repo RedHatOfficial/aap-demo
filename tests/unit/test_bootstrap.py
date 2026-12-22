@@ -343,6 +343,60 @@ def test_missing_pull_secret_stops_create_before_crc_changes(
     assert not any(c[:2] in (["crc", "setup"], ["crc", "config"]) for c in runner.commands)
 
 
+@pytest.mark.parametrize("ready", [False, True])
+def test_create_waits_for_api_before_configuring_cluster(app_ctx, tmp_path, ready):
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    probes = 0
+
+    def ssh(argv):
+        nonlocal probes
+        if "cluster-info" in " ".join(argv):
+            probes += 1
+            if not ready or probes < bootstrap.API_ATTEMPTS:
+                return CompletedCommand(tuple(argv), 1, stderr="connection refused")
+        return _ssh(argv)
+
+    runner._rules.insert(0, (("ssh",), ssh))
+
+    def create():
+        bootstrap.create(app_ctx, sleep=lambda _: None, host=(8, 32768), which=lambda n: n)
+
+    if ready:
+        create()
+    else:
+        with pytest.raises(AapDemoError, match="MicroShift API not ready") as exc:
+            create()
+        assert "connection refused" in exc.value.hint
+        assert "journalctl" in exc.value.hint
+        assert "aap-demo stop" in exc.value.hint
+    assert probes == bootstrap.API_ATTEMPTS
+    assert app_ctx.paths.kubeconfig.exists() is ready
+    for operation in ("get deployment metrics-server", "get sc nfs-local-rwx", "get configmap"):
+        assert runner.called("kubectl " + operation) is ready
+
+
+def test_api_wait_limits_slow_probes_to_remaining_budget(app_ctx, tmp_path, monkeypatch):
+    elapsed = [0.0]
+
+    def advance(seconds):
+        elapsed[0] += seconds
+
+    def ssh(argv):
+        if "cluster-info" in " ".join(argv):
+            advance(app_ctx.runner.calls[-1].timeout)
+            raise AapDemoError("command timed out")
+        return _ssh(argv)
+
+    monkeypatch.setattr(bootstrap.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(bootstrap, "API_WAIT_SECONDS", 22)
+    app_ctx.runner = FakeRunner().register("ssh", ssh)
+    with pytest.raises(AapDemoError, match="MicroShift API not ready") as exc:
+        bootstrap._configure_nipio(app_ctx, tmp_path / "key", sleep=advance)
+    assert "timed out" in exc.value.hint
+    assert [c.timeout for c in app_ctx.runner.calls[2:]] == [15, 2]
+    assert elapsed[0] == 22
+
+
 def test_create_uses_a_state_pull_secret_without_config(app_ctx, tmp_path) -> None:
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
     app_ctx.config.set("deploy.pull_secret_path", "")
