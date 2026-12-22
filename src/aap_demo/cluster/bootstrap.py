@@ -39,6 +39,8 @@ SSH_ATTEMPTS = 60
 SSH_PAUSE_SECONDS = 3.0
 API_ATTEMPTS = 60
 API_PAUSE_SECONDS = 5.0
+API_WAIT_SECONDS = 300.0
+API_PROBE_SECONDS = 15.0
 # After the nip.io restart the node can stay not-ready for ~10 minutes on a
 # fresh VM, while the API already answers.
 NODE_READY_ATTEMPTS = 90
@@ -350,15 +352,42 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
         )
     ctx.console.step("Waiting for the MicroShift API")
     remote = "kubectl --kubeconfig /var/lib/microshift/resources/kubeadmin/kubeconfig cluster-info"
+    deadline = time.monotonic() + API_WAIT_SECONDS
+    last_error = ""
     for _attempt in range(API_ATTEMPTS):
-        result = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", remote, sudo=True)
-        if result.ok:
-            ctx.console.checkpoint("MicroShift API is ready")
-            return
-        sleep(API_PAUSE_SECONDS)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result = ssh_mod.exec_remote(
+                ctx.runner,
+                key,
+                "bash",
+                "-c",
+                remote,
+                sudo=True,
+                timeout=min(API_PROBE_SECONDS, remaining),
+            )
+        except AapDemoError as exc:
+            if not exc.message.startswith("command timed out"):
+                raise
+            last_error = "The SSH API probe timed out."
+        else:
+            if result.ok:
+                ctx.console.checkpoint("MicroShift API is ready")
+                return
+            detail = result.stderr.strip() or result.stdout.strip()
+            if detail:
+                last_error = detail.splitlines()[-1]
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            sleep(min(API_PAUSE_SECONDS, remaining))
     raise AapDemoError(
         "MicroShift API not ready after 5 minutes",
-        hint="Use `aap-demo ssh`, then run `sudo journalctl -u microshift -b`.",
+        hint=(f"Last probe: {last_error}\n" if last_error else "")
+        + "Use `aap-demo ssh`, then run `sudo journalctl -u microshift -b`. "
+        "After correcting the problem, run `aap-demo stop` and then `aap-demo create` "
+        "to finish setup on the existing VM.",
     )
 
 
