@@ -174,7 +174,9 @@ def _prerequisite_checks(
 
 def _install_missing_tools(ctx: AppContext, checks: List[Dict[str, Any]]) -> List[Any]:
     """Run the opt-in installer for each missing blocking prerequisite (#514)."""
-    installers = {
+    # Each installer accepts a context. The annotation keeps their optional
+    # keyword arguments from obscuring that shared signature in mypy.
+    installers: Dict[str, Callable[[AppContext], List[toolchain.InstallOutcome]]] = {
         "kubectl or oc": toolchain.install_clients,
         "crc": toolchain.install_crc,
     }
