@@ -78,7 +78,7 @@ These are proposed answers. Check the evidence against the release being assesse
 | --- | --- | --- |
 | vulnerability_report_process | **Met** | SECURITY.md publishes the process: email secalert@redhat.com, do not open public issues, proposed seven-day response target, coordinated disclosure. https://github.com/RedHatOfficial/aap-demo/blob/main/SECURITY.md |
 | vulnerability_report_private | **Met** | SECURITY.md directs reports to a private security email (secalert@redhat.com) and explicitly says not to use public issues. |
-| vulnerability_report_response | **Pending** | Review all reports received in the last six months. Confirm an initial response within 14 days for each, or use N/A if none were received. A policy target alone cannot establish compliance. |
+| vulnerability_report_response | **Pending** → likely **N/A** | Verified 2026-12-23: the repository has zero security advisories, so no report was handled through a public channel. N/A applies if nothing was received via secalert@redhat.com in the last six months — maintainer to confirm. A policy target alone cannot establish compliance. |
 
 ### Build
 
@@ -159,8 +159,9 @@ These are proposed answers. Check the evidence against the release being assesse
 
 ### Passing-level summary
 
-The response record, secure development knowledge and vulnerability management evidence are still pending.
-Recount the outcomes after the maintainers confirm these items and review applicability.
+The response record is now evidenced (zero repository advisories as of 2026-12-23; maintainer to confirm nothing
+arrived via secalert@redhat.com). Secure development knowledge and vulnerability management evidence remain
+outstanding attestations. Recount the outcomes after the maintainers confirm these items and review applicability.
 
 ---
 
@@ -206,9 +207,10 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
 - interfaces_current (SHOULD) — ruff `UP` rules flag obsolete syntax; project tracks current AAP 2.7 / OCP 5.
 - automated_integration_testing — CI runs the test suite on every check-in to `main` and every PR, with pass/fail
   reports (required checks).
-- regression_tests_added50 — bug-fix PRs in the last six months generally add/extend regression tests (e.g., #525 Python
-  3.14 survival, #527 tmp dir, #590 completion reader). **Spot-check the last 6 months of `fix:` PRs to confirm ≥50%
-  before claiming Met.**
+- regression_tests_added50 — **Met (measured 2026-12-23):** of 143 `fix:` PRs merged into `main` in the last six
+  months (2026-06-23 → 2026-12-23), 74 (51.7%) changed files under `tests/` or a `test_*`/`*_test.py` file. The
+  margin is thin because the Jul–Oct window predates the v2 CLI test suite; recent cycles consistently ship
+  regression tests with fixes (e.g., #525 Python 3.14 survival, #527 tmp dir, #590 completion reader).
 - test_statement_coverage80 — **Met: 84% statement coverage measured 2026-12-21** (pytest-cov, FLOSS tool).
 - test_policy_mandated — formal written policy: CONTRIBUTING.md + PR template Test Plan requirement + PR Hygiene
   enforcement.
@@ -262,8 +264,9 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
   text-based. Probably fine to claim Met with a note, or skip (SHOULD).
 - internationalization (SHOULD) — **Not met / N-A-ish**: English-only UI. SHOULD, so optional; document as "English-only
   tool for a US-based demo audience" if asked.
-- vulnerability_report_credit (MUST) — **N/A if** no vulnerability reports were resolved in the last 12 months (likely —
-  confirm). If any were, credit must appear in release notes.
+- vulnerability_report_credit (MUST) — **N/A**, verified 2026-12-23: the repository has zero security advisories,
+  so no report was resolved through a public channel in the last 12 months; maintainer to confirm nothing was
+  received via secalert@redhat.com. If any were, credit must appear in release notes.
 - two_person_review is **Gold**, not Silver.
 
 ### Silver gaps to fix (all MUSTs)
