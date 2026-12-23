@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -275,18 +276,50 @@ class WorkflowSecurityTests(unittest.TestCase):
         self.assertIn("full 40-character source_ref", resolve_step["run"])
 
     def test_credential_bearing_actions_are_pinned(self):
-        expected = {
-            "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-            "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+        # Dependabot bumps change the pinned SHAs (see #461), so assert the
+        # pin shape - a full 40-character commit SHA plus a "# vX.Y.Z"
+        # comment - instead of comparing against one hardcoded SHA per action.
+        credential_bearing = {
+            "actions/checkout",
+            "actions/upload-artifact",
+            "actions/download-artifact",
         }
-        for job in WORKFLOW["jobs"].values():
-            for step in job["steps"]:
-                if "uses" not in step:
-                    continue
-                action, _, ref = step["uses"].partition("@")
-                if action in expected:
-                    self.assertEqual(ref, expected[action])
+        uses_line = re.compile(
+            r"^\s*(?:-\s+)?uses:\s*(?P<action>[\w.-]+/[\w.-]+)@(?P<ref>\S+)"
+            r"(?:\s+(?P<comment>.*))?\s*$"
+        )
+        pinned_sha = re.compile(r"[0-9a-f]{40}")
+        version_comment = re.compile(r"#\s*v\d+\.\d+\.\d+")
+        raw = (ROOT / ".github/workflows/apme-eap-image.yaml").read_text()
+        scanned = 0
+        for line in raw.splitlines():
+            match = uses_line.match(line)
+            if match is None or match["action"] not in credential_bearing:
+                continue
+            scanned += 1
+            comment = (match["comment"] or "").strip()
+            self.assertIsNotNone(
+                pinned_sha.fullmatch(match["ref"]),
+                f"{match['action']} must be pinned to a 40-character commit "
+                f"SHA, got {match['ref']!r}",
+            )
+            self.assertIsNotNone(
+                version_comment.fullmatch(comment),
+                f"{match['action']} pin needs a '# vX.Y.Z' version comment, "
+                f"got {comment!r}",
+            )
+        parsed = sum(
+            1
+            for job in WORKFLOW["jobs"].values()
+            for step in job["steps"]
+            if step.get("uses", "").partition("@")[0] in credential_bearing
+        )
+        self.assertEqual(
+            scanned,
+            parsed,
+            "the raw-text scan and the parsed workflow disagree on the number "
+            "of credential-bearing actions; teach the scanner the new form",
+        )
 
 
 if __name__ == "__main__":
