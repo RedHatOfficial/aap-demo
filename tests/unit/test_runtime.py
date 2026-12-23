@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -136,6 +139,9 @@ def _starting(app_ctx, monkeypatch, status: str) -> FakeRunner:
     app_ctx.env = {
         "AAP_DEMO_CRC_STABILITY_ATTEMPTS": "3",
         "AAP_DEMO_CRC_STABILITY_SLEEP": "0",
+        # Keep the stale-socket preflight (issue #398) away from the real
+        # ~/.crc of whatever machine runs the tests.
+        "HOME": tempfile.mkdtemp(),
     }
     monkeypatch.setattr(runtime.ssh_mod, "detect_ssh_key", lambda _: Path("/tmp/fake-crc-key"))
     runner = FakeRunner().ok("crc start")
@@ -311,3 +317,154 @@ def test_start_checks_stability_before_mutating_dns(app_ctx, monkeypatch):
         runtime.start(app_ctx, sleep=lambda _: None)
     assert events == ["health"]
     assert "CRC cluster started" not in app_ctx.console.stdout
+
+
+# --- issue #398: a stale docker.sock blocks the next crc start -----------------
+
+
+def _plant_docker_socket(tmp_path: Path, monkeypatch) -> Path:
+    """Bind a real Unix socket where an interrupted ``crc start`` leaves one.
+
+    The bind goes through a relative path after a chdir: an AF_UNIX address is
+    capped near 100 bytes and pytest's tmp_path plus this layout can exceed
+    that, while ``is_socket()`` still resolves the long absolute path fine.
+    Closing a bound socket does not unlink the file, which is exactly what a
+    CRC process that died while holding it leaves behind.
+    """
+    machines = tmp_path / ".crc" / "machines" / "crc"
+    machines.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(".crc/machines/crc/docker.sock")
+    sock.close()
+    return machines / "docker.sock"
+
+
+def _no_owner_runner() -> FakeRunner:
+    """A stopped VM with lsof and ps both registered.
+
+    The verdict then never depends on which host probes exist: FakeRunner
+    fails on any unregistered call, and detection uses whichever probe the
+    host provides, so both are always answerable.
+    """
+    return (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .fail("lsof", returncode=1)
+        .ok("ps", stdout="/usr/libexec/login\n/Applications/Safari.app/Contents/MacOS/Safari\n")
+    )
+
+
+def _start_failing_on_bind_error(app_ctx, monkeypatch, tmp_path: Path, second_status: str):
+    """Wire a home whose socket appears only when ``crc start`` already failed."""
+    monkeypatch.setattr(runtime.preflight, "setup_kubeconfig", lambda ctx: None)
+    monkeypatch.chdir(tmp_path)  # the bind inside failing_start uses a short relative path
+    socket_dir = tmp_path / ".crc" / "machines" / "crc"
+
+    def status(argv):
+        # The preflight detection short-circuits on the missing socket before
+        # ever calling ``crc status``, so the recheck after the failed start
+        # is the only status call -- it must see ``second_status`` directly.
+        return CompletedCommand(
+            argv=argv,
+            returncode=0,
+            stdout=json.dumps({"crcStatus": second_status, "openshiftStatus": "Running"}),
+        )
+
+    def failing_start(argv):
+        socket_dir.mkdir(parents=True, exist_ok=True)
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(".crc/machines/crc/docker.sock")
+        sock.close()
+        return CompletedCommand(
+            argv=argv,
+            returncode=3,
+            stderr=f"listen unix {socket_dir}/docker.sock: bind: address already in use",
+        )
+
+    runner = FakeRunner()
+    runner.register("crc status", status)
+    runner.register("crc start", failing_start)
+    app_ctx.runner = runner
+    app_ctx.env = {"HOME": str(tmp_path)}
+    return runner
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_start_is_blocked_by_a_stale_docker_socket(app_ctx, tmp_path, monkeypatch) -> None:
+    socket_path = _plant_docker_socket(tmp_path, monkeypatch)
+    app_ctx.env = {"HOME": str(tmp_path)}
+    runner = _no_owner_runner()
+    app_ctx.runner = runner
+
+    with pytest.raises(AapDemoError) as excinfo:
+        runtime.start(app_ctx, sleep=lambda _s: None)
+
+    assert "stale docker.sock" in excinfo.value.message
+    hint = excinfo.value.hint or ""
+    assert f"rm {socket_path}" in hint
+    assert "aap-demo start" in hint
+    assert "crc cleanup" in hint  # the symptom is not a data-loss condition
+    assert not runner.called("crc start")
+    assert "CRC cluster started" not in app_ctx.console.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_start_reports_the_stale_socket_when_crc_start_hits_a_bind_error(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    # The socket appears only after crc start failed on it, so the preflight
+    # could not have caught it: the failure path must still explain.
+    runner = _start_failing_on_bind_error(app_ctx, monkeypatch, tmp_path, "Stopped")
+    # Answer whichever probe the host provides, so the verdict is the same
+    # everywhere: FakeRunner fails on anything unregistered.
+    runner.fail("lsof", returncode=1)
+    runner.ok("ps", stdout="/usr/libexec/login\n")
+
+    with pytest.raises(AapDemoError) as excinfo:
+        runtime.start(app_ctx, sleep=lambda _s: None)
+
+    assert "exit 3" in excinfo.value.message
+    hint = excinfo.value.hint or ""
+    assert f"rm {tmp_path / '.crc' / 'machines' / 'crc' / 'docker.sock'}" in hint
+    assert "crc cleanup" in hint
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_bind_error_with_a_competing_start_keeps_the_generic_hint(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    # A socket a live crc start or vfkit process owns is not stale: the error
+    # is real, but the remediation must not suggest removing anything.
+    runner = _start_failing_on_bind_error(app_ctx, monkeypatch, tmp_path, "Starting")
+    runner.ok(
+        "lsof",
+        stdout=(
+            "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+            f"vfkit 4321 user 7u unix 0x1 0t0 {tmp_path}/.crc/machines/crc/docker.sock"
+        ),
+    )
+    runner.ok("ps", stdout="/usr/local/bin/crc start --pull-secret-file /tmp/pull.json\n")
+
+    with pytest.raises(AapDemoError) as excinfo:
+        runtime.start(app_ctx, sleep=lambda _s: None)
+
+    hint = excinfo.value.hint or ""
+    assert "Check: crc status" in hint
+    assert "rm " not in hint
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_start_proceeds_when_a_running_vm_has_its_socket(app_ctx, tmp_path, monkeypatch) -> None:
+    # The socket exists and is live because the VM is up: detection must be
+    # silent and no host probe may run at all.
+    _plant_docker_socket(tmp_path, monkeypatch)
+    runner = _starting(app_ctx, monkeypatch, "Running")
+    app_ctx.env["HOME"] = str(tmp_path)
+
+    runtime.start(app_ctx, sleep=lambda _s: None)
+
+    assert runner.called("crc start")
+    assert not runner.called("lsof")
+    assert not runner.called("ps")
+    assert "CRC cluster started" in app_ctx.console.stdout

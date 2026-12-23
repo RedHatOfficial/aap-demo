@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import socket
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -301,3 +305,208 @@ def test_node_readiness_loss_resets_stability_window(tmp_path) -> None:
         runner, kubeconfig=tmp_path / "config", samples=3, attempts=5, sleep=sleeps.append
     )
     assert len(sleeps) == 4
+
+
+# --- issue #398: stale docker.sock detection -----------------------------------
+
+
+def _plant_docker_socket(tmp_path: Path, monkeypatch) -> Path:
+    """Bind a real Unix socket where an interrupted ``crc start`` leaves one.
+
+    The bind goes through a relative path after a chdir: an AF_UNIX address is
+    capped near 100 bytes and pytest's tmp_path plus this layout can exceed
+    that, while ``is_socket()`` still resolves the long absolute path fine.
+    Closing a bound socket does not unlink the file, which is exactly what a
+    CRC process that died while holding it leaves behind.
+    """
+    machines = tmp_path / ".crc" / "machines" / "crc"
+    machines.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(".crc/machines/crc/docker.sock")
+    sock.close()
+    return machines / "docker.sock"
+
+
+def _no_owner_runner() -> FakeRunner:
+    """A stopped VM with lsof and ps both registered, so the verdict never
+    depends on which host probes exist: FakeRunner fails on any unregistered
+    call, and detection uses whichever probe the host provides."""
+    return (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .fail("lsof", returncode=1)
+        .ok("ps", stdout="/usr/libexec/login\n/Applications/Safari.app/Contents/MacOS/Safari\n")
+    )
+
+
+def _without_lsof(monkeypatch) -> None:
+    """Pretend lsof is not installed, so the process listing decides."""
+    real_which = shutil.which
+    monkeypatch.setattr(
+        infra_crc.shutil, "which", lambda name: None if name == "lsof" else real_which(name)
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_stale_socket_is_reported_with_its_evidence(tmp_path, monkeypatch) -> None:
+    socket_path = _plant_docker_socket(tmp_path, monkeypatch)
+
+    evidence = infra_crc.stale_docker_socket(_no_owner_runner(), tmp_path)
+
+    assert evidence is not None
+    assert evidence["path"] == str(socket_path)
+    assert evidence["state"] == infra_crc.STATE_STOPPED
+    assert "process" in evidence["detail"]  # lsof or ps wording, host-dependent
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_stale_socket_is_found_without_lsof(tmp_path, monkeypatch) -> None:
+    _plant_docker_socket(tmp_path, monkeypatch)
+    _without_lsof(monkeypatch)
+    runner = _no_owner_runner()
+
+    evidence = infra_crc.stale_docker_socket(runner, tmp_path)
+
+    assert evidence is not None
+    assert evidence["detail"] == "no crc start/stop or vfkit process is running"
+    assert runner.called("ps")
+    assert not runner.called("lsof")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_running_crc_start_is_not_flagged(tmp_path, monkeypatch) -> None:
+    # The issue's own case: a competing start owns the socket and must never
+    # be told to remove it.
+    _plant_docker_socket(tmp_path, monkeypatch)
+    _without_lsof(monkeypatch)
+    runner = (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .ok("ps", stdout="/usr/local/bin/crc start --pull-secret-file /tmp/pull.json\n")
+    )
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_running_vfkit_is_not_flagged(tmp_path, monkeypatch) -> None:
+    _plant_docker_socket(tmp_path, monkeypatch)
+    _without_lsof(monkeypatch)
+    runner = (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .ok("ps", stdout="/opt/crc/bin/vfkit --name crc --cpus 4\n")
+    )
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_crc_daemon_alone_does_not_mask_a_stale_socket(tmp_path, monkeypatch) -> None:
+    # The daemon carries the VM network but never binds docker.sock: its
+    # presence must not turn a stale socket into a false negative.
+    _plant_docker_socket(tmp_path, monkeypatch)
+    _without_lsof(monkeypatch)
+    runner = (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .ok("ps", stdout="/usr/local/bin/crc daemon --log-level debug\n")
+    )
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_running_vm_is_never_flagged(tmp_path, monkeypatch) -> None:
+    _plant_docker_socket(tmp_path, monkeypatch)
+    runner = FakeRunner().ok("crc status", stdout=json.dumps({"crcStatus": "Running"}))
+
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+    # No host probe runs once the VM state is known.
+    assert not runner.called("lsof")
+    assert not runner.called("ps")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_an_lsof_opener_is_not_flagged(tmp_path, monkeypatch) -> None:
+    socket_path = _plant_docker_socket(tmp_path, monkeypatch)
+    runner = (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .ok(
+            "lsof",
+            stdout=(
+                "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+                f"vfkit 4321 user 7u unix 0x1 0t0 {socket_path}"
+            ),
+        )
+    )
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_lsof_listing_every_socket_still_finds_the_stale_one(tmp_path, monkeypatch) -> None:
+    # macOS lsof -U ignores a path filter and prints every unix socket on the
+    # host (found during live #398 testing). None of those lines is the
+    # machine socket, so the socket is still stale; a near-miss path that
+    # merely shares a prefix must not count as an opener either.
+    socket_path = _plant_docker_socket(tmp_path, monkeypatch)
+    runner = (
+        FakeRunner()
+        .ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+        .ok(
+            "lsof",
+            stdout=(
+                "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+                "loginwindow 425 user 6u unix 0xd878 0t0 ->0x9cf6\n"
+                f"crc 26053 user 5u unix 0x3236 0t0 {tmp_path}/.crc/sockets/crc-http.sock\n"
+            ),
+        )
+    )
+    evidence = infra_crc.stale_docker_socket(runner, tmp_path)
+    assert evidence is not None
+    assert evidence["path"] == str(socket_path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_a_plain_file_is_not_a_socket(tmp_path) -> None:
+    machines = tmp_path / ".crc" / "machines" / "crc"
+    machines.mkdir(parents=True)
+    (machines / "docker.sock").write_text("left behind as a regular file")
+    runner = FakeRunner()
+
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+    assert runner.calls == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_an_unprobeable_host_is_never_claimed_stale(tmp_path, monkeypatch) -> None:
+    # Without lsof or ps the owner is unknown: suggesting 'rm' on a guess is
+    # exactly what the issue says not to do.
+    _plant_docker_socket(tmp_path, monkeypatch)
+    real_which = shutil.which
+    monkeypatch.setattr(
+        infra_crc.shutil,
+        "which",
+        lambda name: None if name in {"lsof", "ps"} else real_which(name),
+    )
+    runner = FakeRunner().ok("crc status", stdout=json.dumps({"crcStatus": "Stopped"}))
+
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+    assert not runner.called("lsof")
+    assert not runner.called("ps")
+
+
+@pytest.mark.parametrize(
+    ("line", "owner"),
+    [
+        ("/usr/local/bin/crc start --pull-secret-file /tmp/pull.json", True),
+        ("crc stop", True),
+        ('"C:\\Program Files\\Red Hat OpenShift Local\\crc.exe" start', True),
+        ("/opt/crc/bin/vfkit --name crc --cpus 4", True),
+        ("crc daemon --log-level debug", False),
+        ("crc status", False),
+        ("ssh -N -L 2222:127.0.0.1:22 core@127.0.0.1", False),
+        ("/usr/local/bin/mycrc start", False),
+    ],
+)
+def test_socket_owner_lines(line: str, owner: bool) -> None:
+    assert bool(infra_crc.socket_owner_lines(line)) is owner
