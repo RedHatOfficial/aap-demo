@@ -59,6 +59,14 @@ Include the bundle path if one is shown. On Linux, CRC can use `sudo` to run
 administrator helper when prompted. On Windows, use PowerShell to run the printed command.
 Once setup succeeds, run `aap-demo create` again.
 
+Before the cluster is created or started, `aap-demo` checks the host for the conflicts that
+make CRC fail in confusing ways. It looks at the ports CRC needs on 127.0.0.1 (2222, 80, and
+443), running Podman machines, and virtual machines that share a MAC address with the CRC VM.
+If another program holds one of those ports, `aap-demo` names the process and stops, printing
+the command that frees it; CRC has no setting to move these ports. A running Podman machine
+or a duplicate MAC address earns a warning with the exact stop command. In an interactive
+terminal, `aap-demo` offers to stop the conflicting process or machine for you.
+
 `create` builds the newest OpenShift version aap-demo supports. To build another one, such as
 OpenShift 5, see [Choose an OpenShift version](openshift-version.md).
 

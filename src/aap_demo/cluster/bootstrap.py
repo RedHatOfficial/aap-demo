@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo import data as packaged
-from aap_demo.cluster import coredns, preflight, pull_secret
+from aap_demo.cluster import coredns, host_conflicts, preflight, pull_secret
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core import config as config_mod
@@ -800,6 +800,9 @@ def _create(
     _ask_vm_size(ctx, host_info, which=which)
     vm_cpus, vm_memory, disk_gb, pv_gb = _resources(ctx)
     _require_host_fit(vm_cpus, vm_memory, host_info)
+    # #381: a holder on CRC's ports or a running Podman machine makes crc start
+    # fail late and confusingly. Settle it before any VM work begins.
+    host_conflicts.check(ctx)
 
     bundled, upgraded = infra_crc.ensure_managed_crc(ctx, which=which)
     if upgraded and state != infra_crc.STATE_NOT_CREATED:

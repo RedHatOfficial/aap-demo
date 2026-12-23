@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from aap_demo.cluster import aap as aap_mod
-from aap_demo.cluster import coredns, kubeconfig, preflight, pull_secret
+from aap_demo.cluster import coredns, host_conflicts, kubeconfig, preflight, pull_secret
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, env_number
@@ -82,6 +82,8 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
     preflight.require_local_kubeconfig(ctx)
     ctx.console.out("")
     ctx.console.step("aap-demo start - Starting CRC cluster...")
+    # #381: the same host checks create runs, before crc start tries to bind.
+    host_conflicts.check(ctx)
     secret = pull_secret.discover(ctx)
     args = ("--pull-secret-file", str(secret)) if secret is not None else ()
     started = infra_crc.start_vm(ctx, *args)
