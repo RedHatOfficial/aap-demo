@@ -603,7 +603,9 @@ def install_nfs(ctx: AppContext) -> None:
     ctx.console.checkpoint("nfs-local-rwx StorageClass created")
 
 
-def _ensure_stable(ctx: AppContext, secret: Path, *, sleep: Callable[[float], None]) -> None:
+def _ensure_stable(
+    ctx: AppContext, secret: Path, *, sleep: Callable[[float], None], bundle: Optional[Path] = None
+) -> None:
     attempts = int(ctx.env.get("AAP_DEMO_CRC_STABILITY_ATTEMPTS", infra_crc.STABILITY_ATTEMPTS))
     pause = float(ctx.env.get("AAP_DEMO_CRC_STABILITY_SLEEP", infra_crc.STABILITY_SLEEP_SECONDS))
     if infra_crc.wait_until_stable(
@@ -613,7 +615,8 @@ def _ensure_stable(ctx: AppContext, secret: Path, *, sleep: Callable[[float], No
     ctx.console.warn("CRC did not remain healthy after setup; restarting CRC once...")
     try:
         # Allow a slow VM restart while ensuring a stuck recovery eventually fails.
-        restarted = infra_crc.start_vm(ctx, "-p", str(secret), timeout=600)
+        extra = ["-b", str(bundle)] if bundle is not None else []
+        restarted = infra_crc.start_vm(ctx, "-p", str(secret), *extra, timeout=600)
     except AapDemoError as exc:
         raise AapDemoError(
             f"CRC recovery restart failed: {exc.message}",
@@ -803,17 +806,12 @@ def _create(
 
     bundled, upgraded = infra_crc.ensure_managed_crc(ctx, which=which)
     if upgraded and state != infra_crc.STATE_NOT_CREATED:
+        # The VM keeps its own MicroShift bundle (#534). The new CRC binary
+        # still needs `crc setup` below, and the start carries the VM's bundle.
         ctx.console.out(
-            "Deleting the existing cluster; its bundle cannot move to the new CRC release."
+            "CRC was upgraded. The existing cluster is kept and starts on its own"
+            " MicroShift bundle."
         )
-        deleted = ctx.runner.run(["crc", "delete", "-f"])
-        if not deleted.ok:
-            raise AapDemoError(
-                "CRC delete failed while upgrading CRC",
-                hint="Run 'aap-demo destroy --yes' and then 'aap-demo create'.",
-            )
-        state = infra_crc.STATE_NOT_CREATED
-        status = {}
     if not infra_crc.instance_from_status(status, home):
         # A new VM: what was recorded about the old cluster no longer holds (#387).
         _forget_old_cluster(ctx)
@@ -859,10 +857,16 @@ def _create(
 
     ctx.console.step("MicroShift")
     bundle_path: Optional[Path] = None
-    if target is not None and not target.builtin and state == infra_crc.STATE_NOT_CREATED:
-        bundle_path = bundle_fetch.ensure_bundle(ctx, target.version)
-    # CRC's own bundle: report what the installed CRC says it ships.
-    shown = target.version if target is not None and not target.builtin else bundled
+    if state == infra_crc.STATE_NOT_CREATED:
+        if target is not None and not target.builtin:
+            bundle_path = bundle_fetch.ensure_bundle(ctx, target.version)
+        # CRC's own bundle: report what the installed CRC says it ships.
+        shown = target.version if target is not None and not target.builtin else bundled
+    else:
+        # An existing VM keeps its own MicroShift version even when the
+        # installed CRC defaults to a newer bundle (#534, #166).
+        shown = infra_crc.machine_bundle_version(home) or bundled
+        bundle_path = infra_crc.start_bundle(ctx, home=home)
     if target is not None and not target.stable:
         ctx.console.warn(f"MicroShift {shown} is not a version aap-demo has tested")
     ctx.console.checkpoint(f"MicroShift: {shown}")
@@ -906,7 +910,9 @@ def _create(
                 "Use AO_LLM_PROVIDER=external instead."
             )
 
-    if state == infra_crc.STATE_NOT_CREATED:
+    if state == infra_crc.STATE_NOT_CREATED or upgraded:
+        # A new VM, or a CRC upgrade: the new binary needs setup even when the
+        # VM stays (#166).
         ctx.console.progress("Running CRC setup...")
         # Without -b, setup downloads the bundle this CRC ships even when create
         # starts another one. A local file is extracted, not downloaded.
@@ -1005,7 +1011,7 @@ def _create(
     ):
         ctx.console.checkpoint("inotify limits configured")
 
-    _ensure_stable(ctx, secret, sleep=sleep)
+    _ensure_stable(ctx, secret, sleep=sleep, bundle=bundle_path)
     from aap_demo.cluster import ingress_ca
 
     ingress_ca.trust_step(ctx)

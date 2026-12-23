@@ -164,6 +164,57 @@ def machine_bundle_version(home: Path) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def start_bundle(ctx: Any, *, home: Optional[Path] = None) -> Optional[Path]:
+    """The bundle to give ``crc start -b`` so an existing VM keeps its version.
+
+    CRC 2.65+ defaults to a newer MicroShift bundle and refuses to start an
+    older VM without ``-b``, telling the user to delete the cluster (#534).
+    The VM's own bundle name records its MicroShift version, so when the
+    installed CRC does not bundle that version, fetch the matching bundle
+    from the mirror (verified against Red Hat's signed checksums) and return
+    its path for the caller to pass to ``crc start``.
+
+    ``None`` means "let CRC's default apply": the machine directory holds no
+    readable VM, or the installed CRC already bundles the VM's minor version.
+    Raises :class:`AapDemoError` with non-destructive guidance when the VM's
+    version is known but no matching bundle can be fetched. This never
+    deletes a cluster; moving the VM to another version stays the user's
+    explicit ``destroy`` + ``create`` choice.
+    """
+    base = home if home is not None else user_home(ctx.env)
+    version = machine_bundle_version(base)
+    if version is None:
+        return None
+    result = ctx.runner.run(["crc", "version"])
+    if not result.ok:
+        return None
+    bundled = bundled_microshift_version(result.stdout)
+    vm = parse_version(version)
+    installed = parse_version(bundled or "")
+    if vm is not None and installed is not None and vm[:2] == installed[:2]:
+        return None
+    client = crc_client_version(result.stdout)
+    from aap_demo.infra import bundle_fetch  # local import keeps crc.py import-light
+
+    try:
+        return bundle_fetch.ensure_bundle(ctx, version)
+    except AapDemoError as exc:
+        where = f" (CRC {client})" if client else ""
+        raise AapDemoError(
+            f"The existing cluster runs MicroShift {version}, but the installed CRC"
+            f"{where} bundles MicroShift {bundled or 'an unreadable version'}",
+            hint=(
+                "No matching bundle could be fetched; nothing was deleted. Options:\n"
+                "  1. List the MicroShift versions that have a bundle for this host:"
+                " aap-demo ocp-version-list\n"
+                f"  2. Install a CRC release that bundles MicroShift {version}:"
+                f" {CRC_DOWNLOAD_URL}\n"
+                "  3. Move the cluster on purpose: aap-demo destroy, then aap-demo"
+                f" create --ocp-version {version.split('.')[0]}"
+            ),
+        ) from exc
+
+
 def has_instance(runner: Any, *, home: Optional[Path] = None) -> bool:
     """True when a CRC VM exists to delete.
 
@@ -331,14 +382,12 @@ def verify_version(ctx: Any) -> bool:
             "with the operator catalog."
         )
         ctx.console.err("")
-        ctx.console.err("To fix:")
-        ctx.console.err("  1. Delete the current cluster: aap-demo destroy")
+        ctx.console.err("To fix, least destructive first:")
+        ctx.console.err(f"  1. Override for this command: CRC_VERSION={shown_text} aap-demo deploy")
         ctx.console.err(
-            "  2. Download latest CRC: https://console.redhat.com/openshift/create/local"
+            f"  2. Install the latest CRC, which bundles a supported MicroShift: {CRC_DOWNLOAD_URL}"
         )
-        ctx.console.err("  3. Install and create new cluster: aap-demo create")
-        ctx.console.err("")
-        ctx.console.err(f"Or override the version check: CRC_VERSION={shown_text} aap-demo deploy")
+        ctx.console.err("  3. Or rebuild the cluster: aap-demo destroy, then aap-demo create")
         ctx.console.err("")
         return False
     return True

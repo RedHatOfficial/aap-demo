@@ -134,6 +134,8 @@ def _starting(app_ctx, monkeypatch, status: str) -> FakeRunner:
     monkeypatch.setattr(runtime.preflight, "setup_kubeconfig", lambda ctx: None)
     monkeypatch.setattr(runtime.coredns, "configure", lambda ctx, sleep: True)
     app_ctx.env = {
+        # Isolated so start_bundle never reads a real ~/.crc when deciding on -b (#534).
+        "HOME": str(Path(app_ctx.paths.cache_dir) / "no-vm-home"),
         "AAP_DEMO_CRC_STABILITY_ATTEMPTS": "3",
         "AAP_DEMO_CRC_STABILITY_SLEEP": "0",
     }
@@ -311,3 +313,44 @@ def test_start_checks_stability_before_mutating_dns(app_ctx, monkeypatch):
         runtime.start(app_ctx, sleep=lambda _: None)
     assert events == ["health"]
     assert "CRC cluster started" not in app_ctx.console.stdout
+
+
+def _vm_home(app_ctx) -> Path:
+    """A CRC machine directory under the isolated HOME that _starting set up."""
+    home = Path(app_ctx.env["HOME"])
+    machine = home / ".crc" / "machines" / "crc"
+    machine.mkdir(parents=True)
+    return home
+
+
+def test_start_passes_the_vms_own_bundle_when_crc_defaults_newer(app_ctx, monkeypatch) -> None:
+    runner = _starting(app_ctx, monkeypatch, "Running")
+    home = _vm_home(app_ctx)
+    (home / ".crc" / "machines" / "crc" / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": "crc_microshift_vfkit_4.22.13_arm64.crcbundle"}})
+    )
+    runner.ok("crc version", stdout="CRC version: 2.66.0+abc\nMicroShift version: 5.0.0\n")
+    bundle = home / "vm-bundle.crcbundle"
+    monkeypatch.setattr("aap_demo.infra.bundle_fetch.ensure_bundle", lambda _ctx, _v: bundle)
+
+    runtime.start(app_ctx, sleep=lambda _s: None)
+
+    assert runner.called(["crc", "start", "-b", str(bundle)])
+    assert "expected its own bundle version" in app_ctx.console.stdout
+
+
+def test_start_leaves_the_bundle_to_crc_when_the_minor_matches(app_ctx, monkeypatch) -> None:
+    runner = _starting(app_ctx, monkeypatch, "Running")
+    home = _vm_home(app_ctx)
+    (home / ".crc" / "machines" / "crc" / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": "crc_microshift_vfkit_4.22.9_arm64.crcbundle"}})
+    )
+    runner.ok("crc version", stdout="CRC version: 2.66.0+abc\nMicroShift version: 4.22.13\n")
+    monkeypatch.setattr(
+        "aap_demo.infra.bundle_fetch.ensure_bundle",
+        lambda *args, **kwargs: pytest.fail("a matching minor needs no fetch"),
+    )
+
+    runtime.start(app_ctx, sleep=lambda _s: None)
+
+    assert "crc start" in runner.commands
