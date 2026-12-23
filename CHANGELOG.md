@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The Fleet guide explains how to reach the practice machines: a root shell with `kubectl exec`, SSH from your
+  terminal through a port-forward using the key stored in the `aap-demo-fleet-ssh` secret, and the in-cluster
+  `<machine>.fleet.svc` addresses that AAP registers hosts at. The secret survives `fleet destroy` so the next
+  `enable fleet` reuses the key pair; the guide says how to rotate it. From #309.
 - AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
   merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
   With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
