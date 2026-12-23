@@ -105,6 +105,7 @@ We use a simplified ADR format based on [Michael Nygard's template](https://cogn
 | [057](057-portal-v2-operator-deployment.md) | Native V2 Automation Portal Operator Deployment | Proposed |
 | [058](058-amce-operator-based-deployment.md) | AMCE Operator-Based Deployment | Proposed |
 | [059](059-amce-rebrand.md) | AMCE Rebrand | Proposed |
+| [061](061-minimal-deploy-flag.md) | A --minimal Flag for the Smallest Deploy Footprint | Proposed |
 
 ## Creating a New ADR
 
