@@ -44,6 +44,24 @@ FIX_HINT = (
 )
 
 
+def list_processes(
+    runner: Any, system: Optional[str] = None, *, timeout: float = PROBE_TIMEOUT_SECONDS
+) -> Optional[str]:
+    """Command lines of every running process, or None when the host cannot be listed.
+
+    ``diagnose`` and the CRC installer share this, so one per-OS lister answers
+    "what is running" for both.
+    """
+    lister = list(PROCESS_LISTERS.get(system or platform.system(), DEFAULT_PROCESS_LISTER))
+    if shutil.which(lister[0]) is None:
+        return None
+    try:
+        result = runner.run(lister, timeout=timeout)
+    except Exception:  # noqa: BLE001 - a hung or failing lister must not hang the caller
+        return None
+    return result.stdout if result.ok else None
+
+
 @dataclass
 class HostProbe:
     """What the checks read from the host. Tests pass stand-ins."""
@@ -63,7 +81,6 @@ class HostProbe:
     @classmethod
     def live(cls, runner: Any, home: Path, *, system: Optional[str] = None) -> "HostProbe":
         system = system or platform.system()
-        lister = list(PROCESS_LISTERS.get(system, DEFAULT_PROCESS_LISTER))
 
         def version() -> str:
             try:
@@ -73,13 +90,7 @@ class HostProbe:
             return result.stdout if result.ok else ""
 
         def processes() -> Optional[str]:
-            if shutil.which(lister[0]) is None:
-                return None
-            try:
-                result = runner.run(lister, timeout=PROBE_TIMEOUT_SECONDS)
-            except Exception:  # noqa: BLE001 - a hung or failing lister must not hang diagnose
-                return None
-            return result.stdout if result.ok else None
+            return list_processes(runner, system)
 
         def daemons() -> Optional[List[str]]:
             listing = processes()
@@ -140,11 +151,26 @@ def _is_absolute(path: str) -> bool:
     return posixpath.isabs(path) or ntpath.isabs(path)
 
 
-def _same_file(a: str, b: str, system: str) -> bool:
+def same_file(a: str, b: str, system: str) -> bool:
     # Windows ignores case: which() can say crc.EXE where the process says crc.exe.
     if system == "Windows":
         return ntpath.normcase(a) == ntpath.normcase(b)
     return a == b
+
+
+def runs_other_binary(line: str, installed: str, system: str) -> bool:
+    """Whether a ``crc daemon`` process line runs a binary other than ``installed``.
+
+    The installer asks this of every daemon it finds, so install and diagnose
+    judge staleness with one rule. A bare program name (launched through PATH)
+    cannot be tied to a binary, so it is never stale; an absolute path is
+    resolved first because ``crc setup`` links the daemon through
+    ``~/.crc/bin/crc``.
+    """
+    program = split_command(line)[0]
+    if not _is_absolute(program):
+        return False
+    return not same_file(os.path.realpath(program), os.path.realpath(installed), system)
 
 
 def _port_open(host: str, port: int) -> bool:
@@ -207,7 +233,7 @@ def check(probe: HostProbe, rec: Any) -> HostFindings:
         # daemon. On Windows the daemon runs crc.exe from where it is installed.
         program = split_command(lines[0])[0]
         daemon_target, crc_target = probe.resolve(program), probe.resolve(crc)
-        if _is_absolute(program) and not _same_file(daemon_target, crc_target, probe.system):
+        if _is_absolute(program) and not same_file(daemon_target, crc_target, probe.system):
             failed = True
             rec.fail(
                 f"crc daemon runs {program} ({daemon_target}), "

@@ -17,11 +17,12 @@ import tarfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Mapping, Optional, cast
+from typing import IO, Any, Callable, Dict, List, Mapping, Optional, Tuple, cast
 
 from aap_demo.core import prompts
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.core.paths import user_home
+from aap_demo.diagnostics import crc_host
 from aap_demo.exec.download import curl_argv
 from aap_demo.exec.download import failed as download_failed
 from aap_demo.infra.crc import managed_crc_release
@@ -322,7 +323,7 @@ def _install_from_archive(ctx: Any, archive: Path, release: str, current: Option
         # macOS setup records the binary path and rejects a different one on restart.
         install_dir = home / ".local" / "bin"
     _prefer_bin_dir(ctx, install_dir)
-    _stop_stale_daemon(ctx)
+    _stop_stale_daemon(ctx, home / ".local" / "bin" / "crc")
     ctx.console.out(f"  CRC {release} installed to {install_dir}")
     return install_dir
 
@@ -395,6 +396,7 @@ def _install_windows_msi(ctx: Any, archive: Path, release: str, current: Optiona
             hint=f"Installer log: {log}",
         )
     _prefer_bin_dir(ctx, install_dir)
+    _stop_stale_daemon(ctx, install_dir / "crc.exe")
     ctx.console.out(f"  CRC {release} installed to {install_dir}")
     _require_sign_in(release, first_install=current is None or code == _MSI_REBOOT_REQUIRED)
     return install_dir
@@ -424,21 +426,55 @@ INSTALL_METHODS: Dict[str, InstallMethod] = {
 }
 
 
-def _stop_stale_daemon(ctx: Any) -> None:
-    """CRC 2.64's client rejects an older daemon. Stop one left from the previous binary."""
-    profile = ctx.env.get("USERPROFILE") if os.name == "nt" else None
-    home = str(profile or "").strip() or str(ctx.env.get("HOME") or "").strip()
-    if not home:
+#: How to stop a stale ``crc daemon``, per OS. Windows has no ``pkill``: the
+#: CIM query re-finds the daemon processes the way the shared lister does and
+#: stops them by id. Every other OS has ``pkill``.
+DEFAULT_STOPPER: Tuple[str, ...] = ("pkill", "-f", "crc daemon")
+STOPPERS: Dict[str, Tuple[str, ...]] = {
+    "Windows": (
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process -Filter \"Name='crc.exe'\" "
+        "| Where-Object { $cl = $_.CommandLine; if ($cl) { $tok = ''; "
+        "if ($cl.TrimStart().StartsWith('\"')) { $tok = (($cl -replace '^\\s*\"[^\"]+\"', '') "
+        "-split '\\s+')[0] } else { $tok = ($cl -split '\\s+')[1] }; "
+        "if ($tok -eq 'daemon') { Stop-Process -Id $_.ProcessId -Force "
+        "-ErrorAction SilentlyContinue } } }",
+    ),
+}
+#: A cold PowerShell CIM query can outrun diagnose's probe budget, and an
+#: install is already slow, so listing and stopping get a longer leash.
+STALE_DAEMON_TIMEOUT_SECONDS = 30.0
+
+
+def _stop_stale_daemon(ctx: Any, installed: Path) -> None:
+    """CRC 2.64's client rejects an older daemon. Stop one left from a previous binary.
+
+    The process listing is the one ``diagnose`` reads, so install and diagnose
+    answer "is a daemon running, and from which binary" with one rule instead
+    of probing socket files: only a daemon whose binary differs from
+    ``installed`` is stale. A host that cannot be listed, or a stop that
+    fails, never blocks the install.
+    """
+    system = ctx.env.get("AAP_DEMO_CRC_INSTALL_OS") or platform.system()
+    listing = crc_host.list_processes(ctx.runner, system, timeout=STALE_DAEMON_TIMEOUT_SECONDS)
+    if listing is None:
         return
-    root = Path(home) / ".crc"
-    sockets = (
-        root / "crc-http.sock",
-        root / "crc.sock",
-        root / "sockets" / "crc-http.sock",
-    )
-    if not any(path.exists() for path in sockets):
+    stale = [
+        line
+        for line in crc_host.daemon_lines(listing)
+        if crc_host.runs_other_binary(line, str(installed), system)
+    ]
+    if not stale:
         return
-    ctx.runner.run(["pkill", "-f", "crc daemon"])
+    try:
+        ctx.runner.run(
+            list(STOPPERS.get(system, DEFAULT_STOPPER)), timeout=STALE_DAEMON_TIMEOUT_SECONDS
+        )
+    except Exception:  # noqa: BLE001 - a failed stop must not fail the install
+        pass
 
 
 def remove_old_bundle_cache(home: Path, version: str) -> int:

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
+from aap_demo.diagnostics import crc_host
 from aap_demo.exec.download import CONNECT_TIMEOUT_SECONDS, SPEED_LIMIT_BYTES, SPEED_TIME_SECONDS
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 from aap_demo.infra import crc_install
@@ -68,6 +69,7 @@ def test_install_linux_tarball_verifies_the_checksum_and_prefers_the_binary(
         return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
 
     fake_runner.register("curl", curl)
+    fake_runner.ok("ps -axo command=")
     install_dir = crc_install.install_managed_release(app_ctx, current=None)
 
     assert (install_dir / "crc").read_bytes() == b"#!/bin/sh\n"
@@ -77,11 +79,14 @@ def test_install_linux_tarball_verifies_the_checksum_and_prefers_the_binary(
 
 
 def test_macos_setup_uses_the_same_crc_as_the_next_shell(
-    app_ctx, monkeypatch, tmp_path: Path
+    app_ctx, fake_runner: FakeRunner, monkeypatch, tmp_path: Path
 ) -> None:
     def extract(ctx, archive, dest):
         (dest / "crc").write_bytes(b"crc-bin")
 
+    # No OS override here: the lister follows the host, so both are registered.
+    fake_runner.ok("ps -axo command=")
+    fake_runner.ok("powershell -NoProfile -NonInteractive -Command")
     app_ctx.env["HOME"] = str(tmp_path)
     monkeypatch.setattr(crc_install, "_extract_macos_pkg", extract)
     archive = tmp_path / crc_install.archive_filename("Darwin", "arm64")
@@ -250,7 +255,14 @@ def test_windows_zip_is_stable_across_local_times(monkeypatch) -> None:
     assert _windows_zip() == _windows_zip()
 
 
-def _windows(app_ctx, fake_runner: FakeRunner, tmp_path: Path, *, msi_exit: int = 0) -> Path:
+def _windows(
+    app_ctx,
+    fake_runner: FakeRunner,
+    tmp_path: Path,
+    *,
+    msi_exit: int = 0,
+    daemon_listing: str = "",
+) -> Path:
     """A Windows host whose Program Files is under tmp_path. Returns CRC's install dir."""
     blob = _windows_zip()
     digest = hashlib.sha256(blob).hexdigest()
@@ -273,14 +285,19 @@ def _windows(app_ctx, fake_runner: FakeRunner, tmp_path: Path, *, msi_exit: int 
             dest.write_bytes(blob)
         return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
 
-    def msiexec(argv):
+    def powershell(argv):
+        script = argv[-1]
+        if "Stop-Process" in script:  # the stale-daemon stopper
+            return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
+        if "Win32_Process" in script:  # the process lister install and diagnose share
+            return CompletedCommand(argv=tuple(argv), returncode=0, stdout=daemon_listing)
         if msi_exit in (0, 3010):
             installed.mkdir(parents=True, exist_ok=True)
             (installed / "crc.exe").write_bytes(b"MZ")
         return CompletedCommand(argv=tuple(argv), returncode=msi_exit, stdout="")
 
     fake_runner.register("curl", curl)
-    fake_runner.register("powershell", msiexec)
+    fake_runner.register("powershell", powershell)
     return installed
 
 
@@ -309,7 +326,7 @@ def test_windows_yes_runs_the_msi_elevated_and_prefers_program_files(
 
     assert result == installed
     assert app_ctx.env["PATH"].split(os.pathsep)[0] == str(installed)
-    script = fake_runner.calls[-1].argv[-1]
+    script = next(c.argv[-1] for c in reversed(fake_runner.calls) if "-Verb RunAs" in c.argv[-1])
     assert "-Verb RunAs" in script and "msiexec.exe" in script
     assert "crc-windows-amd64.msi" in script and "/passive" in script
     assert any(p.read_bytes() == _MSI for p in tmp_path.rglob("crc-windows-amd64.msi"))
@@ -448,6 +465,7 @@ def test_linux_never_asks_because_it_needs_no_administrator(
         return CompletedCommand(argv=tuple(argv), returncode=0, stdout="")
 
     fake_runner.register("curl", curl)
+    fake_runner.ok("ps -axo command=")
     install_dir = crc_install.install_managed_release(app_ctx, current=None, ready=lambda: False)
     assert (install_dir / "crc").is_file()
 
@@ -458,3 +476,142 @@ def test_elevated_msiexec_quotes_paths_for_powershell() -> None:
     assert argv[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
     assert "o''brien" in script  # single quote doubled inside a PowerShell literal
     assert "catch { exit 1223 }" in script
+
+
+def _listable(monkeypatch) -> None:
+    """Pretend every process lister exists, so the OS under test drives the flow on any host."""
+    monkeypatch.setattr(crc_host.shutil, "which", lambda name: rf"C:\fake\{name}")
+
+
+def test_stop_stale_daemon_stops_a_daemon_from_another_binary_on_windows(
+    app_ctx, fake_runner: FakeRunner, monkeypatch
+) -> None:
+    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Windows"
+    _listable(monkeypatch)
+    installed = Path(r"C:\Program Files\Red Hat OpenShift Local\crc.exe")
+    stopper = tuple(crc_install.STOPPERS["Windows"])
+    fake_runner.register(stopper, CompletedCommand(argv=stopper, returncode=0))
+    fake_runner.ok(
+        "powershell -NoProfile -NonInteractive -Command",
+        f'"{installed}" daemon\n"C:\\Users\\old\\crc.exe" daemon\n',
+    )
+
+    crc_install._stop_stale_daemon(app_ctx, installed)
+
+    assert stopper in [c.argv for c in fake_runner.calls]
+
+
+def test_stop_stale_daemon_leaves_a_daemon_from_the_installed_binary_alone_on_windows(
+    app_ctx, fake_runner: FakeRunner, monkeypatch
+) -> None:
+    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Windows"
+    _listable(monkeypatch)
+    installed = Path(r"C:\Program Files\Red Hat OpenShift Local\crc.exe")
+    # normcase folds case and separators: this is the installed binary's own daemon.
+    fake_runner.ok(
+        "powershell -NoProfile -NonInteractive -Command",
+        '"c:\\program files\\red hat openshift local\\crc.exe" daemon\n',
+    )
+
+    crc_install._stop_stale_daemon(app_ctx, installed)
+
+    assert len(fake_runner.calls) == 1  # listed once; nothing stale to stop
+
+
+def test_stop_stale_daemon_stops_a_unix_daemon_from_another_binary(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Linux"
+    _listable(monkeypatch)
+    fake_runner.ok("ps -axo command=", "/usr/local/bin/crc daemon\n")
+    stopper = tuple(crc_install.DEFAULT_STOPPER)
+    fake_runner.register(stopper, CompletedCommand(argv=stopper, returncode=0))
+
+    crc_install._stop_stale_daemon(app_ctx, tmp_path / ".local" / "bin" / "crc")
+
+    assert stopper in [c.argv for c in fake_runner.calls]
+
+
+def test_stop_stale_daemon_ignores_start_and_version_processes(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Linux"
+    _listable(monkeypatch)
+    fake_runner.ok("ps -axo command=", "/usr/local/bin/crc start\n/usr/local/bin/crc version\n")
+
+    crc_install._stop_stale_daemon(app_ctx, tmp_path / ".local" / "bin" / "crc")
+
+    assert len(fake_runner.calls) == 1  # a running start is not a daemon
+
+
+def test_stop_stale_daemon_gives_up_when_the_host_cannot_be_listed(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Linux"
+    monkeypatch.setattr(crc_host.shutil, "which", lambda name: None)
+
+    crc_install._stop_stale_daemon(app_ctx, tmp_path / ".local" / "bin" / "crc")
+
+    assert fake_runner.calls == []
+
+
+def test_stop_stale_daemon_gives_up_when_the_listing_fails(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Linux"
+    _listable(monkeypatch)
+    fake_runner.fail("ps -axo command=")
+
+    crc_install._stop_stale_daemon(app_ctx, tmp_path / ".local" / "bin" / "crc")
+
+    assert len(fake_runner.calls) == 1  # listed once, then left alone
+
+
+def test_windows_stopper_stops_only_daemon_command_lines() -> None:
+    argv = crc_install.STOPPERS["Windows"]
+    script = argv[-1]
+    assert argv[:4] == ("powershell", "-NoProfile", "-NonInteractive", "-Command")
+    assert "Name='crc.exe'" in script  # the same query the shared lister uses
+    assert "$tok -eq 'daemon'" in script  # start, stop, and version are not daemons
+    assert "Stop-Process -Id $_.ProcessId -Force" in script
+    assert "-ErrorAction SilentlyContinue" in script
+
+
+def test_windows_msi_install_stops_a_daemon_left_by_another_release(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    _windows(
+        app_ctx,
+        fake_runner,
+        tmp_path,
+        daemon_listing='"C:\\Users\\old\\crc.exe" daemon\n',
+    )
+    _listable(monkeypatch)
+    app_ctx.assume_yes = True
+
+    crc_install.install_managed_release(
+        app_ctx, current=r"C:\old\crc.exe", current_version="2.63.0"
+    )
+
+    assert any("Stop-Process" in c.argv[-1] for c in fake_runner.calls)
+
+
+def test_windows_msi_install_leaves_a_daemon_from_the_installed_release_alone(
+    app_ctx, fake_runner: FakeRunner, tmp_path: Path, monkeypatch
+) -> None:
+    install_dir = tmp_path / "Program Files" / "Red Hat OpenShift Local"
+    _windows(
+        app_ctx,
+        fake_runner,
+        tmp_path,
+        daemon_listing=f'"{install_dir}\\crc.exe" daemon\n',
+    )
+    _listable(monkeypatch)
+    app_ctx.assume_yes = True
+
+    result = crc_install.install_managed_release(
+        app_ctx, current=r"C:\old\crc.exe", current_version="2.63.0"
+    )
+
+    assert result == install_dir
+    assert not any("Stop-Process" in c.argv[-1] for c in fake_runner.calls)
