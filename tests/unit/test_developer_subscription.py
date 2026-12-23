@@ -294,7 +294,7 @@ def test_deploy_dispatch_and_manifest_conflicts(app_ctx, monkeypatch, command):
 
     monkeypatch.setattr(lifecycle.deploy_mod, "run", deploy)
     assert args.func(app_ctx, args) == 0
-    for flags in (["--manifest", "example.zip"], ["--auto-license"]):
+    for flags in (["--manifest", "example.zip"], ["--no-auto-license"]):
         with pytest.raises(UsageError):
             main._parse([command, "--auto-attach-subscription", *flags], {})
 

@@ -116,17 +116,23 @@ chmod 600 ~/.config/aap-demo/manifest_*.zip
 Then deploy. This also works on an AAP that is already running:
 
 ```bash
-aap-demo deploy --auto-license
+aap-demo deploy
 ```
 
-Without `--auto-license`, `deploy` asks first, and the answer defaults to no. With no terminal to ask in, or with
-`--yes`, it leaves AAP as it is and tells you how to apply the manifest.
+`deploy` applies a found manifest without asking, because saving it was your explicit choice.
+Attaching uses capacity from your subscription, and an AAP that already has a subscription is
+left alone.
 
-To apply it every time without asking:
+To keep `deploy` from applying it, opt out:
 
 ```bash
-aap-demo config set auto-license true
+aap-demo config set auto-license false
 ```
+
+`--no-auto-license` opts out of one deploy, and `AAP_DEMO_AUTO_LICENSE=false` opts out of the
+environment. With auto-licensing off, `deploy` asks first in a terminal, and the answer defaults
+to no. With no terminal to ask in, or with `--yes`, it leaves AAP as it is and tells you how to
+apply the manifest.
 
 ### Where aap-demo looks
 

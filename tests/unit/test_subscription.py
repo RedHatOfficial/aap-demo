@@ -1,4 +1,4 @@
-"""Applying a subscription manifest only when the user has agreed to."""
+"""Applying a subscription manifest by default, and honoring an explicit opt-out."""
 
 from __future__ import annotations
 
@@ -107,23 +107,35 @@ def test_a_licensed_aap_is_left_alone(ready: AppContext) -> None:
     assert api.posts == []
 
 
-def test_off_by_default_without_a_terminal(ready: AppContext) -> None:
+def test_on_by_default_without_a_terminal(ready: AppContext) -> None:
+    _manifest(ready.paths.config_dir)
+    api = _Api()
+    _run(ready, api)
+    assert api.posts and api.posts[0]["eula_accepted"] is True
+    assert "Subscription applied: AAP" in ready.console.stdout
+
+
+def test_explicit_opt_out_without_a_terminal_applies_nothing(ready: AppContext) -> None:
+    ready.config.set("deploy.auto_license", False)
     _manifest(ready.paths.config_dir)
     api = _Api()
     _run(ready, api)
     assert api.posts == []
-    assert "--auto-license" in ready.console.stdout + ready.console.stderr
+    text = ready.console.stdout + ready.console.stderr
+    assert "deploy.auto_license" in text
 
 
-def test_yes_does_not_agree_to_spend_a_license(
+def test_yes_with_auto_license_off_does_not_spend_a_license(
     ready: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(subscription.prompts, "can_ask", lambda env: True)
     ready.assume_yes = True
+    ready.config.set("deploy.auto_license", False)
     _manifest(ready.paths.config_dir)
     api = _Api()
     _run(ready, api, answer="y")
     assert api.posts == []
+    assert "deploy.auto_license" in ready.console.stdout + ready.console.stderr
 
 
 @pytest.mark.parametrize(("answer", "applied"), [("", False), ("n", False), ("y", True)])
@@ -131,6 +143,7 @@ def test_the_prompt_defaults_to_no(
     ready: AppContext, monkeypatch: pytest.MonkeyPatch, answer: str, applied: bool
 ) -> None:
     monkeypatch.setattr(subscription.prompts, "can_ask", lambda env: True)
+    ready.config.set("deploy.auto_license", False)
     _manifest(ready.paths.config_dir)
     api = _Api()
     _run(ready, api, answer=answer)
@@ -157,6 +170,16 @@ def test_no_manifest_says_where_to_put_one(ready: AppContext) -> None:
     _run(ready, api)
     text = ready.console.stdout + ready.console.stderr
     assert "--manifest PATH" in text and "subscription_allocations" in text
+    assert "next deploy applies it automatically" in text
+
+
+def test_no_manifest_when_opted_out_says_how_to_enable(ready: AppContext) -> None:
+    ready.config.set("deploy.auto_license", False)
+    api = _Api()
+    _run(ready, api)
+    text = ready.console.stdout + ready.console.stderr
+    assert "Auto-licensing is off" in text and "subscription_allocations" in text
+    assert api.posts == []
 
 
 def test_a_rejected_manifest_warns_and_does_not_fail(ready: AppContext) -> None:

@@ -88,12 +88,15 @@ properties:
 
   auto_license:
     type: boolean
-    default: false
+    default: true
     title: Apply the subscription automatically
     description: >
-      Apply a found subscription manifest to AAP without asking. It uses capacity from
-      your subscription, so it is off by default.
-    x-cli: {flag: "--auto-license"}
+      Apply a found subscription manifest to AAP without asking. Saving the manifest is
+      the explicit act; applying it uses capacity from your subscription. Opt out with
+      --no-auto-license, deploy.auto_license: false, or AAP_DEMO_AUTO_LICENSE=false.
+    x-cli:
+      flag: "--no-auto-license"
+      help: Do not apply a found subscription manifest without asking.
     x-env: AAP_DEMO_AUTO_LICENSE
     x-config: deploy.auto_license
     x-gui: {group: deploy, widget: switch}
