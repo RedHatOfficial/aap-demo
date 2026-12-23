@@ -3,7 +3,6 @@ name: Commit Lint
 
 "on":
   pull_request:
-    branches: [main, master]
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -31,8 +30,10 @@ jobs:
           npm install -g @commitlint/cli @commitlint/config-conventional
 
       - name: Validate PR commits
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          commitlint --from origin/main --to HEAD || \
+          commitlint --from "origin/$BASE_REF" --to HEAD || \
             echo "::warning::PR commits should follow conventional format"
 
   pr-title:

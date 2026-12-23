@@ -7,7 +7,6 @@ name: PR Hygiene
 
 on:
   pull_request:
-    branches: [main]
     types: [opened, synchronize, reopened, edited, ready_for_review, labeled, unlabeled]
 
 permissions:

@@ -73,6 +73,11 @@ Set `persist-credentials: false` on every `actions/checkout` step in
 the Python unit tests. If a checkout omits the setting or enables persistence,
 `tests/unit/test_workflow_checkouts.py` reports the file, job and step.
 
+Do not filter `pull_request` triggers by base branch. Stacked pull requests
+against a feature or integration branch run the same checks as pull requests
+against `main`. If a trigger narrows itself with `branches`,
+`tests/unit/test_workflow_triggers.py` reports the file and the filter.
+
 ## Commit
 
 Use [Conventional Commits](https://www.conventionalcommits.org/). The subject
