@@ -408,11 +408,30 @@ def subscription_csvs(ctx: AppContext, namespace: str) -> Tuple[str, str]:
     return current, installed
 
 
+def subscription_channel(ctx: AppContext, namespace: str) -> str:
+    """The AAP Subscription's ``spec.channel``; empty when it is missing.
+
+    The deploy flow reads this before re-applying the Subscription so
+    ``wait_for_csv`` knows whether the channel actually moved — the difference
+    between a wait that must see a new CSV and one that only has to confirm
+    the read is stable.
+    """
+    return kubectl.jsonpath(
+        ctx.runner,
+        "subscription",
+        SUBSCRIPTION_NAME,
+        "-n",
+        namespace,
+        path="{.spec.channel}",
+    )
+
+
 def wait_for_csv(
     ctx: AppContext,
     namespace: str,
     *,
     previous_csv: str = "",
+    channel_changed: bool = True,
     attempts: int = CSV_APPEAR_ATTEMPTS,
     interval: float = CSV_APPEAR_INTERVAL,
     sleep: Callable[[float], None] = time.sleep,
@@ -427,10 +446,20 @@ def wait_for_csv(
     and only once the CSV object exists.
 
     ``previous_csv`` is the ``currentCSV`` the caller read before re-applying
-    the Subscription. OLM needs a moment to reconcile a channel change, so a
-    CSV equal to ``previous_csv`` is accepted only after two consecutive
-    polls: by then OLM has either resolved the new channel's CSV or there is
-    genuinely nothing to reconcile, as on a same-channel redeploy.
+    the Subscription, and ``channel_changed`` says whether the re-apply moved
+    to a different ``spec.channel``. The two modes differ in how they treat a
+    read that still names ``previous_csv``:
+
+    * ``channel_changed`` (the default): never accept it. OLM's resolution of
+      a new channel lags the spec change by an indeterminate amount — live
+      testing saw ~7 minutes on a small node while the OLM pods were
+      restart-flapping — and no confirmation window can tell "still
+      resolving" from "nothing to do". The wait runs to its budget and
+      returns empty, which the caller turns into a hard error; settling on
+      the previous channel's CSV is exactly the #296 failure.
+    * not ``channel_changed``: a same-channel redeploy has nothing to
+      reconcile, so a CSV equal to ``previous_csv`` is accepted after two
+      consecutive polls confirming the read is stable.
     """
     ctx.console.progress("Waiting for CSV to be created")
     confirmed_previous = 0
@@ -441,6 +470,8 @@ def wait_for_csv(
         if not current:
             return ""
         if current == previous_csv:
+            if channel_changed:
+                return ""
             confirmed_previous += 1
             if confirmed_previous < 2:
                 return ""
@@ -500,6 +531,7 @@ __all__: List[str] = [
     "render_catalogsource",
     "render_operatorgroup",
     "render_subscription",
+    "subscription_channel",
     "subscription_csvs",
     "wait_csv_succeeded",
     "wait_for_csv",

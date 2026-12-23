@@ -341,13 +341,49 @@ def test_a_same_channel_redeploy_accepts_after_one_confirmation(app_ctx) -> None
     app_ctx.runner = runner
     assert (
         olm.wait_for_csv(
-            app_ctx, NS, previous_csv=csv, attempts=10, interval=1, sleep=clock.sleep, clock=clock
+            app_ctx,
+            NS,
+            previous_csv=csv,
+            channel_changed=False,
+            attempts=10,
+            interval=1,
+            sleep=clock.sleep,
+            clock=clock,
         )
         == csv
     )
     prefix = tuple(SUB_READ.split())
     reads = [c for c in runner.calls if c.argv[: len(prefix)] == prefix]
     assert len(reads) == 2
+
+
+def test_a_channel_switch_never_settles_on_the_previous_csv(app_ctx) -> None:
+    """The #296 wait must time out rather than lock onto the previous CSV.
+
+    Live finding on a loaded node: OLM took ~7 minutes to flip
+    ``currentCSV`` after a channel switch (the OLM pods were
+    restart-flapping), so any short confirmation window would accept the
+    stale CSV again. With ``channel_changed`` the wait keeps polling to its
+    budget and returns empty; the caller turns that into a hard error.
+    """
+    clock = Clock()
+    old = "aap-operator.v2.6.0"
+    runner = FakeRunner()
+    _subscription(runner, f"{old},{old}")
+    _csv_exists(runner, old)
+    app_ctx.runner = runner
+    assert (
+        olm.wait_for_csv(
+            app_ctx, NS, previous_csv=old, attempts=6, interval=1, sleep=clock.sleep, clock=clock
+        )
+        == ""
+    )
+
+
+def test_subscription_channel_reads_the_spec(app_ctx) -> None:
+    """The deploy flow's pre-apply snapshot of ``spec.channel``."""
+    app_ctx.runner = FakeRunner().ok(SUB_READ, stdout="stable-2.7\n")
+    assert olm.subscription_channel(app_ctx, NS) == "stable-2.7"
 
 
 def test_the_wait_keeps_going_until_the_named_csv_exists(app_ctx) -> None:
