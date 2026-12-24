@@ -51,6 +51,26 @@ its own.
 `repair` is the one to try after the laptop sleeps and the site will not load. `must-gather` collects a folder
 of logs you can hand to someone else.
 
+### Start fails with a socket error
+
+If a previous CRC session crashed or the laptop was shut down unexpectedly, a
+leftover `docker.sock` file can block the next `aap-demo start` with an
+"address already in use" error. `aap-demo start` checks for this before it
+launches the VM, and `aap-demo diagnose` reports it too. When the socket is
+stale — the VM is stopped and nothing is holding it — the error names the exact
+file to remove:
+
+```bash
+rm ~/.crc/machines/crc/docker.sock
+aap-demo start
+```
+
+The VM and its data are intact; remove only the socket. Do not run
+`crc cleanup`, `crc delete`, or `aap-demo destroy` for this symptom. If a
+`crc start` is genuinely running, the check stays quiet and you should wait for
+it to finish instead. This was the failure reported in
+[issue #398](https://github.com/RedHatOfficial/aap-demo/issues/398).
+
 ### Could the router's DNS be the problem?
 
 If the host cannot resolve the AAP route or connect to an add-on, first get the

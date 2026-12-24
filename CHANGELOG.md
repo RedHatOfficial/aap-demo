@@ -40,6 +40,15 @@
   static checks, helm bootstrap platform, CRC OAuth URL) are Python now; the OAuth URL
   cases moved into the `tests/unit` suite.
 
+- `aap-demo start` no longer dies with a raw `crc start` bind error when a stale
+  `~/.crc/machines/crc/docker.sock` blocks the VM. Start checks for the stale
+  socket before launching CRC, and a failed `crc start` re-checks after a bind
+  error, so the message names the exact file to remove and says the VM and its
+  data are intact. `aap-demo diagnose` grew the matching `Stale docker.sock`
+  host check. Detection only fires with evidence — the VM is not running and no
+  `crc start`, `crc stop`, or `vfkit` process owns the socket — so a competing
+  start or a live VM keeps the generic hint and never suggests a removal.
+  From #398.
 - `amce`: `enable amce` reuses the stored 0600 Quay read-only auth file when no
   token is supplied, instead of prompting again. v1 persisted the credential
   path in its vars file; the stored read-only robot file is the durable record

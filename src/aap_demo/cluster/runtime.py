@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import platform
+import shlex
 import tempfile
 import time
 from contextlib import contextmanager
@@ -21,6 +22,7 @@ from aap_demo.cluster import coredns, kubeconfig, preflight, pull_secret
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, env_number
+from aap_demo.core.paths import user_home
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import EnvRunner
@@ -73,6 +75,18 @@ def _vm_kubeconfig(ctx: AppContext):
             ctx.kubeconfig_override, ctx.runner = old_override, old_runner
 
 
+def _stale_socket_hint(stale: dict[str, str]) -> str:
+    """The issue #398 remediation: remove only the socket, never the VM."""
+    return (
+        f"{stale['path']} is a leftover socket from an earlier failed or interrupted CRC start.\n"
+        f"  The VM and its data are intact ({stale['detail']}).\n"
+        "  Remove only the stale socket, then start again:\n"
+        f"    rm {shlex.quote(stale['path'])}\n"
+        "    aap-demo start\n"
+        "  Do not run 'crc cleanup', 'crc delete', or 'aap-demo destroy' for this symptom."
+    )
+
+
 def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> None:
     """Start CRC, re-apply CoreDNS, then check that the cluster stayed healthy.
 
@@ -82,15 +96,27 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
     preflight.require_local_kubeconfig(ctx)
     ctx.console.out("")
     ctx.console.step("aap-demo start - Starting CRC cluster...")
+    stale = infra_crc.stale_docker_socket(ctx.runner, user_home(ctx.env))
+    if stale is not None:
+        raise AapDemoError(
+            "CRC start is blocked by a stale docker.sock", hint=_stale_socket_hint(stale)
+        )
     secret = pull_secret.discover(ctx)
     args = ("--pull-secret-file", str(secret)) if secret is not None else ()
     started = infra_crc.start_vm(ctx, *args)
     if not started.ok:
-        raise AapDemoError(
-            f"crc start failed (exit {started.returncode})",
-            hint="Check: crc status; run aap-demo diagnose for host checks.\n"
-            "  If CRC says it is not set up, run: crc setup",
+        hint = (
+            "Check: crc status; run aap-demo diagnose for host checks.\n"
+            "  If CRC says it is not set up, run: crc setup"
         )
+        output = f"{started.stdout}\n{started.stderr}"
+        if "docker.sock" in output and "address already in use" in output:
+            # The socket appeared between the preflight and the bind, or a
+            # competing start just failed and left it behind: say so plainly.
+            stale = infra_crc.stale_docker_socket(ctx.runner, user_home(ctx.env))
+            if stale is not None:
+                hint = _stale_socket_hint(stale)
+        raise AapDemoError(f"crc start failed (exit {started.returncode})", hint=hint)
     preflight.setup_kubeconfig(ctx)
     preflight.require_local_kubeconfig(ctx)
     with _vm_kubeconfig(ctx):

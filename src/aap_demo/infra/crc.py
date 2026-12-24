@@ -7,13 +7,15 @@ needed by the read-only commands.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import platform
 import re
+import shutil
 import tempfile
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
@@ -146,6 +148,115 @@ def get_state(runner: Any) -> str:
 def machine_exists(home: Path) -> bool:
     """True when CRC's machine directory holds a VM, whether or not CRC answers."""
     return (home / ".crc" / "machines" / "crc" / "config.json").is_file()
+
+
+#: CRC exposes the VM's podman socket at this host path. A ``crc start`` that
+#: failed or was interrupted can leave the socket file behind, and the next
+#: start then dies with ``bind: address already in use`` before the VM boots
+#: (issue #398). The VM and its data are intact; only the socket is stale.
+DOCKER_SOCKET = ".crc/machines/crc/docker.sock"
+
+#: Bound on the ``lsof`` and ``ps`` probes so a stuck host cannot hang the
+#: start preflight or ``diagnose``.
+SOCKET_PROBE_TIMEOUT = 6.0
+
+
+def machine_docker_socket(home: Path) -> Path:
+    """The host path CRC binds the VM's podman socket to."""
+    return home / DOCKER_SOCKET
+
+
+def _program_and_args(line: str) -> Tuple[str, List[str]]:
+    """A process command line as (program, arguments). Mirrors crc_host's split."""
+    line = line.strip()
+    if line.startswith('"'):
+        program, _, rest = line[1:].partition('"')
+        return program, rest.split()
+    parts = line.split()
+    return (parts[0], parts[1:]) if parts else ("", [])
+
+
+def socket_owner_lines(listing: str) -> List[str]:
+    """Process command lines that could own or use the machine socket.
+
+    The issue #398 pattern ``(^|/)(crc|vfkit)( |$)`` narrowed to what can
+    actually hold ``docker.sock``: a ``crc start``/``crc stop`` in flight or a
+    running ``vfkit`` VM process. A plain ``crc daemon`` or ``crc status``
+    cannot hold it, so they never mask a genuinely stale socket.
+    """
+    owners = []
+    for line in listing.splitlines():
+        program, args = _program_and_args(line)
+        # ntpath.basename splits on both / and \, so one rule serves every OS.
+        name = ntpath.basename(program).lower()
+        if name == "vfkit":
+            owners.append(line.strip())
+        elif name in {"crc", "crc.exe"} and args and args[0] in {"start", "stop"}:
+            owners.append(line.strip())
+    return owners
+
+
+def _socket_openers(runner: Any, socket_path: Path) -> Optional[List[str]]:
+    """``lsof`` lines for the socket; None when lsof is absent or errors, [] when free.
+
+    macOS ``lsof`` ignores a path argument alongside ``-U`` and lists every
+    unix socket on the host instead, which once made a stale socket look
+    owned. The path is therefore matched against the output client-side, the
+    same on every platform.
+    """
+    if shutil.which("lsof") is None:
+        return None
+    try:
+        result = runner.run(["lsof", "-nP", "-U"], timeout=SOCKET_PROBE_TIMEOUT)
+    except Exception:  # noqa: BLE001 - a stuck lsof must not hang the caller
+        return None
+    if result.returncode not in (0, 1):
+        return None  # lsof exits 1 when nothing matched
+    return [line for line in result.stdout.splitlines() if str(socket_path) in line]
+
+
+def _process_listing(runner: Any) -> Optional[str]:
+    """Every process command line on the host, or None when it cannot be listed."""
+    if shutil.which("ps") is None:
+        return None
+    try:
+        result = runner.run(["ps", "-axo", "command="], timeout=SOCKET_PROBE_TIMEOUT)
+    except Exception:  # noqa: BLE001 - a stuck or missing ps must not hang the caller
+        return None
+    return result.stdout if result.ok else None
+
+
+def stale_docker_socket(runner: Any, home: Path) -> Optional[Dict[str, str]]:
+    """Evidence that the machine's ``docker.sock`` is stale, else None (issue #398).
+
+    Stale means all of these hold, so a live VM or a competing start is never
+    flagged:
+
+    * the path exists and is a Unix socket;
+    * ``crc status`` explicitly reports a stopped VM;
+    * nothing owns or uses it: ``lsof`` shows no opener when it can run, and
+      no ``crc start``/``crc stop``/``vfkit`` process appears in the process listing. When
+      the host cannot be probed at all, the answer is None — never a guess.
+    """
+    socket_path = machine_docker_socket(home)
+    if socket_path.is_symlink() or not socket_path.is_socket():
+        return None
+    state = state_from_status(status_json(runner))
+    if state != STATE_STOPPED:
+        return None
+    openers = _socket_openers(runner, socket_path)
+    if openers:
+        return None
+    listing = _process_listing(runner)
+    if listing and socket_owner_lines(listing):
+        return None
+    if openers is None:
+        if listing is None:
+            return None  # could not tell who owns it; never suggest a removal
+        detail = "no crc start/stop or vfkit process is running"
+    else:
+        detail = "lsof lists no process using the socket"
+    return {"path": str(socket_path), "state": state, "detail": detail}
 
 
 _BUNDLE_VERSION_RE = re.compile(r"_(\d+\.\d+\.\d+)_")

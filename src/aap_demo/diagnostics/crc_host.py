@@ -3,7 +3,8 @@
 The cluster checks look from kubectl inward, so they cannot tell a missing
 cluster from a VM that CRC cannot reach. These checks look at the host: the
 ``crc`` binary, whether ``crc status`` answers, the ``crc daemon`` that carries
-the VM's network, and (on macOS) the SSH forward it serves on 127.0.0.1:2222.
+the VM's network, the stale ``docker.sock`` an interrupted start leaves behind,
+and (on macOS) the SSH forward it serves on 127.0.0.1:2222.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import ntpath
 import os
 import platform
 import posixpath
+import shlex
 import shutil
 import socket
 from dataclasses import dataclass
@@ -59,6 +61,9 @@ class HostProbe:
     port_open: Callable[[str, int], bool]
     resolve: Callable[[str], str] = os.path.realpath
     active_operation: Callable[[], bool] = lambda: False
+    #: Evidence that ~/.crc/machines/crc/docker.sock is stale and blocks the
+    #: next start (issue #398), or None when the socket is healthy or absent.
+    stale_socket: Callable[[], Optional[Dict[str, str]]] = lambda: None
 
     @classmethod
     def live(cls, runner: Any, home: Path, *, system: Optional[str] = None) -> "HostProbe":
@@ -98,6 +103,7 @@ class HostProbe:
             daemons=daemons,
             port_open=_port_open,
             active_operation=active_operation,
+            stale_socket=lambda: infra_crc.stale_docker_socket(runner, home),
         )
 
 
@@ -215,6 +221,15 @@ def check(probe: HostProbe, rec: Any) -> HostFindings:
             )
         else:
             rec.ok("crc daemon running")
+
+    stale = probe.stale_socket()
+    if stale is not None:
+        failed = True
+        rec.fail(f"Stale docker.sock blocks 'crc start': {stale['path']}")
+        rec.info(
+            "The VM and its data are intact. Remove only the socket, then start again:"
+            f"  rm {shlex.quote(stale['path'])}"
+        )
 
     running = state == infra_crc.STATE_RUNNING
     if probe.system == "Darwin" and (running or findings.unresponsive):

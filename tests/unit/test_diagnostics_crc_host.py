@@ -275,3 +275,31 @@ def test_live_probes_are_bounded_and_survive_a_hang(tmp_path: Any, monkeypatch: 
     assert probe.daemons() is None
     assert probe.status() == {}
     assert runner.timeouts and all(t is not None for t in runner.timeouts)
+
+
+def test_a_stale_docker_socket_blocks_the_start_with_the_removal() -> None:
+    checks = _run(
+        _probe(
+            status=lambda: {"crcStatus": "Stopped"},
+            stale_socket=lambda: {
+                "path": "/Users/brian/.crc/machines/crc/docker.sock",
+                "state": "stopped",
+                "detail": "lsof lists no process using the socket",
+            },
+        )
+    )
+    text = _text(checks)
+    assert "fail" in _levels(checks)
+    assert (
+        "Stale docker.sock blocks 'crc start': /Users/brian/.crc/machines/crc/docker.sock" in text
+    )
+    assert "rm /Users/brian/.crc/machines/crc/docker.sock" in text
+    assert "VM and its data are intact" in text
+
+
+def test_a_healthy_host_gains_no_stale_socket_line() -> None:
+    # The default probe has no stale socket: the healthy report must not
+    # change shape for issue #398.
+    checks = _run(_probe())
+    assert "Stale docker.sock" not in _text(checks)
+    assert _levels(checks) == ["pass", "pass", "pass"]
