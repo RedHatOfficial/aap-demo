@@ -152,25 +152,32 @@ kubectl exec -it fleet-ubi9-6757d5bd66-96wg9 -n fleet -- /bin/bash
 yet, wait for `READY 1/1`.
 
 **SSH from your terminal.** The machines publish no port outside the cluster, so forward one to the pod and log
-in as the `ansible` user. The SSH key pair lives in a single secret in the AAP namespace (default
-`aap-operator`), and aap-demo keeps no copy of the private key on your machine:
+in as the `ansible` user. Replace the example pod name with the one you found above. Leave this command running
+until you finish the SSH session.
 
 ```bash
-kubectl get secret aap-demo-fleet-ssh -n aap-operator \
-  -o jsonpath='{.data.ssh-privatekey}' | base64 -d > fleet-key
-chmod 600 fleet-key
 kubectl port-forward pod/fleet-ubi9-6757d5bd66-96wg9 2222:22 -n fleet
 ```
 
-In a second terminal:
+The SSH key pair lives in the `aap-demo-fleet-ssh` secret in the AAP namespace (default `aap-operator`).
+In a second terminal, run this Bash example. It creates a private temporary file and removes it when the
+subshell exits. If you use a different AAP namespace, replace `aap-operator` below.
 
 ```bash
-ssh -i fleet-key -p 2222 ansible@localhost
+(
+  set -euo pipefail
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  kubectl get secret aap-demo-fleet-ssh -n aap-operator \
+    -o jsonpath='{.data.ssh-privatekey}' | base64 -d > "$key"
+  ssh -o IdentitiesOnly=yes -i "$key" -p 2222 ansible@localhost
+)
 ```
 
-`ansible` has passwordless sudo, so everything under [Reboots and services](#reboots-and-services) works over
-SSH as well. `fleet destroy` removes the machines but keeps the secret, so the next `enable fleet` reuses the
-same key pair. Delete the secret to rotate the key, and delete your extracted `fleet-key` when you are done.
+`ansible` has passwordless sudo, so the steps under [Reboots and services](#reboots-and-services) work over
+SSH as well. After you log out, press Ctrl+C in the first terminal to stop forwarding the port.
+`fleet destroy` keeps the secret for reuse. To generate a new key pair, delete the secret after destroying
+the fleet and before running `enable fleet` again.
 
 **From inside the cluster.** Each machine has a Service, and AAP registers the hosts at `<machine>.fleet.svc`
 on port 22 as `ansible`. Workloads that run in the cluster reach the machines the same way:
