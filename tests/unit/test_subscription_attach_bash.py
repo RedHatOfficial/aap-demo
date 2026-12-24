@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import json
 import os
-import pty
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -44,7 +42,10 @@ LICENSED_CONFIG = {
     }
 }
 
-pytestmark = pytest.mark.skipif(shutil.which("jq") is None, reason="jq is required")
+pytestmark = pytest.mark.skipif(
+    os.name != "posix" or not shutil.which("bash") or not shutil.which("jq"),
+    reason="the legacy Bash harness needs POSIX paths, bash and jq",
+)
 
 
 @pytest.fixture()
@@ -96,40 +97,34 @@ NAMESPACE=aap
     return script_path, curl_log
 
 
-def _run(
-    script_path: Path, *, pty_stdin: bool, write: bytes = b"", interactive: bool = False
-) -> subprocess.CompletedProcess:
-    """Run the extracted function; pty_stdin makes `[ -t 0 ]` true."""
+def _run(script_path: Path, *, choice: bytes | None = None) -> subprocess.CompletedProcess:
+    """Keep the terminal open until Bash consumes the selection, even on slow runners."""
     env = dict(os.environ)
-    if interactive:
-        env["SUBSCRIPTION_INTERACTIVE"] = "true"
-    if not pty_stdin:
+    env.update(
+        SUBSCRIPTION_INTERACTIVE="false" if choice is None else "true",
+        REDHAT_SUBSCRIPTION_USERNAME="test-user",
+        REDHAT_SUBSCRIPTION_PASSWORD="test-password",
+    )
+
+    def run(stdin: int) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(script_path)],
-            stdin=subprocess.DEVNULL,
+            stdin=stdin,
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=30,
             env=env,
         )
-    master, slave = pty.openpty()
-    proc = subprocess.Popen(
-        ["bash", str(script_path)],
-        stdin=slave,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-    )
-    os.close(slave)
-    if write:
-        os.write(master, write)
-        # Let the child's `read` consume the line before the master closes;
-        # closing first can discard the queued input and force the fallback.
-        time.sleep(0.5)
-    os.close(master)  # closing the master EOFs the `read -t 60`, falling back at once
-    out, err = proc.communicate(timeout=90)
-    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+    if choice is None:
+        return run(subprocess.DEVNULL)
+    master, slave = os.openpty()
+    try:
+        os.write(master, choice)
+        return run(slave)
+    finally:
+        os.close(slave)
+        os.close(master)
 
 
 def _attach_line(curl_log: Path) -> str:
@@ -141,7 +136,7 @@ def _attach_line(curl_log: Path) -> str:
 
 def test_automatic_mode_attaches_and_bounds_every_curl(harness) -> None:
     script_path, curl_log = harness
-    result = _run(script_path, pty_stdin=False)
+    result = _run(script_path)
     assert result.returncode == 0, result.stderr
     for line in curl_log.read_text(encoding="utf-8").splitlines():
         assert "--connect-timeout 10" in line, line
@@ -149,18 +144,17 @@ def test_automatic_mode_attaches_and_bounds_every_curl(harness) -> None:
     assert "dev-1" in _attach_line(curl_log)
 
 
-def test_interactive_timeout_falls_through_to_attach(harness) -> None:
+def test_interactive_empty_choice_falls_through_to_attach(harness) -> None:
     script_path, curl_log = harness
-    # pty stdin satisfies `[ -t 0 ]`; closing the master EOFs the selection
-    # `read`, which is the timeout/empty-selection fallback path. Before the
-    # fix this returned from the function and the attach POST never ran.
-    result = _run(script_path, pty_stdin=True, interactive=True)
+    # An empty line exercises the same fallback as a timed-out read.
+    result = _run(script_path, choice=b"\n")
+    assert "Auto-selected:" in result.stdout
     assert result.returncode == 0, result.stderr
     assert "dev-1" in _attach_line(curl_log)
 
 
 def test_interactive_manual_selection_uses_choice(harness) -> None:
     script_path, curl_log = harness
-    result = _run(script_path, pty_stdin=True, write=b"2\n", interactive=True)
+    result = _run(script_path, choice=b"2\n")
     assert result.returncode == 0, result.stderr
     assert "prem-2" in _attach_line(curl_log)
