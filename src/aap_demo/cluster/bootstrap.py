@@ -797,11 +797,11 @@ def _create(
     target = _target_version(ctx, home, state)
 
     host_info = host if host is not None else host_facts.resources()
-    host_conflicts.check(ctx)
     _ask_vm_size(ctx, host_info, which=which)
     vm_cpus, vm_memory, disk_gb, pv_gb = _resources(ctx)
     _require_host_fit(vm_cpus, vm_memory, host_info)
 
+    host_conflicts.check(ctx)
     bundled, upgraded = infra_crc.ensure_managed_crc(ctx, which=which)
     if upgraded and state != infra_crc.STATE_NOT_CREATED:
         ctx.console.out(
