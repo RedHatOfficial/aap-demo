@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `create` refuses a `deploy.channel` the target OpenShift cannot run (#697). OpenShift 5
+  serves the AAP 2.7 channels only, so `create --ocp-version 5` with `deploy.channel: stable-2.6`
+  used to download the bundle and build the VM first, then fail at deploy. The refusal now comes
+  before any download, names the channels that fit, and `--force` downgrades it to a warning.
+  `deploy` runs the same check from `crc.ocp_version` when the cluster's version cannot be
+  detected, and `config set deploy.channel` warns when the stored value does not fit the
+  targeted profile. The check reads each profile's `aap_channels`, so a new index or profile
+  needs no code change.
 - `create` and `diagnose` now report the OpenShift Local disk (#287). `diagnose` gained a disk
   section: what `~/.crc` holds (cache, logs, the VM), the free space under it, and the cached
   bundles no installed CRC, VM, or requested version uses, with the exact `rm` command that

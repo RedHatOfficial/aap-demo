@@ -742,6 +742,28 @@ def _target_version(ctx: AppContext, home: Path, state: str) -> Optional[ocp_ver
     return target
 
 
+def _check_channel_fit(ctx: AppContext, target: Optional[ocp_version.Resolved]) -> None:
+    """Refuse to build a cluster the configured channel cannot deploy on (#697).
+
+    ``deploy`` already hard-stops on a channel the running cluster's profile
+    does not serve (ADR-041). When the target version is known here, the same
+    refusal moves ahead of the bundle download and the VM build, so the wait
+    ends with the fix instead of after it. ``--force`` downgrades the refusal
+    to a warning: the cluster may still be worth building for a channel set
+    later.
+    """
+    if target is None:
+        return
+    channel = str(ctx.config.get("deploy.channel", "stable-2.7") or "stable-2.7")
+    problem = ocp_version.channel_problem(target.profile, channel)
+    if problem is None:
+        return
+    if ctx.force:
+        ctx.console.warn(f"{problem[0]}. {problem[1]} --force was given, so create continues.")
+        return
+    raise AapDemoError(problem[0], hint=problem[1])
+
+
 def host_network_access(ctx: AppContext) -> bool:
     """Whether a new VM gets CRC host-network-access. On unless turned off."""
     value = (ctx.env.get(HOST_NETWORK_ENV) or "true").strip().lower()
@@ -861,6 +883,7 @@ def _create(
     # Keep setup for that case, but select the bundle from the recorded VM.
     existing_vm = state != infra_crc.STATE_NOT_CREATED or infra_crc.machine_exists(home)
     target = _target_version(ctx, home, infra_crc.STATE_STOPPED if existing_vm else state)
+    _check_channel_fit(ctx, target)
 
     host_info = host if host is not None else host_facts.resources()
     _ask_vm_size(ctx, host_info, which=which)

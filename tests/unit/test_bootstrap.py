@@ -450,6 +450,49 @@ def test_create_with_a_configured_version_still_needs_destroy_for_an_existing_vm
     assert not runner.called("crc delete")
 
 
+def test_create_refuses_a_channel_the_target_cannot_deploy(app_ctx, tmp_path, monkeypatch) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    app_ctx.config.set("crc.ocp_version", "5")
+    app_ctx.config.set("deploy.channel", "stable-2.6")
+    fetched: list = []
+    monkeypatch.setattr(
+        bootstrap.bundle_fetch, "ensure_bundle", lambda ctx, version: fetched.append(version)
+    )
+    with pytest.raises(AapDemoError) as excinfo:
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda _n: "/bin/crc"
+        )
+    assert "stable-2.6 is not available on OpenShift 5" in excinfo.value.message
+    assert "stable-2.7" in (excinfo.value.hint or "")
+    # The refusal lands before the bundle download and any CRC work (#697).
+    assert fetched == []
+    assert not runner.called("crc setup")
+
+
+def test_create_builds_a_v5_cluster_when_the_channel_fits(app_ctx, tmp_path, monkeypatch) -> None:
+    _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    app_ctx.config.set("crc.ocp_version", "5")
+    bundle = tmp_path / "crc_microshift_vfkit_5.0.0_arm64.crcbundle"
+    monkeypatch.setattr(bootstrap.bundle_fetch, "ensure_bundle", lambda ctx, version: bundle)
+    bootstrap.create(app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda _n: "/bin/crc")
+    out = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "not available on OpenShift" not in out
+    assert "MicroShift: 5.0.0" in out
+
+
+def test_force_downgrades_the_channel_refusal_to_a_warning(app_ctx, tmp_path, monkeypatch) -> None:
+    _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+    app_ctx.config.set("crc.ocp_version", "5")
+    app_ctx.config.set("deploy.channel", "stable-2.6")
+    app_ctx.force = True
+    bundle = tmp_path / "crc_microshift_vfkit_5.0.0_arm64.crcbundle"
+    monkeypatch.setattr(bootstrap.bundle_fetch, "ensure_bundle", lambda ctx, version: bundle)
+    bootstrap.create(app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda _n: "/bin/crc")
+    out = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "stable-2.6 is not available on OpenShift 5" in out
+    assert "MicroShift: 5.0.0" in out
+
+
 def test_create_allows_an_older_bundle_when_the_floor_is_lowered(app_ctx, tmp_path) -> None:
     runner = _prepare(
         app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}', microshift="4.21.0"
