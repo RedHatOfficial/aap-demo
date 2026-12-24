@@ -58,7 +58,8 @@ The environment variable is `CRC_OCP_VERSION`.
 
 ## Downloaded bundles are checked
 
-When CRC doesn't ship the version, `create` downloads its bundle from mirror.openshift.com. The OpenShift 5.0
+When CRC doesn't ship the version, `create` downloads its bundle from mirror.openshift.com. `create` and `start` on an
+existing VM do the same when the VM's own version is not in the installed CRC (see below). The OpenShift 5.0
 bundle is about 1.4 GB. Before CRC starts the bundle, aap-demo checks it:
 
 1. It verifies the mirror's signed checksum file against Red Hat's release key.
@@ -78,6 +79,30 @@ CRC then prints a warning that it expected its own bundle version. That warning 
 aap-demo destroy
 aap-demo create --ocp-version 5
 ```
+
+### A newer CRC does not delete an existing cluster
+
+CRC 2.65 and newer default to a newer MicroShift bundle and refuse to start an older VM unless you name its
+bundle, suggesting that you delete the cluster. aap-demo never does that for you.
+
+When `create` or `start` finds an existing VM, it reads the MicroShift version recorded in the VM and starts it
+on that version:
+
+- If CRC bundles the same major and minor version, it can use its default even if the patch differs.
+- Otherwise aap-demo downloads the VM's bundle from mirror.openshift.com, checks it against Red Hat's signed
+  checksums, and starts the VM with it. CRC still prints a warning that it expected its own bundle version;
+  that warning is expected and harmless.
+- Upgrading CRC no longer deletes an existing cluster. `create` re-runs `crc setup` for the new binary and
+  starts the VM on its own bundle.
+
+When no bundle can be fetched for the VM's version, aap-demo stops and lists the options without deleting
+anything:
+
+1. `aap-demo ocp-version-list` shows the versions that have a bundle for this host.
+2. Install a CRC release that bundles the VM's version.
+3. Move the cluster deliberately: `aap-demo destroy`, then `aap-demo create --ocp-version <version>`.
+
+If `crc start` says the cluster is not set up, run `crc setup` in a terminal, then `aap-demo start` again.
 
 ## OpenShift 5
 

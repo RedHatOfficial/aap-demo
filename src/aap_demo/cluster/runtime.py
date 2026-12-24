@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from aap_demo.cluster import aap as aap_mod
 from aap_demo.cluster import coredns, kubeconfig, preflight, pull_secret
@@ -102,7 +102,18 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
             "CRC start is blocked by a stale docker.sock", hint=_stale_socket_hint(stale)
         )
     secret = pull_secret.discover(ctx)
-    args = ("--pull-secret-file", str(secret)) if secret is not None else ()
+    args: List[str] = []
+    if secret is not None:
+        args += ["--pull-secret-file", str(secret)]
+    # An existing VM keeps its own MicroShift version even when the installed
+    # CRC defaults to a newer bundle (#534, #166).
+    bundle = infra_crc.start_bundle(ctx)
+    if bundle is not None:
+        ctx.console.note(
+            "CRC will warn that it expected its own bundle version. aap-demo checked this "
+            "bundle against Red Hat's signed checksum before starting it."
+        )
+        args += ["-b", str(bundle)]
     started = infra_crc.start_vm(ctx, *args)
     if not started.ok:
         hint = (

@@ -316,7 +316,22 @@ def test_create_does_not_claim_inotify_limits_that_were_not_set(app_ctx, tmp_pat
     assert "Next:" in app_ctx.console.stdout
 
 
-def test_create_upgrades_a_bundle_older_than_the_managed_release(
+def _record_upgrade_bundle(tmp_path, monkeypatch):
+    # The VM records its own bundle version.
+    machine = tmp_path / "home" / ".crc" / "machines" / "crc"
+    (machine / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": "crc_microshift_vfkit_4.21.0_arm64.crcbundle"}})
+    )
+    fetched: list = []
+    bundle = tmp_path / "vm-bundle.crcbundle"
+    monkeypatch.setattr(
+        "aap_demo.infra.bundle_fetch.ensure_bundle",
+        lambda _ctx, v: fetched.append(v) or bundle,
+    )
+    return fetched, bundle
+
+
+def test_create_upgrade_keeps_the_existing_vm_and_its_bundle(
     app_ctx, tmp_path, monkeypatch
 ) -> None:
     # The binary's version only changes once the managed release is actually
@@ -334,6 +349,7 @@ def test_create_upgrades_a_bundle_older_than_the_managed_release(
         return CompletedCommand(argv=tuple(_argv), returncode=0, stdout=text)
 
     runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Stopped"}', version=version)
+    fetched, bundle = _record_upgrade_bundle(tmp_path, monkeypatch)
     installed: list = []
 
     def fake_install(ctx, **_kw):
@@ -351,9 +367,68 @@ def test_create_upgrades_a_bundle_older_than_the_managed_release(
     )
 
     assert installed
-    assert runner.called("crc delete -f")
+    assert not runner.called("crc delete")
     assert runner.called("crc setup")
+    assert fetched == ["4.21.0"]
+    assert runner.called(["crc", "setup", "-b", str(bundle)])
+    assert runner.called(
+        ["crc", "start", "-p", str(tmp_path / "pull-secret.txt"), "-b", str(bundle)]
+    )
+    assert "MicroShift: 4.21.0" in app_ctx.console.stdout
+    assert "The existing cluster is kept" in app_ctx.console.stdout
+
+
+@pytest.mark.parametrize("status", ["Stopped", "Unknown"])
+def test_create_existing_vm_starts_on_its_bundle_when_crc_defaults_newer(
+    app_ctx, tmp_path, monkeypatch, status
+) -> None:
+    runner = _prepare(
+        app_ctx,
+        tmp_path,
+        first_status=json.dumps({"crcStatus": status}),
+        microshift="5.0.0",
+    )
+    machine = tmp_path / "home" / ".crc" / "machines" / "crc"
+    (machine / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": "crc_microshift_vfkit_4.22.13_arm64.crcbundle"}})
+    )
+    fetched: list = []
+    bundle = tmp_path / "vm-bundle.crcbundle"
+    monkeypatch.setattr(
+        "aap_demo.infra.bundle_fetch.ensure_bundle",
+        lambda _ctx, v: fetched.append(v) or bundle,
+    )
+
+    bootstrap.create(app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda _n: "/bin/crc")
+
+    assert not runner.called("crc delete")
+    assert runner.called("crc setup") == (status == "Unknown")
+    assert fetched == ["4.22.13"]
+    assert runner.called(
+        ["crc", "start", "-p", str(tmp_path / "pull-secret.txt"), "-b", str(bundle)]
+    )
     assert "MicroShift: 4.22.13" in app_ctx.console.stdout
+
+
+def test_create_with_a_configured_version_still_needs_destroy_for_an_existing_vm(
+    app_ctx, tmp_path
+) -> None:
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Stopped"}')
+    machine = tmp_path / "home" / ".crc" / "machines" / "crc"
+    (machine / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": "crc_microshift_vfkit_4.22.13_arm64.crcbundle"}})
+    )
+    app_ctx.config.set("crc.ocp_version", "5")
+    with pytest.raises(AapDemoError) as excinfo:
+        bootstrap.create(
+            app_ctx,
+            sleep=lambda _s: None,
+            host=(8, 32768),
+            which=lambda _n: "/bin/crc",
+        )
+    assert "not 5" in excinfo.value.message
+    assert "destroy" in (excinfo.value.hint or "")
+    assert not runner.called("crc delete")
 
 
 def test_create_allows_an_older_bundle_when_the_floor_is_lowered(app_ctx, tmp_path) -> None:
