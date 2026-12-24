@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -12,10 +11,10 @@ from aap_demo.infra import crc_disk
 
 
 def _file(path: Path, size: int) -> Path:
-    """A sparse file of ``size`` bytes: measured, never written."""
+    """Keep fixtures small even on filesystems without sparse files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"")
-    os.truncate(str(path), size)
+    assert size <= 65536
+    path.write_bytes(bytes(size))
     return path
 
 
@@ -24,18 +23,18 @@ def _bundle(home: Path, version: str, size: int = 1024) -> Path:
 
 
 def test_collect_measures_the_directory_without_reading_it(tmp_path: Path) -> None:
-    cache = _bundle(tmp_path, "4.22.13", 2 * 1024**3)
-    _file(tmp_path / ".crc" / "machines" / "crc" / "disk.img", 3 * 1024**3)
+    cache = _bundle(tmp_path, "4.22.13", 2 * 1024)
+    _file(tmp_path / ".crc" / "machines" / "crc" / "disk.img", 3 * 1024)
     _file(tmp_path / ".crc" / "machines" / "crc" / "vfkit.log", 4096)
     _file(tmp_path / ".crc" / "daemon.log", 2048)
 
     usage = crc_disk.collect(tmp_path)
 
     assert usage.exists is True
-    assert usage.total_bytes == 5 * 1024**3 + 4096 + 2048
-    assert usage.cache_bytes == 2 * 1024**3
+    assert usage.total_bytes == 5 * 1024 + 4096 + 2048
+    assert usage.cache_bytes == 2 * 1024
     assert usage.log_bytes == 4096 + 2048
-    assert usage.machines_bytes == 3 * 1024**3
+    assert usage.machines_bytes == 3 * 1024
     assert [b.name for b in usage.bundles] == [cache.name]
     assert usage.bundles[0].version == "4.22.13"
     assert usage.bundles[0].path == cache
@@ -140,14 +139,36 @@ def test_free_disk_bytes_is_none_when_unreadable(
 def test_remove_command_names_each_bundle_and_nothing_else(tmp_path: Path) -> None:
     inside = tmp_path / ".crc" / "cache" / "crc_microshift_vfkit_4.21.0_arm64.crcbundle"
 
-    command = crc_disk.remove_command([inside, Path("/opt/odd name.crcbundle")], tmp_path)
+    outside = tmp_path.parent / "odd name.crcbundle"
+    command = crc_disk.remove_command([inside, outside], tmp_path)
 
-    assert command == (
-        "rm ~/.crc/cache/crc_microshift_vfkit_4.21.0_arm64.crcbundle '/opt/odd name.crcbundle'"
-    )
+    assert command == f"rm ~/.crc/cache/crc_microshift_vfkit_4.21.0_arm64.crcbundle '{outside}'"
 
 
 def test_remove_command_quotes_a_home_path_with_a_space(tmp_path: Path) -> None:
     spaced = tmp_path / "odd name.crcbundle"
 
-    assert crc_disk.remove_command([spaced], tmp_path) == 'rm "$HOME/odd name.crcbundle"'
+    assert crc_disk.remove_command([spaced], tmp_path) == "rm ~/'odd name.crcbundle'"
+
+
+def test_unknown_usage_suppresses_removal_advice(tmp_path: Path) -> None:
+    _bundle(tmp_path, "4.22.13")
+    usage = crc_disk.collect(tmp_path)
+    failed = crc_disk.in_use_versions(tmp_path, crc_version_output="")
+    assert crc_disk.unused_bundles(usage, failed) == ()
+    machine = tmp_path / ".crc" / "machines" / "crc"
+    machine.mkdir(parents=True)
+    (machine / "config.json").write_text("invalid")
+    unknown = crc_disk.in_use_versions(tmp_path, crc_version_output="MicroShift version: 4.23.0")
+    assert crc_disk.unused_bundles(usage, unknown) == ()
+
+
+def test_only_recognized_microshift_files_are_candidates(tmp_path: Path) -> None:
+    _bundle(tmp_path, "4.22.13")
+    _file(tmp_path / ".crc/cache/crc_vfkit_4.21.0_arm64.crcbundle", 1)
+    _file(tmp_path / ".crc/cache/crc_microshift_vfkit_4.21.0_$USER.crcbundle", 1)
+    assert crc_disk.unused_bundles(crc_disk.collect(tmp_path), {"4.22.13"}) == ()
+
+
+def test_nonfinite_threshold_keeps_default() -> None:
+    assert crc_disk.dir_limit_bytes({"CRC_DIR_SIZE_LIMIT_GB": "inf"}) == 50 * 1024**3

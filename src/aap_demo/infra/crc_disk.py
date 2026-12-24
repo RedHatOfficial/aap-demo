@@ -8,6 +8,7 @@ reports and names the command that frees the space; the user runs it.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shlex
@@ -38,7 +39,9 @@ CRC_VERSION_TIMEOUT_SECONDS = 10.0
 
 #: The version inside a bundle name, as in
 #: ``crc_microshift_vfkit_4.22.13_arm64.crcbundle``.
-_BUNDLE_VERSION_RE = re.compile(r"_(\d+\.\d+\.\d+)_")
+_BUNDLE_VERSION_RE = re.compile(
+    r"crc_microshift_[a-zA-Z0-9-]+_(\d+\.\d+\.\d+)_[a-zA-Z0-9-]+\.crcbundle"
+)
 
 
 @dataclass(frozen=True)
@@ -72,7 +75,7 @@ def collect(home: Path) -> DirUsage:
     directory.
     """
     crc_dir = Path(home) / ".crc"
-    if not crc_dir.is_dir():
+    if crc_dir.is_symlink() or not crc_dir.is_dir():
         return DirUsage(crc_dir=crc_dir, exists=False)
 
     total = cache = logs = machines = 0
@@ -114,7 +117,7 @@ def collect(home: Path) -> DirUsage:
 
 
 def _bundle_version(name: str) -> Optional[str]:
-    match = _BUNDLE_VERSION_RE.search(name)
+    match = _BUNDLE_VERSION_RE.fullmatch(name)
     return match.group(1) if match else None
 
 
@@ -136,9 +139,9 @@ def format_bytes(size: int) -> str:
 
 
 def in_use_versions(
-    home: Path, *, crc_version_output: str = "", requested: Iterable[str] = ()
-) -> Set[str]:
-    """The versions whose bundles must be kept.
+    home: Path, *, crc_version_output: Optional[str] = None, requested: Iterable[str] = ()
+) -> Optional[Set[str]]:
+    """The versions to keep, or None when live use cannot be ruled out.
 
     Three optional sources: the bundle the VM was built from (read from the
     machine config, so a stopped VM still counts), the bundle the installed
@@ -150,7 +153,11 @@ def in_use_versions(
     vm_version = infra_crc.machine_bundle_version(Path(home))
     if vm_version:
         versions.add(vm_version)
-    bundled = infra_crc.bundled_microshift_version(crc_version_output)
+    elif (home / ".crc" / "machines" / "crc").exists():
+        return None
+    bundled = infra_crc.bundled_microshift_version(crc_version_output or "")
+    if crc_version_output is not None and not bundled:
+        return None
     if bundled:
         versions.add(bundled)
     for value in requested:
@@ -182,8 +189,10 @@ def version_in_use(bundle_version: Optional[str], in_use: Iterable[str]) -> bool
     return False
 
 
-def unused_bundles(usage: DirUsage, in_use: Iterable[str]) -> Tuple[BundleFile, ...]:
+def unused_bundles(usage: DirUsage, in_use: Optional[Iterable[str]]) -> Tuple[BundleFile, ...]:
     """Cached bundles no in-use version needs. Safe with CRC stopped."""
+    if in_use is None:
+        return ()
     wanted = tuple(in_use)
     return tuple(bundle for bundle in usage.bundles if not version_in_use(bundle.version, wanted))
 
@@ -206,18 +215,12 @@ def crc_version_output(runner: Any) -> str:
 def remove_command(paths: Iterable[Path], home: Path) -> str:
     """The ``rm`` line that frees the named bundles, and nothing else.
 
-    Paths under ``home`` show as ``~/...``; a space in one uses ``$HOME``
-    because a tilde inside quotes would not expand. Other paths are quoted.
+    Leave the home prefix expandable and quote the rest as one shell word.
     """
     shown = []
     for path in paths:
         text = display_path(Path(path), home)
-        if " " not in text:
-            shown.append(text)
-        elif text.startswith("~/"):
-            shown.append('"$HOME' + text[1:] + '"')
-        else:
-            shown.append(shlex.quote(text))
+        shown.append("~/" + shlex.quote(text[2:]) if text.startswith("~/") else shlex.quote(text))
     return "rm " + " ".join(shown)
 
 
@@ -243,4 +246,6 @@ def _env_gib(env: Optional[Mapping[str, str]], name: str, default_gb: float) -> 
         value = float(raw)
     except ValueError:
         return default_gb
-    return value if value > 0 else 0.0
+    if not math.isfinite(value * GIB):
+        return default_gb
+    return max(value, 0.0)

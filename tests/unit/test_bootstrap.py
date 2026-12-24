@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import os
 import subprocess
 import sys
 import urllib.error
@@ -1380,10 +1379,10 @@ def test_microshift_volume_floor_is_checked_before_crc(app_ctx):
 
 
 def _size_file(path: Path, size: int) -> Path:
-    """A sparse file of ``size`` bytes: measured, never written."""
+    """Keep fixtures small even on filesystems without sparse files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"")
-    os.truncate(str(path), size)
+    assert size <= 65536
+    path.write_bytes(bytes(size))
     return path
 
 
@@ -1391,7 +1390,7 @@ def _crc_disk_home(tmp_path: Path, version: str = "4.22.13") -> Path:
     """A ``~/.crc`` whose only bundle is the one the VM was built from."""
     _size_file(
         tmp_path / ".crc" / "cache" / f"crc_microshift_vfkit_{version}_arm64.crcbundle",
-        2 * 1024**3,
+        2048,
     )
     machine = tmp_path / ".crc" / "machines" / "crc"
     machine.mkdir(parents=True, exist_ok=True)
@@ -1405,7 +1404,7 @@ def test_warn_crc_disk_names_unused_bundles_and_the_command_that_frees_them(
     app_ctx, tmp_path, monkeypatch
 ) -> None:
     home = _crc_disk_home(tmp_path)
-    _size_file(home / ".crc" / "cache" / "crc_microshift_vfkit_4.21.0_arm64.crcbundle", 3 * 1024**3)
+    _size_file(home / ".crc" / "cache" / "crc_microshift_vfkit_4.21.0_arm64.crcbundle", 3072)
     app_ctx.runner.ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
     monkeypatch.setattr(bootstrap.crc_disk, "free_disk_bytes", lambda _path: 500 * 1024**3)
 
@@ -1436,7 +1435,8 @@ def test_warn_crc_disk_is_quiet_for_a_healthy_directory(app_ctx, tmp_path, monke
 
 def test_warn_crc_disk_warns_over_the_size_limit(app_ctx, tmp_path, monkeypatch) -> None:
     home = _crc_disk_home(tmp_path)
-    _size_file(home / ".crc" / "machines" / "crc" / "disk.img", 60 * 1024**3)
+    _size_file(home / ".crc" / "machines" / "crc" / "disk.img", 61440)
+    monkeypatch.setattr(bootstrap.crc_disk, "dir_limit_bytes", lambda _env: 51200)
     app_ctx.runner.ok("crc version", stdout="CRC version: 2.64.0\nMicroShift version: 4.22.13\n")
     monkeypatch.setattr(bootstrap.crc_disk, "free_disk_bytes", lambda _path: 500 * 1024**3)
 
@@ -1444,8 +1444,9 @@ def test_warn_crc_disk_warns_over_the_size_limit(app_ctx, tmp_path, monkeypatch)
 
     warnings = "\n".join(app_ctx.console.stderr_lines)
     printed = "\n".join(app_ctx.console.stdout_lines)
-    assert "over the 50.0 GiB limit (CRC_DIR_SIZE_LIMIT_GB)" in warnings
-    assert "2.0 GiB cache, 0 B logs, 60.0 GiB machines" in printed
+    assert "over the 51200 B limit (CRC_DIR_SIZE_LIMIT_GB)" in warnings
+    config = home / ".crc" / "machines" / "crc" / "config.json"
+    assert f"2048 B cache, 0 B logs, {61440 + config.stat().st_size} B machines" in printed
 
 
 def test_warn_crc_disk_warns_when_free_space_is_low(app_ctx, tmp_path, monkeypatch) -> None:

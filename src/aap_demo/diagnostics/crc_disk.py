@@ -25,7 +25,7 @@ class DiskProbe:
     home: Path
     usage: Callable[[], infra_disk.DirUsage]
     free_bytes: Callable[[], Optional[int]]
-    in_use: Callable[[], Set[str]]
+    in_use: Callable[[], Optional[Set[str]]]
     dir_limit_bytes: int
     min_free_bytes: int
 
@@ -33,7 +33,7 @@ class DiskProbe:
     def live(cls, ctx: Any) -> "DiskProbe":
         home = user_home(ctx.env)
 
-        def collect_in_use() -> Set[str]:
+        def collect_in_use() -> Optional[Set[str]]:
             return infra_disk.in_use_versions(
                 home,
                 crc_version_output=infra_disk.crc_version_output(ctx.runner),

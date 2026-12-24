@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Iterable, List, Optional
 
@@ -16,10 +15,10 @@ GIB = 1024**3
 
 
 def _file(path: Path, size: int) -> Path:
-    """A sparse file of ``size`` bytes: measured, never written."""
+    """Keep fixtures small even on filesystems without sparse files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"")
-    os.truncate(str(path), size)
+    assert size <= 65536
+    path.write_bytes(bytes(size))
     return path
 
 
@@ -30,17 +29,13 @@ def _usage(
     total = 0
     cache_bytes = 0
     for version in cache_versions:
-        path = _file(
-            tmp_path / ".crc" / "cache" / f"crc_microshift_vfkit_{version}_arm64.crcbundle",
-            2 * GIB,
-        )
+        path = tmp_path / ".crc" / "cache" / f"crc_microshift_vfkit_{version}_arm64.crcbundle"
         bundles.append(
             infra_disk.BundleFile(name=path.name, path=path, bytes=2 * GIB, version=version)
         )
         total += 2 * GIB
         cache_bytes += 2 * GIB
     if log_bytes:
-        _file(tmp_path / ".crc" / "machines" / "crc" / "vfkit.log", log_bytes)
         total += log_bytes
     return infra_disk.DirUsage(
         crc_dir=tmp_path / ".crc",
@@ -146,8 +141,8 @@ def test_unreadable_free_space_is_informational(tmp_path: Path) -> None:
 
 def test_a_stopped_vms_bundle_still_counts_as_in_use(tmp_path: Path) -> None:
     """CRC stopped: the in-use set comes from the machine config; no runner is involved."""
-    _file(tmp_path / ".crc" / "cache" / "crc_microshift_vfkit_4.22.13_arm64.crcbundle", 2 * GIB)
-    _file(tmp_path / ".crc" / "cache" / "crc_microshift_vfkit_4.21.0_arm64.crcbundle", 2 * GIB)
+    _file(tmp_path / ".crc" / "cache" / "crc_microshift_vfkit_4.22.13_arm64.crcbundle", 1024)
+    _file(tmp_path / ".crc" / "cache" / "crc_microshift_vfkit_4.21.0_arm64.crcbundle", 1024)
     machine = tmp_path / ".crc" / "machines" / "crc"
     machine.mkdir(parents=True)
     (machine / "config.json").write_text(
