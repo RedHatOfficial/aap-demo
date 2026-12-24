@@ -6,7 +6,6 @@ import base64
 import json
 import socket
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -139,10 +138,9 @@ def _starting(app_ctx, monkeypatch, status: str) -> FakeRunner:
     app_ctx.env = {
         "AAP_DEMO_CRC_STABILITY_ATTEMPTS": "3",
         "AAP_DEMO_CRC_STABILITY_SLEEP": "0",
-        # Keep the stale-socket preflight (issue #398) away from the real
-        # ~/.crc of whatever machine runs the tests.
-        "HOME": tempfile.mkdtemp(),
     }
+    # Never use the host VM when deciding whether to pass -b.
+    app_ctx.env.setdefault("HOME", str(app_ctx.paths.cache_dir / "no-vm-home"))
     monkeypatch.setattr(runtime.ssh_mod, "detect_ssh_key", lambda _: Path("/tmp/fake-crc-key"))
     runner = FakeRunner().ok("crc start")
     runner.ok(
@@ -457,7 +455,7 @@ def test_a_bind_error_with_a_competing_start_keeps_the_generic_hint(
 @pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
 def test_start_proceeds_when_a_running_vm_has_its_socket(app_ctx, tmp_path, monkeypatch) -> None:
     # The socket exists and is live because the VM is up: detection must be
-    # silent and no host probe may run at all.
+    # silent and skip the Unix socket probes. TCP port checks are independent.
     _plant_docker_socket(tmp_path, monkeypatch)
     runner = _starting(app_ctx, monkeypatch, "Running")
     app_ctx.env["HOME"] = str(tmp_path)
@@ -465,6 +463,6 @@ def test_start_proceeds_when_a_running_vm_has_its_socket(app_ctx, tmp_path, monk
     runtime.start(app_ctx, sleep=lambda _s: None)
 
     assert runner.called("crc start")
-    assert not runner.called("lsof")
-    assert not runner.called("ps")
+    assert not runner.called("lsof -nP -U")
+    assert not runner.called("ps -axo command=")
     assert "CRC cluster started" in app_ctx.console.stdout
