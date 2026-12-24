@@ -100,11 +100,10 @@ NAMESPACE=aap
 def _run(script_path: Path, *, choice: bytes | None = None) -> subprocess.CompletedProcess:
     """Keep the terminal open until Bash consumes the selection, even on slow runners."""
     env = dict(os.environ)
-    env.update(
-        SUBSCRIPTION_INTERACTIVE="false" if choice is None else "true",
-        REDHAT_SUBSCRIPTION_USERNAME="test-user",
-        REDHAT_SUBSCRIPTION_PASSWORD="test-password",
-    )
+    # The stub records curl arguments. Never inherit real credentials.
+    env.pop("REDHAT_SUBSCRIPTION_USERNAME", None)
+    env.pop("REDHAT_SUBSCRIPTION_PASSWORD", None)
+    env["SUBSCRIPTION_INTERACTIVE"] = "false" if choice is None else "true"
 
     def run(stdin: int) -> subprocess.CompletedProcess:
         return subprocess.run(
