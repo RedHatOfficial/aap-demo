@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from aap_demo import data as packaged
-from aap_demo.cluster import coredns, preflight, pull_secret
+from aap_demo.cluster import coredns, host_conflicts, preflight, pull_secret
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core import config as config_mod
@@ -868,6 +868,7 @@ def _create(
     _require_host_fit(vm_cpus, vm_memory, host_info)
     _warn_crc_disk(ctx, home, target)
 
+    host_conflicts.check(ctx)
     bundled, upgraded = infra_crc.ensure_managed_crc(ctx, which=which)
     if upgraded and existing_vm:
         # The VM keeps its own MicroShift bundle (#534). The new CRC binary

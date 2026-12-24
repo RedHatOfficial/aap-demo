@@ -195,6 +195,25 @@ def test_a_failed_host_network_access_setting_is_reported(
         assert "CRC host network access: on" not in out
 
 
+def test_create_stops_before_any_crc_work_when_host_conflicts_block_it(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    # #381: the host conflict check runs before crc setup/start, so a held
+    # port fails early instead of after the bundle download and crc setup.
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Unknown"}')
+
+    def boom(ctx):
+        raise AapDemoError("CRC cannot start: host port(s) in use: 2222 (node, pid 9)")
+
+    monkeypatch.setattr(bootstrap.host_conflicts, "check", boom)
+    with pytest.raises(AapDemoError, match="host port"):
+        bootstrap.create(
+            app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda name: "/bin/" + name
+        )
+    assert "crc setup" not in runner.commands
+    assert "crc start" not in runner.commands
+
+
 def test_create_refuses_a_cluster_that_is_already_running(app_ctx, tmp_path) -> None:
     _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Running"}')
     try:

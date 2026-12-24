@@ -29,6 +29,31 @@ def test_stop_reports_success_when_crc_stop_succeeds(app_ctx) -> None:
     assert "CRC cluster stopped" in app_ctx.console.stdout
 
 
+def test_start_runs_the_host_conflict_check_before_crc_start(app_ctx, monkeypatch) -> None:
+    # #381: same host checks create runs, before crc start tries to bind.
+    runner = _starting(app_ctx, monkeypatch, "Running")
+    events: list = []
+    monkeypatch.setattr(
+        runtime.host_conflicts, "check", lambda ctx: events.append(len(runner.calls))
+    )
+    runtime.start(app_ctx, sleep=lambda _s: None)
+    # The check saw zero runner calls: it ran before crc start, the first one.
+    assert events == [0]
+    assert "crc start" in runner.commands
+
+
+def test_start_stops_before_crc_when_host_conflicts_block_it(app_ctx, monkeypatch) -> None:
+    runner = _starting(app_ctx, monkeypatch, "Running")
+
+    def boom(ctx):
+        raise AapDemoError("CRC cannot start: host port(s) in use: 2222 (node, pid 9)")
+
+    monkeypatch.setattr(runtime.host_conflicts, "check", boom)
+    with pytest.raises(AapDemoError, match="host port"):
+        runtime.start(app_ctx, sleep=lambda _s: None)
+    assert "crc start" not in runner.commands
+
+
 def test_idle_shows_the_current_state(app_ctx) -> None:
     runner = FakeRunner()
     runner.ok(

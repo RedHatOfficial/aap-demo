@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from aap_demo.cluster import aap as aap_mod
-from aap_demo.cluster import coredns, kubeconfig, preflight, pull_secret
+from aap_demo.cluster import coredns, host_conflicts, kubeconfig, preflight, pull_secret
 from aap_demo.cluster import scc as scc_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, env_number
@@ -94,6 +94,7 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
     show that the cluster started.
     """
     preflight.require_local_kubeconfig(ctx)
+    host_conflicts.check(ctx)
     ctx.console.out("")
     ctx.console.step("aap-demo start - Starting CRC cluster...")
     stale = infra_crc.stale_docker_socket(ctx.runner, user_home(ctx.env))

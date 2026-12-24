@@ -182,3 +182,8 @@
 - Add static and live regression coverage for generated claims and user configuration.
 - Disabling `product-demos-base` revokes owned demo access with UID checks, preserves shared
   bindings and supports retry after failed cleanup (#516).
+- `create` and `start` preflight the host before CRC comes up: the ports CRC needs on
+  127.0.0.1 (2222, 80, 443), running Podman machines, and VMs sharing a MAC address with the
+  CRC VM. A confirmed conflict stops the run and names the owner. Unknown owners trigger a warning,
+  since CRC cannot move these ports. A running Podman machine or a duplicate MAC warns with
+  the stop command; interactive runs offer to stop the conflict. From #381.
