@@ -278,6 +278,7 @@ attach_subscription() {
     }')
 
   subscriptions_response=$(curl -sk -u "${aap_username}:${aap_password}" \
+    --connect-timeout 10 --max-time 30 \
     -X POST \
     -H "Content-Type: application/json" \
     -d "$subscriptions_payload" \
@@ -348,23 +349,19 @@ attach_subscription() {
         )] | .[0].subscription_id) //
         empty
       ' 2>/dev/null)
-      if [ -n "$subscription_id" ]; then
-        selected_name=$(echo "$subscriptions_response" | jq -r --arg id "$subscription_id" '.[] | select(.subscription_id == $id) | .subscription_name' 2>/dev/null)
-        info "Auto-selected: $selected_name"
-        # Skip to attach step
-        return 0
-      else
+      if [ -z "$subscription_id" ]; then
         error "No valid subscription available"
         return 1
       fi
-    fi
-
-    if ! [[ "$selection" =~ ^[0-9]+$ ]] || [ "$selection" -lt 1 ] || [ "$selection" -gt "$sub_count" ]; then
+      selected_name=$(echo "$subscriptions_response" | jq -r --arg id "$subscription_id" '.[] | select(.subscription_id == $id) | .subscription_name' 2>/dev/null)
+      info "Auto-selected: $selected_name"
+      # Fall through to the attach step with the auto-selected subscription.
+    elif ! [[ "$selection" =~ ^[0-9]+$ ]] || [ "$selection" -lt 1 ] || [ "$selection" -gt "$sub_count" ]; then
       error "Invalid selection: $selection"
       return 1
+    else
+      subscription_id=$(echo "$sub_list" | jq -r ".[$(($selection - 1))].subscription_id" 2>/dev/null)
     fi
-
-    subscription_id=$(echo "$sub_list" | jq -r ".[$(($selection - 1))].subscription_id" 2>/dev/null)
   else
     # Automatic mode: Prefer Developer subscription, fall back to any AAP subscription
     subscription_id=$(echo "$subscriptions_response" | jq -r '
@@ -402,6 +399,7 @@ attach_subscription() {
   attach_payload=$(jq -n --arg id "$subscription_id" '{subscription_id: $id}')
 
   attach_response=$(curl -sk -u "${aap_username}:${aap_password}" \
+    --connect-timeout 10 --max-time 30 \
     -X POST \
     -H "Content-Type: application/json" \
     -d "$attach_payload" \
