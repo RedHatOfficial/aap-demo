@@ -112,7 +112,11 @@ def add_schema_arguments(
         }
 
         prop_type = prop.get("type")
-        if prop_type == "boolean":
+        if prop_type == "boolean" and len(flags) == 2 and flags[1] == "--no-" + flags[0][2:]:
+            # BooleanOptionalAction derives the negative spelling from the positive one.
+            flags = flags[:1]
+            kwargs["action"] = argparse.BooleanOptionalAction
+        elif prop_type == "boolean":
             # From the schema: a saved true must not turn the flag into an off switch.
             kwargs["action"] = "store_true" if not prop.get("default") else "store_false"
         elif prop_type in _TYPES:

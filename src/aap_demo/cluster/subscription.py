@@ -1,8 +1,9 @@
-"""Attach a subscription to AAP when the user has agreed to.
+"""Attach a subscription to AAP unless the user opted out.
 
-Attaching uses up the subscription's capacity, so it is off by default. See
-ADRs 036 and 048. The manifest is a credential: it is read only to send it to this AAP
-over a verified connection, and its content never reaches logs or errors.
+Applying uses up the subscription's capacity, so it is on by default and saving the
+manifest is the explicit act. See ADRs 036 and 048. The manifest is a credential: it is
+read only to send it to this AAP over a verified connection, and its content never
+reaches logs or errors.
 """
 
 from __future__ import annotations
@@ -107,12 +108,15 @@ def _call(
 
 
 def _agreed(ctx: AppContext, manifest: Path, shown: str, read: Callable[[str], str]) -> bool:
-    if ctx.config.get("deploy.auto_license", False):
+    if ctx.config.get("deploy.auto_license", True):
         return True
-    # --yes answers the tool's own questions. It doesn't agree to spend a license.
+    # The user opted out. --yes answers the tool's own questions; it doesn't opt back in.
     if ctx.assume_yes or not prompts.can_ask(ctx.env):
         ctx.console.note(f"AAP has no subscription. Found {shown}, and did not apply it.")
-        ctx.console.note("To apply it: aap-demo deploy --auto-license")
+        ctx.console.note(
+            "Auto-licensing is off. To apply it: set deploy.auto_license to true, "
+            "or remove --no-auto-license."
+        )
         return False
     return prompts.confirm(
         f"Apply {manifest.name} to this AAP? It uses capacity from your subscription. [y/N]: ",
@@ -145,13 +149,12 @@ def ensure(
         if isinstance(info, dict) and info.get("valid_key"):
             return
 
+        # An empty license_info object is the controller's unlicensed
+        # response. An absent or malformed field is not consent to attach.
+        if not isinstance(info, dict) or (info and info.get("valid_key") is not False):
+            ctx.console.warn("Subscription skipped. AAP did not confirm license status.")
+            return
         if auto_attach_subscription:
-            # The controller returns an empty license_info object when unlicensed.
-            if not isinstance(info, dict) or (info and info.get("valid_key") is not False):
-                ctx.console.warn(
-                    "Developer subscription skipped. AAP did not confirm license status."
-                )
-                return
             developer_subscription.attach(ctx, call=call, read=read)
             return
 
@@ -164,9 +167,15 @@ def ensure(
             folder = display_path(ctx.paths.config_dir, home)
             ctx.console.note("AAP has no subscription, so it can't register hosts yet.")
             ctx.console.note(f"Save a manifest in {folder}/ or pass --manifest PATH.")
-            ctx.console.note(
-                f"Then run aap-demo deploy --auto-license. Get one: {MANIFEST_DOWNLOAD}"
-            )
+            if ctx.config.get("deploy.auto_license", True):
+                ctx.console.note(
+                    f"The next deploy applies it automatically. Get one: {MANIFEST_DOWNLOAD}"
+                )
+            else:
+                ctx.console.note(
+                    "Auto-licensing is off, so enable it to apply one automatically. "
+                    f"Get one: {MANIFEST_DOWNLOAD}"
+                )
             return
 
         shown = display_path(manifest, home)

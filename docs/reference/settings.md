@@ -114,8 +114,11 @@ A value of `0` turns that warning off. A blank or unparseable value keeps the de
 | Cluster certificate | `~/.local/state/aap-demo/certs/` |
 | Cache | `~/.cache/aap-demo` |
 
-`deploy` applies a subscription manifest only if you agree. `--auto-license`, `AAP_DEMO_AUTO_LICENSE=true`, or
-`aap-demo config set auto-license true` applies it without asking. See [Subscription](../guides/subscription.md).
+`deploy` applies a found subscription manifest automatically: saving it is the explicit act, and
+attaching uses capacity from your subscription. Opt out with `--no-auto-license`,
+`AAP_DEMO_AUTO_LICENSE=false`, or `aap-demo config set auto-license false`; with auto-licensing
+off, `deploy` asks first and the answer defaults to no. See
+[Subscription](../guides/subscription.md).
 
 Cluster commands stop if the kubeconfig points at a remote API server, which `oc login` can cause. Set
 `AAP_DEMO_ALLOW_REMOTE_KUBECONFIG=true` to target that server on purpose.
