@@ -164,14 +164,11 @@ def test_sync_uses_first_file_in_kubeconfig_list(app_ctx, fake_runner, tmp_path,
     assert app_ctx.kube_env()["KUBECONFIG"] == chain
 
 
-def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monkeypatch):
+def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monkeypatch, symlinks):
     shared = tmp_path / "shared.yaml"
     shared.write_text(SAMPLE_KUBECONFIG)
     link = tmp_path / "link.yaml"
-    try:
-        link.symlink_to(shared)
-    except OSError as exc:
-        pytest.skip(f"cannot create symlink on this host: {exc}")
+    link.symlink_to(shared)
     app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(link)}
     monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
@@ -185,16 +182,13 @@ def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monk
 
 
 def test_sync_preserves_existing_contexts_through_a_managed_symlink(
-    app_ctx, fake_runner, tmp_path, monkeypatch
+    app_ctx, fake_runner, tmp_path, monkeypatch, symlinks
 ):
     managed = app_ctx.paths.kubeconfig
     shared = tmp_path / "shared.yaml"
     shared.write_text(SAMPLE_KUBECONFIG)
     managed.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        managed.symlink_to(shared)
-    except OSError as exc:
-        pytest.skip(f"cannot create symlink on this host: {exc}")
+    managed.symlink_to(shared)
     app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(tmp_path / "selected.yaml")}
     monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')

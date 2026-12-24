@@ -96,4 +96,7 @@ def symlinks(_can_symlink: bool) -> None:
     Windows allows it only in an elevated shell or with Developer Mode on.
     """
     if not _can_symlink:
-        pytest.skip("this account cannot create symlinks (Windows: enable Developer Mode)")
+        pytest.skip(
+            "this account cannot create symlinks (Windows: enable Developer "
+            "Mode or grant the symlink-creation privilege)"
+        )
