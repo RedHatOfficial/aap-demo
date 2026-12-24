@@ -2,11 +2,6 @@
 
 ## Unreleased
 
-- CRC installs and upgrades now stop a stale `crc daemon` on Windows too: the
-  installer lists processes with the same per-OS command `diagnose` uses (PowerShell
-  CIM on Windows, `ps` elsewhere) and stops only a daemon running from a different
-  binary than the one just installed, instead of probing Unix socket files and
-  blanket-`pkill`ing. (#454)
 - AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
   merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
   With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
@@ -30,6 +25,11 @@
   path in its vars file; the stored read-only robot file is the durable record
   here. Set `AMCE_QUAY_PULL_TOKEN` (or delete the file) to rotate credentials.
 
+- CRC installs and upgrades now stop a stale `crc daemon` on Windows too: the
+  installer lists processes with the same per-OS command `diagnose` uses (PowerShell
+  CIM on Windows, `ps` elsewhere) and stops only a daemon running from a different
+  binary than the one just installed, instead of probing Unix socket files and
+  blanket-`pkill`ing. (#454)
 - `amce`: the preloaded-image Helm values replacement no longer requires the
   portal image block to be exactly six lines. Configuring the registry pull
   secret expands `pullSecrets: []` into a two-line list before the

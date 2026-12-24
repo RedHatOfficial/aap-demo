@@ -489,7 +489,7 @@ def test_stop_stale_daemon_stops_a_daemon_from_another_binary_on_windows(
     app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Windows"
     _listable(monkeypatch)
     installed = Path(r"C:\Program Files\Red Hat OpenShift Local\crc.exe")
-    stopper = tuple(crc_install.STOPPERS["Windows"])
+    stopper = tuple(crc_install.WINDOWS_STOPPER)
     fake_runner.register(stopper, CompletedCommand(argv=stopper, returncode=0))
     fake_runner.ok(
         "powershell -NoProfile -NonInteractive -Command",
@@ -498,7 +498,12 @@ def test_stop_stale_daemon_stops_a_daemon_from_another_binary_on_windows(
 
     crc_install._stop_stale_daemon(app_ctx, installed)
 
-    assert stopper in [c.argv for c in fake_runner.calls]
+    stops = [c for c in fake_runner.calls if c.argv == stopper]
+    assert len(stops) == 1
+    assert stops[0].env == {
+        "AAP_STALE_CRC_PATH": r"C:\Users\old\crc.exe",
+        "AAP_STALE_CRC_COMMAND": r'"C:\Users\old\crc.exe" daemon',
+    }
 
 
 def test_stop_stale_daemon_leaves_a_daemon_from_the_installed_binary_alone_on_windows(
@@ -523,13 +528,13 @@ def test_stop_stale_daemon_stops_a_unix_daemon_from_another_binary(
 ) -> None:
     app_ctx.env["AAP_DEMO_CRC_INSTALL_OS"] = "Linux"
     _listable(monkeypatch)
-    fake_runner.ok("ps -axo command=", "/usr/local/bin/crc daemon\n")
-    stopper = tuple(crc_install.DEFAULT_STOPPER)
+    fake_runner.ok("ps -axo command=", "/usr/local/bin/crc daemon\n/usr/bin/crc daemon\n")
+    stopper = ("pkill", "-f", "^/usr/local/bin/crc[[:space:]]+daemon([[:space:]]|$)")
     fake_runner.register(stopper, CompletedCommand(argv=stopper, returncode=0))
 
-    crc_install._stop_stale_daemon(app_ctx, tmp_path / ".local" / "bin" / "crc")
+    crc_install._stop_stale_daemon(app_ctx, Path("/usr/bin/crc"))
 
-    assert stopper in [c.argv for c in fake_runner.calls]
+    assert [c.argv for c in fake_runner.calls if c.argv[0] == "pkill"] == [stopper]
 
 
 def test_stop_stale_daemon_ignores_start_and_version_processes(
@@ -568,11 +573,12 @@ def test_stop_stale_daemon_gives_up_when_the_listing_fails(
 
 
 def test_windows_stopper_stops_only_daemon_command_lines() -> None:
-    argv = crc_install.STOPPERS["Windows"]
+    argv = crc_install.WINDOWS_STOPPER
     script = argv[-1]
     assert argv[:4] == ("powershell", "-NoProfile", "-NonInteractive", "-Command")
     assert "Name='crc.exe'" in script  # the same query the shared lister uses
-    assert "$tok -eq 'daemon'" in script  # start, stop, and version are not daemons
+    assert "$_.ExecutablePath -eq $env:AAP_STALE_CRC_PATH" in script
+    assert "$_.CommandLine.Trim() -ceq $env:AAP_STALE_CRC_COMMAND" in script
     assert "Stop-Process -Id $_.ProcessId -Force" in script
     assert "-ErrorAction SilentlyContinue" in script
 

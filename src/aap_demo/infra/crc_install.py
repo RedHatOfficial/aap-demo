@@ -11,13 +11,14 @@ import gzip
 import hashlib
 import os
 import platform
+import re
 import shutil
 import stat
 import tarfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Callable, Dict, List, Mapping, Optional, Tuple, cast
+from typing import IO, Any, Callable, Dict, List, Mapping, Optional, cast
 
 from aap_demo.core import prompts
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
@@ -426,24 +427,18 @@ INSTALL_METHODS: Dict[str, InstallMethod] = {
 }
 
 
-#: How to stop a stale ``crc daemon``, per OS. Windows has no ``pkill``: the
-#: CIM query re-finds the daemon processes the way the shared lister does and
-#: stops them by id. Every other OS has ``pkill``.
-DEFAULT_STOPPER: Tuple[str, ...] = ("pkill", "-f", "crc daemon")
-STOPPERS: Dict[str, Tuple[str, ...]] = {
-    "Windows": (
-        "powershell",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Get-CimInstance Win32_Process -Filter \"Name='crc.exe'\" "
-        "| Where-Object { $cl = $_.CommandLine; if ($cl) { $tok = ''; "
-        "if ($cl.TrimStart().StartsWith('\"')) { $tok = (($cl -replace '^\\s*\"[^\"]+\"', '') "
-        "-split '\\s+')[0] } else { $tok = ($cl -split '\\s+')[1] }; "
-        "if ($tok -eq 'daemon') { Stop-Process -Id $_.ProcessId -Force "
-        "-ErrorAction SilentlyContinue } } }",
-    ),
-}
+# Recheck the exact executable and command line at stop time. Pass process
+# data as environment values so paths never become PowerShell source.
+WINDOWS_STOPPER = (
+    "powershell",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "Get-CimInstance Win32_Process -Filter \"Name='crc.exe'\" "
+    "| Where-Object { $_.ExecutablePath -eq $env:AAP_STALE_CRC_PATH "
+    "-and $_.CommandLine -and $_.CommandLine.Trim() -ceq $env:AAP_STALE_CRC_COMMAND } "
+    "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+)
 #: A cold PowerShell CIM query can outrun diagnose's probe budget, and an
 #: install is already slow, so listing and stopping get a longer leash.
 STALE_DAEMON_TIMEOUT_SECONDS = 30.0
@@ -467,14 +462,22 @@ def _stop_stale_daemon(ctx: Any, installed: Path) -> None:
         for line in crc_host.daemon_lines(listing)
         if crc_host.runs_other_binary(line, str(installed), system)
     ]
-    if not stale:
-        return
-    try:
-        ctx.runner.run(
-            list(STOPPERS.get(system, DEFAULT_STOPPER)), timeout=STALE_DAEMON_TIMEOUT_SECONDS
-        )
-    except Exception:  # noqa: BLE001 - a failed stop must not fail the install
-        pass
+    for line in stale:
+        program, _ = crc_host.split_command(line)
+        try:
+            if system == "Windows":
+                ctx.runner.run(
+                    list(WINDOWS_STOPPER),
+                    env={"AAP_STALE_CRC_PATH": program, "AAP_STALE_CRC_COMMAND": line},
+                    timeout=STALE_DAEMON_TIMEOUT_SECONDS,
+                )
+            else:
+                # Anchor the executable and subcommand, not an arbitrary
+                # substring in another process's arguments.
+                pattern = "^" + re.escape(program) + "[[:space:]]+daemon([[:space:]]|$)"
+                ctx.runner.run(["pkill", "-f", pattern], timeout=STALE_DAEMON_TIMEOUT_SECONDS)
+        except Exception:  # best effort, as for the initial listing
+            continue
 
 
 def remove_old_bundle_cache(home: Path, version: str) -> int:
