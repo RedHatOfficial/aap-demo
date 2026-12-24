@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from aap_demo.cluster.aap import condition_is_complete
-from aap_demo.diagnostics import crc_host
+from aap_demo.diagnostics import crc_disk, crc_host
 from aap_demo.infra import crc as infra_crc
 
 Level = str  # "pass" | "fail" | "warn" | "info"
@@ -348,9 +348,18 @@ def _check_dns(runner: Any, rec: _Recorder) -> None:
 
 
 def run(
-    runner: Any, namespace: str, *, host: Optional[crc_host.HostProbe] = None
+    runner: Any,
+    namespace: str,
+    *,
+    host: Optional[crc_host.HostProbe] = None,
+    disk: Optional[crc_disk.DiskProbe] = None,
 ) -> DiagnoseReport:
-    """Ports ``cmd_diagnose``, plus host-side CRC checks when ``host`` is given."""
+    """Ports ``cmd_diagnose``, plus host-side CRC checks when ``host`` is given.
+
+    The disk section (issue #287) follows the host section and precedes the
+    cluster checks, so the report names the space ``~/.crc`` uses whether or
+    not the cluster answers.
+    """
     report = DiagnoseReport()
     rec = _Recorder()
 
@@ -362,6 +371,10 @@ def run(
         unresponsive = findings.unresponsive
         crc_state = findings.crc_state
         crc_status = findings.crc_status
+        report.sections.append(rec.section)
+
+    if disk is not None:
+        crc_disk.check(disk, rec)
         report.sections.append(rec.section)
 
     reachable = _check_cluster(

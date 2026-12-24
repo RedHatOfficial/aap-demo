@@ -33,7 +33,7 @@ from aap_demo.core.output import is_structured
 from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import kubectl
 from aap_demo.exec import ssh as ssh_mod
-from aap_demo.infra import bundle_fetch, bundle_mirror, ocp_version
+from aap_demo.infra import bundle_fetch, bundle_mirror, crc_disk, ocp_version
 from aap_demo.infra import crc as infra_crc
 
 CRIO_PULL_SECRET = "/etc/crio/openshift-pull-secret"
@@ -149,6 +149,67 @@ def _require_host_fit(cpus: int, memory_mb: int, host: HostResources) -> None:
             "or crc.cpus and crc.memory_mb in the config file, if one of those sets it."
         ),
     )
+
+
+def _warn_crc_disk(ctx: AppContext, home: Path, target: Optional[ocp_version.Resolved]) -> None:
+    """Warn before create spends more of the OpenShift Local disk (issue #287).
+
+    Reports the size of ``~/.crc``, the free disk under it, and the cached
+    bundles no installed CRC, VM, or requested version uses, with the ``rm``
+    command that frees them. Warns and continues: aap-demo removes nothing
+    from ``~/.crc`` on its own, and the bundle in use is never named.
+    """
+    usage = crc_disk.collect(home)
+    if not usage.exists:
+        return
+    requested: List[str] = []
+    if target is not None:
+        requested.append(target.version)
+    requested.append(infra_crc.requested_version(ctx))
+    in_use = crc_disk.in_use_versions(
+        home,
+        crc_version_output=crc_disk.crc_version_output(ctx.runner),
+        requested=requested,
+    )
+    unused = crc_disk.unused_bundles(usage, in_use)
+    limit = crc_disk.dir_limit_bytes(ctx.env)
+    floor = crc_disk.min_free_bytes(ctx.env)
+    free = crc_disk.free_disk_bytes(home)
+    over = limit > 0 and usage.total_bytes > limit
+    low = floor > 0 and free is not None and free < floor
+    if not (over or low or unused):
+        return
+
+    crc_dir = display_path(usage.crc_dir, home)
+    if over:
+        ctx.console.warn(
+            f"The OpenShift Local directory {crc_dir} is "
+            f"{crc_disk.format_bytes(usage.total_bytes)}, over the "
+            f"{crc_disk.format_bytes(limit)} limit ({crc_disk.DIR_LIMIT_ENV})"
+        )
+        ctx.console.out(
+            f"  {crc_disk.format_bytes(usage.cache_bytes)} cache, "
+            f"{crc_disk.format_bytes(usage.log_bytes)} logs, "
+            f"{crc_disk.format_bytes(usage.machines_bytes)} machines"
+        )
+    if low and free is not None:
+        ctx.console.warn(
+            f"Only {crc_disk.format_bytes(free)} free where {crc_dir} lives "
+            f"(below the {crc_disk.format_bytes(floor)} floor, {crc_disk.MIN_FREE_ENV}); "
+            "create needs room for the bundle and the VM"
+        )
+    for bundle in unused:
+        ctx.console.warn(
+            f"Unused bundle: {display_path(bundle.path, home)} "
+            f"({crc_disk.format_bytes(bundle.bytes)}); no installed CRC, VM, or "
+            "requested version uses it"
+        )
+    if unused:
+        ctx.console.out(
+            "  To free the space: "
+            + crc_disk.remove_command([bundle.path for bundle in unused], home)
+        )
+        ctx.console.out("  aap-demo only reports; it removes nothing from ~/.crc itself")
 
 
 def _ask_vm_size(ctx: AppContext, host: HostResources, *, which: Callable) -> None:
@@ -800,6 +861,7 @@ def _create(
     _ask_vm_size(ctx, host_info, which=which)
     vm_cpus, vm_memory, disk_gb, pv_gb = _resources(ctx)
     _require_host_fit(vm_cpus, vm_memory, host_info)
+    _warn_crc_disk(ctx, home, target)
 
     bundled, upgraded = infra_crc.ensure_managed_crc(ctx, which=which)
     if upgraded and state != infra_crc.STATE_NOT_CREATED:

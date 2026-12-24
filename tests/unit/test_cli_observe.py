@@ -92,6 +92,23 @@ def _stub_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(crc_host.HostProbe, "live", stub)
 
 
+@pytest.fixture(autouse=True)
+def _stub_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The disk section must never measure the developer's real ~/.crc."""
+    from aap_demo.diagnostics import crc_disk
+    from aap_demo.infra import crc_disk as infra_disk
+
+    absent = crc_disk.DiskProbe(
+        home=Path("/nowhere"),
+        usage=lambda: infra_disk.DirUsage(crc_dir=Path("/nowhere/.crc"), exists=False),
+        free_bytes=lambda: None,
+        in_use=lambda: set(),
+        dir_limit_bytes=0,
+        min_free_bytes=0,
+    )
+    monkeypatch.setattr(crc_disk.DiskProbe, "live", classmethod(lambda cls, ctx: absent))
+
+
 def test_diagnose_names_a_hung_crc_instead_of_a_missing_cluster(
     app_ctx: AppContext, fake_runner: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `create` and `diagnose` now report the OpenShift Local disk (#287). `diagnose` gained a disk
+  section: what `~/.crc` holds (cache, logs, the VM), the free space under it, and the cached
+  bundles no installed CRC, VM, or requested version uses, with the exact `rm` command that
+  frees them. `create` warns before it downloads another bundle when `~/.crc` grows over
+  `CRC_DIR_SIZE_LIMIT_GB` (default 50 GiB) or free space drops under `CRC_MIN_FREE_DISK_GB`
+  (default 10 GiB), then continues. Either setting accepts `0` to turn its warning off.
+  aap-demo removes nothing from `~/.crc` on its own.
 - AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
   merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
   With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit

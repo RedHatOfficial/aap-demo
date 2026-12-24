@@ -17,7 +17,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 
 | Command | What it does |
 | --- | --- |
-| `create` | Build the local MicroShift cluster. |
+| `create` | Build the local MicroShift cluster. Warns, then continues, when `~/.crc` grows over `CRC_DIR_SIZE_LIMIT_GB` or free disk drops under `CRC_MIN_FREE_DISK_GB`. See [Settings](settings.md#openshift-local-disk). |
 | `doctor` | Check that this computer can run `create`. `--install-tools` installs the tools `create` requires. The prerequisite list is in the [install guide](../guides/install.md#check-host-prerequisites). |
 | `deploy` | Install AAP. Default channel is `stable-2.7`. See [Choose a version](../guides/choose-a-version.md) and [Subscription](../guides/subscription.md). |
 | `status` | Show the web address, the admin password, and whether things are up, including the current ingress CA trust state. It reports trust; it does not change the trust store. |
@@ -28,7 +28,7 @@ Use `aap-demo addon info NAME` to look up an add-on's installer without connecti
 | `ssh` | Open a shell on the cluster machine. |
 | `oc …` | Run `oc` against this cluster. Everything after `oc` is passed through. |
 | `kubeconfig` | Refresh the login file and the `aap-demo` context in `~/.kube/config`. |
-| `diagnose` | Print a health report: CRC on the host (the `crc` binary, its daemon, the VM's SSH forward), then the cluster. |
+| `diagnose` | Print a health report: CRC on the host (the `crc` binary, its daemon, the VM's SSH forward), the OpenShift Local disk (`~/.crc` size, free space, unused bundles), then the cluster. |
 | `diagnose --ai` | Analyze that report with Cursor Agent, Cursor CLI, or Claude CLI (`AAP_DIAGNOSE_AI_BACKEND`). |
 | `repair` | Fix the usual breakage after the laptop sleeps. |
 | `must-gather` | Collect logs into a folder. An optional path picks the folder. |
