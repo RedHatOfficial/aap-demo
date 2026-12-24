@@ -336,15 +336,14 @@ def run(
     # change must never settle on the previous CSV however long OLM takes,
     # while a same-channel redeploy has nothing to reconcile and only needs
     # the read confirmed stable.
-    previous_csv, _ = olm.subscription_csvs(ctx, ns)
-    previous_channel = olm.subscription_channel(ctx, ns)
+    previous_channel, previous_csv = olm.subscription_snapshot(ctx, ns)
     olm.apply_subscription(ctx, ns, channel)
 
     csv_name = olm.wait_for_csv(
         ctx,
         ns,
         previous_csv=previous_csv,
-        channel_changed=bool(previous_channel) and previous_channel != channel,
+        channel_changed=previous_channel != channel,
         sleep=sleep,
         clock=clock,
     )

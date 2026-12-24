@@ -380,10 +380,45 @@ def test_a_channel_switch_never_settles_on_the_previous_csv(app_ctx) -> None:
     )
 
 
-def test_subscription_channel_reads_the_spec(app_ctx) -> None:
-    """The deploy flow's pre-apply snapshot of ``spec.channel``."""
-    app_ctx.runner = FakeRunner().ok(SUB_READ, stdout="stable-2.7\n")
-    assert olm.subscription_channel(app_ctx, NS) == "stable-2.7"
+@pytest.mark.parametrize(
+    "row, expected",
+    [
+        ("", ("", "")),
+        ("stable-2.6,old,older", ("stable-2.6", "old")),
+        ("stable-2.6,,old", ("stable-2.6", "old")),
+    ],
+)
+def test_subscription_snapshot(app_ctx, row, expected) -> None:
+    app_ctx.runner = FakeRunner().ok(SUB_READ, stdout=row)
+    assert olm.subscription_snapshot(app_ctx, NS) == expected
+    assert "--ignore-not-found" in app_ctx.runner.calls[0].argv
+
+
+def test_failed_snapshot_does_not_look_like_a_fresh_install(app_ctx) -> None:
+    app_ctx.runner = FakeRunner().fail(SUB_READ, stderr="API unavailable")
+    with pytest.raises(AapDemoError):
+        olm.subscription_snapshot(app_ctx, NS)
+
+
+def test_interrupted_confirmation_needs_two_new_reads(app_ctx) -> None:
+    clock = Clock()
+    runner = _subscription(FakeRunner(), "old,old", "", "old,old", "new,old")
+    _csv_exists(runner, "old")
+    _csv_exists(runner, "new")
+    app_ctx.runner = runner
+    assert (
+        olm.wait_for_csv(
+            app_ctx,
+            NS,
+            previous_csv="old",
+            channel_changed=False,
+            attempts=10,
+            interval=1,
+            sleep=clock.sleep,
+            clock=clock,
+        )
+        == "new"
+    )
 
 
 def test_the_wait_keeps_going_until_the_named_csv_exists(app_ctx) -> None:

@@ -408,22 +408,31 @@ def subscription_csvs(ctx: AppContext, namespace: str) -> Tuple[str, str]:
     return current, installed
 
 
-def subscription_channel(ctx: AppContext, namespace: str) -> str:
-    """The AAP Subscription's ``spec.channel``; empty when it is missing.
+def subscription_snapshot(ctx: AppContext, namespace: str) -> Tuple[str, str]:
+    """Read channel and prior CSV together before changing the Subscription.
 
-    The deploy flow reads this before re-applying the Subscription so
-    ``wait_for_csv`` knows whether the channel actually moved — the difference
-    between a wait that must see a new CSV and one that only has to confirm
-    the read is stable.
+    Only a missing resource is a fresh install. Propagate API errors so a failed
+    read cannot accidentally disable the channel-switch guard.
     """
-    return kubectl.jsonpath(
-        ctx.runner,
-        "subscription",
-        SUBSCRIPTION_NAME,
-        "-n",
-        namespace,
-        path="{.spec.channel}",
+    result = ctx.runner.run(
+        [
+            "kubectl",
+            "get",
+            "subscription",
+            SUBSCRIPTION_NAME,
+            "-n",
+            namespace,
+            "--ignore-not-found",
+            "-o",
+            "jsonpath={.spec.channel},{.status.currentCSV},{.status.installedCSV}",
+        ]
     )
+    result.check()
+    row = result.stdout.strip()
+    if not row:
+        return "", ""
+    channel, current, installed = row.split(",", 2)
+    return channel, current or installed
 
 
 def wait_for_csv(
@@ -468,6 +477,7 @@ def wait_for_csv(
         nonlocal confirmed_previous
         current, _installed = subscription_csvs(ctx, namespace)
         if not current:
+            confirmed_previous = 0
             return ""
         if current == previous_csv:
             if channel_changed:
@@ -531,8 +541,8 @@ __all__: List[str] = [
     "render_catalogsource",
     "render_operatorgroup",
     "render_subscription",
-    "subscription_channel",
     "subscription_csvs",
+    "subscription_snapshot",
     "wait_csv_succeeded",
     "wait_for_csv",
 ]

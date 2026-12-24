@@ -23,11 +23,12 @@ the ``CHANNEL_*`` constants below.
 from __future__ import annotations
 
 import time
+import uuid
 from typing import List
 
 import pytest
 
-from aap_demo.cluster import catalog_signature, olm
+from aap_demo.cluster import catalog_signature, olm, pull_secret, scc
 from aap_demo.cluster import namespace as ns_mod
 from aap_demo.core.context import AppContext
 from aap_demo.exec import kubectl
@@ -37,7 +38,6 @@ from .conftest import TEST_NAMESPACE
 pytestmark = pytest.mark.integration
 
 DEFAULT_NAMESPACE = "aap-operator"
-SWITCH_NAMESPACE = f"{TEST_NAMESPACE}-switch"
 CATALOG_CHANNEL = "4.22"
 CHANNEL_FIRST = "stable-2.6"
 CHANNEL_SECOND = "stable-2.7"
@@ -106,21 +106,27 @@ def test_channel_switch_does_not_lock_onto_previous_csv(live_ctx: AppContext) ->
     minutes under load. The fix waits in strict mode — only a different CSV
     is acceptable, or the wait times out and deploy fails loudly.
     """
-    ns = SWITCH_NAMESPACE
-    # Best-effort clean start.
-    live_ctx.runner.run(["kubectl", "delete", "namespace", ns, "--wait=false"])
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        if not kubectl.exists(live_ctx.runner, "namespace", ns):
-            break
-        time.sleep(2)
-
+    # Never delete a pre-existing namespace or another run's resources.
+    ns = f"{TEST_NAMESPACE}-switch-{uuid.uuid4().hex[:10]}"
     live_ctx.runner.run(["kubectl", "create", "namespace", ns]).check()
-    # Full namespace setup as deploy.run() does: the SCC grants matter — the
-    # catalog pod is rejected by admission without them, which leaves the
-    # CatalogSource unhealthy and the Subscription unable to resolve.
-    ns_mod.ensure(live_ctx, ns)
     try:
+        # Scope SCC grants to this namespace so deleting it also removes
+        # the grants. Deployment's shared cluster bindings outlive namespaces.
+        ns_mod.label(live_ctx, ns).check()
+        for grant in scc.SCCS:
+            live_ctx.runner.run(
+                [
+                    "kubectl",
+                    "create",
+                    "rolebinding",
+                    f"test-{grant}",
+                    "-n",
+                    ns,
+                    f"--clusterrole=system:openshift:scc:{grant}",
+                    f"--group={scc.group_for(ns)}",
+                ]
+            ).check()
+        pull_secret.ensure(live_ctx, ns)
         olm.apply_catalogsource(live_ctx, ns, CATALOG_CHANNEL)
         outcome = catalog_signature.wait_for_catalog_ready(
             live_ctx, ns, sleep=time.sleep, clock=time.monotonic
@@ -140,6 +146,8 @@ def test_channel_switch_does_not_lock_onto_previous_csv(live_ctx: AppContext) ->
         print(f"\n{CHANNEL_FIRST} phase: currentCSV={old_current}")
 
         # The channel switch, exactly as deploy.py does it on --force.
+        prior_channel, previous = olm.subscription_snapshot(live_ctx, ns)
+        assert (prior_channel, previous) == (CHANNEL_FIRST, old_current)
         olm.apply_subscription(live_ctx, ns, CHANNEL_SECOND)
         # Strict mode with deploy's own budget: the switch must resolve to a
         # different CSV or the wait times out — never settle on old_current.
@@ -157,4 +165,4 @@ def test_channel_switch_does_not_lock_onto_previous_csv(live_ctx: AppContext) ->
         assert new_csv != old_current, f"wait locked onto the previous CSV {old_current}"
         assert new_csv == after_current, "wait did not return the CSV the Subscription names"
     finally:
-        live_ctx.runner.run(["kubectl", "delete", "namespace", ns, "--wait=false"])
+        live_ctx.runner.run(["kubectl", "delete", "namespace", ns, "--wait=false"]).check()
