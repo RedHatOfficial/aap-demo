@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -62,6 +61,8 @@ def test_start_vm_keeps_noninteractive_macos_vm_in_its_own_session(
 
 def _vm_home(tmp_path: Path, bundle_name: str) -> Path:
     """A CRC machine directory whose config.json records the VM's bundle (#534)."""
+    import json
+
     home = tmp_path / "home"
     machine = home / ".crc" / "machines" / "crc"
     machine.mkdir(parents=True)

@@ -316,31 +316,11 @@ def test_create_does_not_claim_inotify_limits_that_were_not_set(app_ctx, tmp_pat
     assert "Next:" in app_ctx.console.stdout
 
 
-def test_create_upgrade_keeps_the_existing_vm_and_its_bundle(
-    app_ctx, tmp_path, monkeypatch
-) -> None:
-    """A CRC upgrade no longer deletes the VM (#534): setup re-runs, start carries -b."""
-    calls = {"n": 0}
-
-    def version(_argv):
-        calls["n"] += 1
-        text = (
-            _crc_version_text("4.21.0", crc_release="2.58.0")
-            if calls["n"] == 1
-            else _crc_version_text("4.22.13")
-        )
-        return CompletedCommand(argv=tuple(_argv), returncode=0, stdout=text)
-
-    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Stopped"}', version=version)
+def _record_upgrade_bundle(tmp_path, monkeypatch):
     # The VM records its own bundle version.
     machine = tmp_path / "home" / ".crc" / "machines" / "crc"
     (machine / "config.json").write_text(
         json.dumps({"Driver": {"BundleName": "crc_microshift_vfkit_4.21.0_arm64.crcbundle"}})
-    )
-    installed: list = []
-    monkeypatch.setattr(
-        "aap_demo.infra.crc_install.install_managed_release",
-        lambda ctx, **_kw: installed.append(ctx) or tmp_path,
     )
     fetched: list = []
     bundle = tmp_path / "vm-bundle.crcbundle"
@@ -348,6 +328,36 @@ def test_create_upgrade_keeps_the_existing_vm_and_its_bundle(
         "aap_demo.infra.bundle_fetch.ensure_bundle",
         lambda _ctx, v: fetched.append(v) or bundle,
     )
+    return fetched, bundle
+
+
+def test_create_upgrade_keeps_the_existing_vm_and_its_bundle(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    # The binary's version only changes once the managed release is actually
+    # installed, so report by install state, not by call count: any number of
+    # `crc version` probes (host fit, the disk warning, the upgrade check)
+    # must see the old release until the install happens.
+    state = {"installed": False}
+
+    def version(_argv):
+        text = (
+            _crc_version_text("4.22.13")
+            if state["installed"]
+            else _crc_version_text("4.21.0", crc_release="2.58.0")
+        )
+        return CompletedCommand(argv=tuple(_argv), returncode=0, stdout=text)
+
+    runner = _prepare(app_ctx, tmp_path, first_status='{"crcStatus": "Stopped"}', version=version)
+    fetched, bundle = _record_upgrade_bundle(tmp_path, monkeypatch)
+    installed: list = []
+
+    def fake_install(ctx, **_kw):
+        state["installed"] = True
+        installed.append(ctx)
+        return tmp_path
+
+    monkeypatch.setattr("aap_demo.infra.crc_install.install_managed_release", fake_install)
 
     bootstrap.create(
         app_ctx,
