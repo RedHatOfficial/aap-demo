@@ -185,7 +185,7 @@ def start_bundle(ctx: Any, *, home: Optional[Path] = None) -> Optional[Path]:
     version = machine_bundle_version(base)
     if version is None:
         return None
-    result = ctx.runner.run(["crc", "version"])
+    result = ctx.runner.run(["crc", "version"], timeout=STATUS_TIMEOUT_SECONDS)
     if not result.ok:
         return None
     bundled = bundled_microshift_version(result.stdout)

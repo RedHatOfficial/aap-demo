@@ -2,11 +2,6 @@
 
 ## Unreleased
 
-- `create` and `start` no longer delete an existing cluster when the installed CRC defaults to a
-  newer MicroShift bundle (#534, #166). An existing VM now starts on the bundle its own config
-  records, downloaded from mirror.openshift.com and checked against Red Hat's signed checksums
-  when the installed CRC does not ship that version. Upgrading CRC re-runs `crc setup` instead of
-  deleting the VM, and the deploy version gate lists the non-destructive fixes first.
 - AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
   merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
   With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
@@ -45,6 +40,11 @@
   skopeo/helm and the V2 port initially dropped the prerequisites, which
   surfaced as mid-playbook failures during local testing.
 
+- `create` and `start` no longer delete an existing cluster when the installed CRC defaults to a
+  newer MicroShift bundle (#534, #166). An existing VM now starts on the bundle its own config
+  records, downloaded from mirror.openshift.com and checked against Red Hat's signed checksums
+  when the installed CRC does not ship that version. Upgrading CRC re-runs `crc setup` instead of
+  deleting the VM, and the deploy version gate lists the non-destructive fixes first.
 - AMCE rebrand (ADR-059): the `apme-eap` addon is now `amce`. `aap-demo enable amce` is the
   canonical command; `apme-eap` keeps working as a deprecated alias that prints a rename
   notice, and an existing enabled list migrates in place on the next enable. Every `APME_*`

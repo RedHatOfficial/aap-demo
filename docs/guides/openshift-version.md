@@ -88,7 +88,7 @@ bundle, suggesting that you delete the cluster. aap-demo never does that for you
 When `create` or `start` finds an existing VM, it reads the MicroShift version recorded in the VM and starts it
 on that version:
 
-- If the installed CRC already bundles that version, nothing extra happens.
+- If CRC bundles the same major and minor version, it can use its default even if the patch differs.
 - Otherwise aap-demo downloads the VM's bundle from mirror.openshift.com, checks it against Red Hat's signed
   checksums, and starts the VM with it. CRC still prints a warning that it expected its own bundle version;
   that warning is expected and harmless.

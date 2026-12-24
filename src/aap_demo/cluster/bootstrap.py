@@ -793,11 +793,13 @@ def _create(
             )
 
     # Local checks first: a missing pull secret must stop create before it asks
-    # questions, downloads a bundle, runs crc setup, or deletes a cluster to
-    # upgrade CRC.
+    # questions, downloads a bundle, runs crc setup, or upgrades CRC.
     secret = _require_pull_secret(ctx, home)
 
-    target = _target_version(ctx, home, state)
+    # A missing client or failed status probe does not mean the VM disappeared.
+    # Keep setup for that case, but select the bundle from the recorded VM.
+    existing_vm = state != infra_crc.STATE_NOT_CREATED or infra_crc.machine_exists(home)
+    target = _target_version(ctx, home, infra_crc.STATE_STOPPED if existing_vm else state)
 
     host_info = host if host is not None else host_facts.resources()
     _ask_vm_size(ctx, host_info, which=which)
@@ -805,7 +807,7 @@ def _create(
     _require_host_fit(vm_cpus, vm_memory, host_info)
 
     bundled, upgraded = infra_crc.ensure_managed_crc(ctx, which=which)
-    if upgraded and state != infra_crc.STATE_NOT_CREATED:
+    if upgraded and existing_vm:
         # The VM keeps its own MicroShift bundle (#534). The new CRC binary
         # still needs `crc setup` below, and the start carries the VM's bundle.
         ctx.console.out(
@@ -857,7 +859,7 @@ def _create(
 
     ctx.console.step("MicroShift")
     bundle_path: Optional[Path] = None
-    if state == infra_crc.STATE_NOT_CREATED:
+    if not existing_vm:
         if target is not None and not target.builtin:
             bundle_path = bundle_fetch.ensure_bundle(ctx, target.version)
         # CRC's own bundle: report what the installed CRC says it ships.
@@ -876,7 +878,7 @@ def _create(
     _set_crc_config(ctx, "preset", "microshift")
     ctx.console.progress("CRC preset: microshift")
 
-    if state == infra_crc.STATE_NOT_CREATED and platform.system() in HOST_NETWORK_SYSTEMS:
+    if not existing_vm and platform.system() in HOST_NETWORK_SYSTEMS:
         # Lets pods reach the host, such as AO's Ollama (ADR-046). CRC applies
         # it only to a VM it creates after crc setup.
         allow = host_network_access(ctx)

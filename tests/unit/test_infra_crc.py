@@ -60,6 +60,96 @@ def test_start_vm_keeps_noninteractive_macos_vm_in_its_own_session(
     assert result is app_ctx.runner.run.return_value
 
 
+def _vm_home(tmp_path: Path, bundle_name: str) -> Path:
+    """A CRC machine directory whose config.json records the VM's bundle (#534)."""
+    home = tmp_path / "home"
+    machine = home / ".crc" / "machines" / "crc"
+    machine.mkdir(parents=True)
+    (machine / "config.json").write_text(
+        json.dumps({"Driver": {"BundleName": bundle_name}}), encoding="utf-8"
+    )
+    return home
+
+
+def _crc_version_text(microshift: str) -> str:
+    return f"CRC version: 2.66.0+abc\nMicroShift version: {microshift}\n"
+
+
+def test_start_bundle_is_none_when_the_machine_directory_holds_no_vm(app_ctx, tmp_path) -> None:
+    # An unregistered FakeRunner fails the test if `crc version` runs at all.
+    app_ctx.runner = FakeRunner()
+    assert infra_crc.start_bundle(app_ctx, home=tmp_path / "empty") is None
+
+
+def test_start_bundle_is_none_when_crc_already_bundles_the_vms_version(app_ctx, tmp_path) -> None:
+    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.13_arm64.crcbundle")
+    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("4.22.13"))
+    assert infra_crc.start_bundle(app_ctx, home=home) is None
+
+
+def test_start_bundle_is_none_for_another_patch_of_the_same_minor(app_ctx, tmp_path) -> None:
+    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.9_arm64.crcbundle")
+    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("4.22.13"))
+    assert infra_crc.start_bundle(app_ctx, home=home) is None
+
+
+def test_start_bundle_fetches_the_vms_version_when_crc_defaults_newer(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.13_arm64.crcbundle")
+    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("5.0.0"))
+    fetched: list = []
+    bundle = tmp_path / "vm.crcbundle"
+    monkeypatch.setattr(
+        "aap_demo.infra.bundle_fetch.ensure_bundle",
+        lambda _ctx, version: fetched.append(version) or bundle,
+    )
+    assert infra_crc.start_bundle(app_ctx, home=home) is bundle
+    assert fetched == ["4.22.13"]
+
+
+def test_start_bundle_fetches_5x_for_a_vm_when_crc_bundles_4x(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    home = _vm_home(tmp_path, "crc_microshift_vfkit_5.0.0_arm64.crcbundle")
+    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("4.22.13"))
+    fetched: list = []
+    bundle = tmp_path / "vm.crcbundle"
+    monkeypatch.setattr(
+        "aap_demo.infra.bundle_fetch.ensure_bundle",
+        lambda _ctx, version: fetched.append(version) or bundle,
+    )
+    assert infra_crc.start_bundle(app_ctx, home=home) is bundle
+    assert fetched == ["5.0.0"]
+
+
+def test_start_bundle_reports_non_destructive_guidance_when_no_bundle_matches(
+    app_ctx, tmp_path, monkeypatch
+) -> None:
+    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.19.9_arm64.crcbundle")
+    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("5.0.0"))
+
+    def boom(_ctx, _version):
+        raise AapDemoError("No MicroShift bundle is published for this host")
+
+    monkeypatch.setattr("aap_demo.infra.bundle_fetch.ensure_bundle", boom)
+    with pytest.raises(AapDemoError) as excinfo:
+        infra_crc.start_bundle(app_ctx, home=home)
+    assert "MicroShift 4.19.9" in excinfo.value.message
+    hint = excinfo.value.hint or ""
+    assert "nothing was deleted" in hint
+    assert "ocp-version-list" in hint
+    assert infra_crc.CRC_DOWNLOAD_URL in hint
+    # Destroy is the last option, never the first (#534).
+    assert hint.index("destroy") > hint.index("ocp-version-list")
+
+
+def test_start_bundle_is_none_when_crc_version_cannot_be_read(app_ctx, tmp_path) -> None:
+    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.13_arm64.crcbundle")
+    app_ctx.runner = FakeRunner().fail("crc version", stderr="crc: command not found")
+    assert infra_crc.start_bundle(app_ctx, home=home) is None
+
+
 def test_get_state_running_from_real_crc_json(fake_runner: FakeRunner) -> None:
     fake_runner.ok("crc status -o json", stdout=_load("status_running.json"))
     assert infra_crc.get_state(fake_runner) == infra_crc.STATE_RUNNING
@@ -302,93 +392,3 @@ def test_node_readiness_loss_resets_stability_window(tmp_path) -> None:
         runner, kubeconfig=tmp_path / "config", samples=3, attempts=5, sleep=sleeps.append
     )
     assert len(sleeps) == 4
-
-
-def _vm_home(tmp_path: Path, bundle_name: str) -> Path:
-    """A CRC machine directory whose config.json records the VM's bundle (#534)."""
-    home = tmp_path / "home"
-    machine = home / ".crc" / "machines" / "crc"
-    machine.mkdir(parents=True)
-    (machine / "config.json").write_text(
-        json.dumps({"Driver": {"BundleName": bundle_name}}), encoding="utf-8"
-    )
-    return home
-
-
-def _crc_version_text(microshift: str) -> str:
-    return f"CRC version: 2.66.0+abc\nMicroShift version: {microshift}\n"
-
-
-def test_start_bundle_is_none_when_the_machine_directory_holds_no_vm(app_ctx, tmp_path) -> None:
-    # An unregistered FakeRunner fails the test if `crc version` runs at all.
-    app_ctx.runner = FakeRunner()
-    assert infra_crc.start_bundle(app_ctx, home=tmp_path / "empty") is None
-
-
-def test_start_bundle_is_none_when_crc_already_bundles_the_vms_version(app_ctx, tmp_path) -> None:
-    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.13_arm64.crcbundle")
-    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("4.22.13"))
-    assert infra_crc.start_bundle(app_ctx, home=home) is None
-
-
-def test_start_bundle_is_none_for_another_patch_of_the_same_minor(app_ctx, tmp_path) -> None:
-    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.9_arm64.crcbundle")
-    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("4.22.13"))
-    assert infra_crc.start_bundle(app_ctx, home=home) is None
-
-
-def test_start_bundle_fetches_the_vms_version_when_crc_defaults_newer(
-    app_ctx, tmp_path, monkeypatch
-) -> None:
-    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.13_arm64.crcbundle")
-    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("5.0.0"))
-    fetched: list = []
-    bundle = tmp_path / "vm.crcbundle"
-    monkeypatch.setattr(
-        "aap_demo.infra.bundle_fetch.ensure_bundle",
-        lambda _ctx, version: fetched.append(version) or bundle,
-    )
-    assert infra_crc.start_bundle(app_ctx, home=home) is bundle
-    assert fetched == ["4.22.13"]
-
-
-def test_start_bundle_fetches_5x_for_a_vm_when_crc_bundles_4x(
-    app_ctx, tmp_path, monkeypatch
-) -> None:
-    home = _vm_home(tmp_path, "crc_microshift_vfkit_5.0.0_arm64.crcbundle")
-    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("4.22.13"))
-    fetched: list = []
-    bundle = tmp_path / "vm.crcbundle"
-    monkeypatch.setattr(
-        "aap_demo.infra.bundle_fetch.ensure_bundle",
-        lambda _ctx, version: fetched.append(version) or bundle,
-    )
-    assert infra_crc.start_bundle(app_ctx, home=home) is bundle
-    assert fetched == ["5.0.0"]
-
-
-def test_start_bundle_reports_non_destructive_guidance_when_no_bundle_matches(
-    app_ctx, tmp_path, monkeypatch
-) -> None:
-    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.19.9_arm64.crcbundle")
-    app_ctx.runner = FakeRunner().ok("crc version", stdout=_crc_version_text("5.0.0"))
-
-    def boom(_ctx, _version):
-        raise AapDemoError("No MicroShift bundle is published for this host")
-
-    monkeypatch.setattr("aap_demo.infra.bundle_fetch.ensure_bundle", boom)
-    with pytest.raises(AapDemoError) as excinfo:
-        infra_crc.start_bundle(app_ctx, home=home)
-    assert "MicroShift 4.19.9" in excinfo.value.message
-    hint = excinfo.value.hint or ""
-    assert "nothing was deleted" in hint
-    assert "ocp-version-list" in hint
-    assert infra_crc.CRC_DOWNLOAD_URL in hint
-    # Destroy is the last option, never the first (#534).
-    assert hint.index("destroy") > hint.index("ocp-version-list")
-
-
-def test_start_bundle_is_none_when_crc_version_cannot_be_read(app_ctx, tmp_path) -> None:
-    home = _vm_home(tmp_path, "crc_microshift_vfkit_4.22.13_arm64.crcbundle")
-    app_ctx.runner = FakeRunner().fail("crc version", stderr="crc: command not found")
-    assert infra_crc.start_bundle(app_ctx, home=home) is None

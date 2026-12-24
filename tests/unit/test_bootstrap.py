@@ -368,13 +368,14 @@ def test_create_upgrade_keeps_the_existing_vm_and_its_bundle(
     assert "The existing cluster is kept" in app_ctx.console.stdout
 
 
+@pytest.mark.parametrize("status", ["Stopped", "Unknown"])
 def test_create_existing_vm_starts_on_its_bundle_when_crc_defaults_newer(
-    app_ctx, tmp_path, monkeypatch
+    app_ctx, tmp_path, monkeypatch, status
 ) -> None:
     runner = _prepare(
         app_ctx,
         tmp_path,
-        first_status='{"crcStatus": "Stopped", "openshiftVersion": "4.22.13"}',
+        first_status=json.dumps({"crcStatus": status}),
         microshift="5.0.0",
     )
     machine = tmp_path / "home" / ".crc" / "machines" / "crc"
@@ -391,8 +392,7 @@ def test_create_existing_vm_starts_on_its_bundle_when_crc_defaults_newer(
     bootstrap.create(app_ctx, sleep=lambda _s: None, host=(8, 32768), which=lambda _n: "/bin/crc")
 
     assert not runner.called("crc delete")
-    # The VM stays and the CRC binary did not change: no setup, only the start.
-    assert not runner.called("crc setup")
+    assert runner.called("crc setup") == (status == "Unknown")
     assert fetched == ["4.22.13"]
     assert runner.called(
         ["crc", "start", "-p", str(tmp_path / "pull-secret.txt"), "-b", str(bundle)]
