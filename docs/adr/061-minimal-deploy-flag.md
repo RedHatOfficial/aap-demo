@@ -25,8 +25,8 @@ applies the controller-only CR (gateway and controller, with hub and EDA
 disabled). The template name is misleading, though. `minimal` is the
 bash-era default (`${CR:-minimal}`) and is the full-stack CR, not the
 smallest one. Users have to know that trivia to right-size a small VM, and
-the choice does not survive into configuration unless they also pass
-`--cr` on every deploy.
+users can already save `deploy.cr: controller` or set `CR=controller`.
+The proposed flag makes that choice easier to find.
 
 The issue author also asked for the choice to be exposed via configuration
 (`minimal: true`), so the option persists across redeploys and behaves like
@@ -56,8 +56,9 @@ takes the next available number, 061.
    code 2, the argparse usage-error convention). The same rule applies to
    resolved configuration: `deploy.minimal: true` (or `AAP_DEMO_MINIMAL=true`)
    combined with an explicit `deploy.cr` / `--cr` that is not `controller` is
-   an error. `minimal` with no `cr` set resolves to `controller`. No silent
-   precedence: two explicit selectors that disagree mean ambiguous intent.
+   an error. Check the source of `deploy.cr` before applying the schema
+   default. The implicit `minimal` template and an empty `CR` value both
+   count as unset, so `--minimal` alone selects `controller`.
 
 4. **Config and env exposure.** A new boolean setting `deploy.minimal`
    (default `false`), settable via environment variable `AAP_DEMO_MINIMAL`
@@ -76,9 +77,9 @@ takes the next available number, 061.
      `args.minimal` to `enable()`; add-ons that do not declare the
      capability ignore it.
    - First consumer: the `ao` add-on maps `--minimal` to its existing
-     low-resource profile (`AO_LOW_RESOURCE`, ADR-027,
-     `addons/ao/lib/replica-profile.sh`) — one backend, UI, and worker
-     replica.
+     low-resource profile (`AO_LOW_RESOURCE`, ADR-027). The Python
+     implementation in `src/aap_demo/addons/ao/instance.py` already
+     defaults to one replica. The flag requests that profile explicitly.
    - An add-on without a reduced profile accepts the flag but is unaffected.
      The CLI prints an explicit note (`<addon> has no reduced-footprint
      profile; enabling its full footprint`) and the enable/deploy summary
