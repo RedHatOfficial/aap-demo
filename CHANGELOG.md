@@ -27,6 +27,10 @@
   by the completion-file variable instead of the whole line, so upstream template changes
   (argcomplete 3.9 added `-Encoding UTF8` and a script block) no longer drop the filter silently.
   From #599.
+- The Fleet guide explains how to reach the practice machines: a root shell with `kubectl exec`, SSH from your
+  terminal through a port-forward using the key stored in the `aap-demo-fleet-ssh` secret, and the in-cluster
+  `<machine>.fleet.svc` addresses that AAP registers hosts at. The secret survives `fleet destroy` so the next
+  `enable fleet` reuses the key pair; the guide says how to rotate it. From #309.
 - `amce`: the v1 bash launcher (`addons/apme-eap/deploy.sh` + `lib.sh`) is removed;
   `enable`/`disable`/`status` run natively in Python through the `aap-demo` CLI, and
   the v1 `aap-demo.sh` now points `apme-eap` users at `aap-demo enable amce`. The

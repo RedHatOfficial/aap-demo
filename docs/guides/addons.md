@@ -134,6 +134,66 @@ Add `--no-import` if you want the machines without that registration.
 
 `disable fleet` turns the machines off and leaves the registration in place. `fleet destroy` removes both.
 
+### Accessing the machines
+
+Every machine is a pod that runs `sshd` ([ADR-037](../adr/037-fleet-systemd-nodes.md)), fronted by a Service in
+the `fleet` namespace. There are three ways in, depending on where you are.
+
+**Root shell from your terminal.** `aap-demo fleet list` names the machines, and the pods carry those names.
+Pod names change whenever the machines are recreated, so copy the current one:
+
+```bash
+kubectl get pods -n fleet
+kubectl exec -it fleet-ubi9-6757d5bd66-96wg9 -n fleet -- /bin/bash
+```
+
+`kubectl` defaults to the `node` container and drops you in as `root`; `oc` works the same way. Right after
+`enable fleet`, pods finish a short setup before `sshd` answers — if `exec` reports the container is not found
+yet, wait for `READY 1/1`.
+
+**SSH from your terminal.** The machines publish no port outside the cluster, so forward one to the pod and log
+in as the `ansible` user. Replace the example pod name with the one you found above. Leave this command running
+until you finish the SSH session.
+
+```bash
+kubectl port-forward pod/fleet-ubi9-6757d5bd66-96wg9 2222:22 -n fleet
+```
+
+The SSH key pair lives in the `aap-demo-fleet-ssh` secret in the AAP namespace (default `aap-operator`).
+In a second terminal, run this Bash example. It creates a private temporary file and removes it when the
+subshell exits. If you use a different AAP namespace, replace `aap-operator` below.
+
+```bash
+(
+  set -euo pipefail
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  kubectl get secret aap-demo-fleet-ssh -n aap-operator \
+    -o jsonpath='{.data.ssh-privatekey}' | base64 -d > "$key"
+  ssh -o IdentitiesOnly=yes -i "$key" -p 2222 ansible@localhost
+)
+```
+
+`ansible` has passwordless sudo, so the steps under [Reboots and services](#reboots-and-services) work over
+SSH as well. After you log out, press Ctrl+C in the first terminal to stop forwarding the port.
+`fleet destroy` keeps the secret for reuse. To generate a new key pair, delete the secret after destroying
+the fleet and before running `enable fleet` again.
+
+**From inside the cluster.** Each machine has a Service, and AAP registers the hosts at `<machine>.fleet.svc`
+on port 22 as `ansible`. Workloads that run in the cluster reach the machines the same way:
+
+```bash
+kubectl get svc -n fleet
+```
+
+Use the Service name rather than a pod IP: pod IPs change when a machine restarts, the Service name does not.
+The machine images carry `sshd` but no SSH client, so connections start from the cluster side, never from one
+machine to another.
+
+These steps are the same on OpenShift Local and MicroShift; only the kubeconfig differs, and `aap-demo
+kubeconfig` extracts and merges it for you. The older command builds QEMU virtual machines instead — see
+[Fleet on the older command](older-command.md#fleet-on-the-older-command).
+
 ### Reboots and services
 
 Each machine runs systemd, so `sudo reboot`, `systemctl`, and the `service` and `systemd_service` modules work.
