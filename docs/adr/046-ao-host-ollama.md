@@ -1,3 +1,9 @@
+---
+type: Decision
+title: AO Uses the Host's Ollama
+description: How Automation Orchestrator reaches a local Ollama service through CRC and which workloads can use it.
+---
+
 # ADR-046: AO Uses the Host's Ollama
 
 **Status**: Accepted
@@ -112,22 +118,23 @@ Linux users choose `external` with their own URL.
 
 ### Security posture
 
-Evaluated for #397: the default endpoint needs no authentication, TLS or further
-network restriction.
+The default setup assumes a single-user demo machine and trusted workloads in the VM.
+[Ollama binds to loopback by default](https://docs.ollama.com/faq). The host uses
+`http://127.0.0.1:11434`. On supported CRC user-mode networks, pods reach the service
+through `192.168.127.254`. Changing the listener or forwarding the port can expand access.
 
-- **Authentication.** Ollama's API has none, and aap-demo adds none. The endpoint
-  is the user's own `http://127.0.0.1:11434`, reached from the cluster only through
-  CRC's user-mode network at `192.168.127.254`. The local network cannot reach it:
-  Ollama stays on the host's loopback (Alternative 5), and the CRC address is
-  internal to the VM.
-- **Network restriction.** The one exposure this design creates is the one
-  documented under Negative consequences: with `host-network-access` on, any pod
-  in the VM can reach any service on the host's `127.0.0.1`.
-  `AAP_DEMO_HOST_NETWORK_ACCESS=false` opts out, and the `ollama` provider then
-  cannot reach the host.
-- **TLS.** The URL never leaves the machine, so TLS would add no protection, and
-  the integration's `allow_http` follows the URL's scheme. Users who need
-  authentication or TLS choose `external` with their own endpoint.
+- The default connection uses HTTP without authentication. Other pods with access to the
+  host can also use the API. Treat prompts and model responses as visible to anyone who
+  can observe that traffic.
+- CRC host network access can also expose other loopback services to pods. Set
+  `AAP_DEMO_HOST_NETWORK_ACCESS=false` before creating the VM to disable that path.
+  Changing the setting does not isolate an existing VM.
+- For workloads that require authentication or transport encryption, select the
+  `external` provider with an authenticated HTTPS endpoint.
+
+The Bash and Python connectivity probes use the same UBI Minimal multi-architecture
+manifest digest. When refreshing the image, verify the supported architectures and
+update both references together.
 
 ### The `ollama` addon is removed
 
