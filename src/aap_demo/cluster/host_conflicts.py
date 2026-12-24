@@ -15,7 +15,7 @@ CRC has no setting to change these ports (``crc config`` exposes no port keys),
 so an interactive run offers to stop the conflicting process or Podman machine,
 and every other run fails with the command that fixes it. Ownership is judged
 only where the host names the holding process; where it cannot, the port is
-still reported, because CRC cannot bind it either way.
+reported as a warning so an unidentified listener cannot block startup.
 """
 
 from __future__ import annotations
@@ -187,10 +187,30 @@ def _windows_listeners_argv(ports: Sequence[int]) -> List[str]:
     script = (
         "Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue"
         f" | Where-Object {{ $_.LocalPort -in {joined} }}"
+        " | Where-Object { $_.LocalPort -ne 2222 -or "
+        "$_.LocalAddress -in '127.0.0.1','0.0.0.0','::','::ffff:127.0.0.1' }"
         " | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue;"
         ' "$($_.LocalPort) $($_.OwningProcess) $($p.ProcessName)" }'
     )
     return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+
+
+def _listener_port(endpoint: str, ports: Sequence[int]) -> Optional[int]:
+    match = _PORT_TAIL_RE.search(endpoint)
+    if not match:
+        return None
+    port = int(match.group(1))
+    # CRC forwards SSH on IPv4 loopback. A different interface can use
+    # the same port without conflicting with that forward.
+    if port == 2222 and endpoint[: match.start()] not in {
+        "*",
+        "0.0.0.0",
+        "127.0.0.1",
+        "[::]",
+        "[::ffff:127.0.0.1]",
+    }:
+        return None
+    return port if port in ports else None
 
 
 def parse_lsof(text: str, ports: Sequence[int]) -> List[Listener]:
@@ -206,9 +226,9 @@ def parse_lsof(text: str, ports: Sequence[int]) -> List[Listener]:
         if len(fields) < 2 or not fields[1].isdigit():
             continue  # the header, or a row lsof could not fully read
         for name_field in fields[3:]:
-            match = _PORT_TAIL_RE.search(name_field)
-            if match and int(match.group(1)) in ports:
-                listeners.append(Listener(int(match.group(1)), int(fields[1]), fields[0]))
+            port = _listener_port(name_field, ports)
+            if port is not None:
+                listeners.append(Listener(port, int(fields[1]), fields[0]))
                 break
     return listeners
 
@@ -222,12 +242,8 @@ def parse_ss(text: str, ports: Sequence[int]) -> List[Listener]:
     listeners: List[Listener] = []
     for line in text.splitlines():
         fields = line.split()
-        port: Optional[int] = None
-        for name_field in fields[:-1]:  # the users: column is last and has no :port
-            match = _PORT_TAIL_RE.search(name_field)
-            if match and int(match.group(1)) in ports:
-                port = int(match.group(1))
-                break
+        # ss -H -ltnp prints state, queues, local endpoint, then peer.
+        port = _listener_port(fields[3], ports) if len(fields) >= 5 else None
         if port is None:
             continue
         pid_match = _PID_RE.search(line)
@@ -315,7 +331,7 @@ def check(
 
 def _can_ask(ctx: AppContext) -> bool:
     """Like ``bootstrap._ask_vm_size``: questions only where someone can answer."""
-    if ctx.quiet or is_structured(ctx.output):
+    if ctx.assume_yes or ctx.quiet or is_structured(ctx.output):
         return False
     return prompts.can_ask(ctx.env)
 
@@ -342,10 +358,28 @@ def _check_ports(
         ),
         key=lambda listener: listener.port,
     )
+    confirmed = []
+    for listener in conflicts:
+        if (
+            listener.pid is None
+            or not listener.program
+            or (
+                listener.program.lower() in {"vfkit", "vfkit.exe"}
+                and not (processes or {}).get(listener.pid)
+            )
+        ):
+            ctx.console.warn(
+                f"Port {listener.port} has an unknown owner. Check with: "
+                f"{_finder(listener.port, p.system)}"
+            )
+        else:
+            confirmed.append(listener)
     if not conflicts:
         ctx.console.progress("CRC host ports clear: " + ", ".join(str(port) for port in ports))
         return
-    stuck = [listener for listener in conflicts if not _resolve_port(ctx, p, listener)]
+    stuck = [
+        listener for listener in dict.fromkeys(confirmed) if not _resolve_port(ctx, p, listener)
+    ]
     if stuck:
         raise AapDemoError(
             "CRC cannot start: host port(s) in use: "
@@ -357,7 +391,7 @@ def _check_ports(
 def _resolve_port(ctx: AppContext, p: ConflictProbe, listener: Listener) -> bool:
     """Free one held port, interactively. True when it is free afterwards."""
     label = _describe(listener)
-    if listener.pid is None or not _can_ask(ctx):
+    if listener.pid is None or _protected(listener, p.system) or not _can_ask(ctx):
         return False
     question = (
         f"Port {listener.port} is held by {label}, and CRC needs it for its VM. "
@@ -365,13 +399,23 @@ def _resolve_port(ctx: AppContext, p: ConflictProbe, listener: Listener) -> bool
     )
     if not prompts.confirm(question):
         return False
+    # A prompt can stay open while the listener exits or its PID is reused.
+    current = p.listeners()
+    if current is None:
+        raise AapDemoError(f"Could not recheck port {listener.port}. No process was stopped.")
+    if listener not in current:
+        if any(item.port == listener.port for item in current):
+            raise AapDemoError(
+                f"Port {listener.port} changed owners. Check it again before stopping anything."
+            )
+        return True
     if not p.kill(listener.pid):
         return False
     p.sleep(KILL_GRACE_SECONDS)
     if _still_holds(p, listener.port):
         raise AapDemoError(
-            f"Port {listener.port} is still held by {label} after killing it",
-            hint=_port_hint([listener], p.system),
+            f"Port {listener.port} is still held or could not be verified",
+            hint=f"Recheck the current owner with: {_finder(listener.port, p.system)}",
         )
     return True
 
@@ -395,9 +439,15 @@ def _finder(port: int, system: str) -> str:
     return f"sudo ss -ltnp 'sport = :{port}'"
 
 
+def _protected(listener: Listener, system: str) -> bool:
+    return listener.pid in {0, 1} or (system == "Windows" and listener.pid == 4)
+
+
 def _port_hint(conflicts: Sequence[Listener], system: str) -> str:
     """How to free the ports by hand. CRC has no setting to change them."""
     ports = ", ".join(str(listener.port) for listener in conflicts)
+    if any(_protected(item, system) for item in conflicts):
+        return f"Check the system services using port(s) {ports}. Do not stop system processes."
     if len(conflicts) == 1 and conflicts[0].pid is not None:
         listener = conflicts[0]
         action = (
@@ -431,10 +481,15 @@ def _check_podman(ctx: AppContext, p: ConflictProbe) -> None:
         ctx.console.warn("Could not list Podman machines; a running one can conflict with CRC")
         return
     for machine in machines:
-        running = bool(machine.get("Running", machine.get("running", False)))
+        if not isinstance(machine, dict):
+            continue
+        running = machine.get("Running", machine.get("running", False)) is True
         if not running:
             continue
-        name = str(machine.get("Name") or machine.get("name") or "the machine")
+        name = str(machine.get("Name") or machine.get("name") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name):
+            ctx.console.warn("Check the running Podman machine with: podman machine list")
+            continue
         if _can_ask(ctx) and prompts.confirm(
             f"Podman machine '{name}' is running. A Podman VM shared a MAC address with "
             f"CRC's and broke its vfkit API (crc-org/crc#3996). Stop '{name}'? [y/N] "
@@ -461,9 +516,8 @@ def _warn_shared_macs(console: Any, processes: Optional[Dict[int, str]]) -> None
         parts = command.split()
         if not parts or ntpath.basename(parts[0]).lower() not in {"vfkit", "vfkit.exe"}:
             continue
-        match = _MAC_RE.search(command)
-        if match:
-            holders.setdefault(match.group(1).lower(), []).append(pid)
+        for mac in {value.lower() for value in _MAC_RE.findall(command)}:
+            holders.setdefault(mac, []).append(pid)
     for mac, pids in holders.items():
         if len(pids) > 1:
             console.warn(

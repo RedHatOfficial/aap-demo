@@ -80,10 +80,9 @@ def start(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> No
     show that the cluster started.
     """
     preflight.require_local_kubeconfig(ctx)
+    host_conflicts.check(ctx)
     ctx.console.out("")
     ctx.console.step("aap-demo start - Starting CRC cluster...")
-    # #381: the same host checks create runs, before crc start tries to bind.
-    host_conflicts.check(ctx)
     secret = pull_secret.discover(ctx)
     args = ("--pull-secret-file", str(secret)) if secret is not None else ()
     started = infra_crc.start_vm(ctx, *args)

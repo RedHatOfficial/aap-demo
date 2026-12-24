@@ -206,10 +206,37 @@ def test_every_held_port_is_reported_together(app_ctx) -> None:
 
 def test_a_held_port_with_an_unknown_owner_names_a_finder(app_ctx) -> None:
     probe, _ = _probe(listeners=[Listener(443, None, "")], system="Linux")
+    check(app_ctx, probe=probe)
+    assert "unknown owner" in app_ctx.console.stderr
+    assert "ss -ltnp" in app_ctx.console.stderr
+
+
+@pytest.mark.parametrize("pid, system", [(0, "Linux"), (1, "Darwin"), (4, "Windows")])
+def test_system_processes_are_never_stop_targets(app_ctx, monkeypatch, pid, system):
+    probe, calls = _probe(listeners=[Listener(80, pid, "system")], system=system)
+    _interactive(app_ctx, monkeypatch, "y")
     with pytest.raises(AapDemoError) as caught:
         check(app_ctx, probe=probe)
-    assert "unknown process" in caught.value.message
-    assert "ss -ltnp" in (caught.value.hint or "")
+    assert not calls["kill"]
+    assert "system services" in caught.value.hint
+
+
+def test_recheck_after_confirmation_protects_reused_pid(app_ctx, monkeypatch):
+    readings = iter([[NGINX], [Listener(80, 4321, "other")]])
+    probe, calls = _probe(listeners=lambda: next(readings))
+    _interactive(app_ctx, monkeypatch, "y")
+    with pytest.raises(AapDemoError, match="changed owners"):
+        check(app_ctx, probe=probe)
+    assert not calls["kill"]
+
+
+def test_yes_never_authorizes_stopping_a_process(app_ctx, monkeypatch):
+    probe, calls = _probe(listeners=[NGINX])
+    _interactive(app_ctx, monkeypatch, "y")
+    app_ctx.assume_yes = True
+    with pytest.raises(AapDemoError):
+        check(app_ctx, probe=probe)
+    assert not calls["kill"]
 
 
 def test_a_listener_probe_that_fails_warns_and_lets_the_run_continue(app_ctx) -> None:
@@ -398,3 +425,12 @@ def test_the_windows_probe_asks_powershell(app_ctx, monkeypatch) -> None:
     )
     assert any("Get-CimInstance" in script for script in scripts)
     assert "CRC host ports clear" in app_ctx.console.stdout
+
+
+def test_unrelated_interface_does_not_block_crc_ssh():
+    assert host_conflicts.parse_ss("LISTEN 0 8 192.0.2.2:2222 0.0.0.0:*", (2222,)) == []
+    row = "other 123 user 4u IPv4 TCP 192.0.2.2:2222 (LISTEN)"
+    assert host_conflicts.parse_lsof(row, (2222,)) == []
+    assert host_conflicts.parse_lsof(row.replace("192.0.2.2", "*"), (2222,)) == [
+        Listener(2222, 123, "other")
+    ]
