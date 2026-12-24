@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -94,6 +96,29 @@ def test_one_model_is_chosen_saved_and_checked_from_the_cluster(app_ctx) -> None
     assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
     assert overrides["spec"]["securityContext"]["runAsNonRoot"] is True
     assert "docker.io" not in host_ollama.CHECK_IMAGE
+
+
+def test_the_check_image_is_pinned_to_a_version() -> None:
+    """#397: the probe image is pinned so every run pulls the same image.
+
+    Checks the shape (a version or digest tag, never ``:latest``) in both the
+    Python module and the Bash include, the way #462 checks action pins.
+    """
+    pinned = re.compile(r":(?:\d[\w.]*|sha256:[0-9a-f]{64})$")
+    offenders = []
+    if not pinned.search(host_ollama.CHECK_IMAGE):
+        offenders.append(f"host_ollama.CHECK_IMAGE={host_ollama.CHECK_IMAGE}")
+    include = (Path(__file__).resolve().parents[2] / "includes" / "ao-host-ollama.sh").read_text(
+        encoding="utf-8"
+    )
+    for line in include.splitlines():
+        if line.startswith("AO_HOST_OLLAMA_CHECK_IMAGE="):
+            if not pinned.search(line.split("=", 1)[1]):
+                offenders.append(f"includes/ao-host-ollama.sh {line}")
+    assert not offenders, (
+        "pin the Ollama check image to a UBI version or digest, not :latest:\n"
+        + "\n".join(offenders)
+    )
 
 
 def test_ollama_not_running_says_how_to_install_it(app_ctx) -> None:

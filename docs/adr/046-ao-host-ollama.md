@@ -2,7 +2,7 @@
 
 **Status**: Accepted
 
-**Date**: 2026-11-20 (Updated: 2026-11-22 and 2026-11-25; see below)
+**Date**: 2026-11-20 (Updated: 2026-11-22, 2026-11-25 and 2026-12-23; see below)
 
 **Authors**: aap-demo maintainers
 
@@ -110,6 +110,25 @@ reachable at the libvirt bridge address, and Ollama must listen there
 (`OLLAMA_HOST`). This path needs its own test before it is documented. Until then,
 Linux users choose `external` with their own URL.
 
+### Security posture
+
+Evaluated for #397: the default endpoint needs no authentication, TLS or further
+network restriction.
+
+- **Authentication.** Ollama's API has none, and aap-demo adds none. The endpoint
+  is the user's own `http://127.0.0.1:11434`, reached from the cluster only through
+  CRC's user-mode network at `192.168.127.254`. The local network cannot reach it:
+  Ollama stays on the host's loopback (Alternative 5), and the CRC address is
+  internal to the VM.
+- **Network restriction.** The one exposure this design creates is the one
+  documented under Negative consequences: with `host-network-access` on, any pod
+  in the VM can reach any service on the host's `127.0.0.1`.
+  `AAP_DEMO_HOST_NETWORK_ACCESS=false` opts out, and the `ollama` provider then
+  cannot reach the host.
+- **TLS.** The URL never leaves the machine, so TLS would add no protection, and
+  the integration's `allow_http` follows the URL's scheme. Users who need
+  authentication or TLS choose `external` with their own endpoint.
+
 ### The `ollama` addon is removed
 
 - `enable ao` no longer installs anything for the LLM.
@@ -208,5 +227,6 @@ Ollama to the local network.
 - [ADR-040: Shared Addon Framework and Bash Fallback](040-addon-framework-and-bash-fallback.md)
 - [#204](https://github.com/RedHatOfficial/aap-demo/issues/204) — Ollama CPU request kept the pod Pending beside AAP
 - [#144](https://github.com/RedHatOfficial/aap-demo/issues/144) — Ollama rollout ProgressDeadlineExceeded
+- [#397](https://github.com/RedHatOfficial/aap-demo/issues/397) — Host Ollama hardening follow-ups
 - [Qwen2.5-3B license](https://huggingface.co/Qwen/Qwen2.5-3B/commits/main/LICENSE) — Qwen Research License
 - [Ollama API](https://github.com/ollama/ollama/blob/main/docs/api.md) — `/api/version`, `/api/tags`, `/api/show`

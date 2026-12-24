@@ -464,6 +464,39 @@ def test_model_credential_stays_on_review_template(lab, services, monkeypatch):
     )
 
 
+def test_the_saved_ollama_model_drives_pr_testing(lab, services, monkeypatch):
+    """#397: the model ``enable ao`` saved reaches PR testing without env vars."""
+    records, links, _, _ = services
+    lab.env["AO_LLM_PROVIDER"] = "ollama"
+    lab.config.set("addons.options", {"ao": {"ollama_model": "saved:3b"}})
+    session = Install(lab)
+    monkeypatch.setattr(session.ao, "find", lambda *a, **kw: {"id": "integration"})
+    monkeypatch.setattr(session.ao, "list_all", lambda path: [{"model_id": "saved:3b"}])
+    review, publish = controller.provision_jobs(session)
+    extra = json.loads(records["job_templates"][0]["extra_vars"])
+    assert extra["review_openai_model"] == "saved:3b"
+    assert extra["review_ollama_compat"] is True
+
+
+def test_the_pr_testing_model_env_beats_the_saved_ollama_model(lab, services, monkeypatch):
+    records, links, _, _ = services
+    lab.env.update(
+        AO_LLM_PROVIDER="ollama",
+        AO_PR_TESTING_PLAIBOOK_MODEL="override:7b",
+    )
+    lab.config.set("addons.options", {"ao": {"ollama_model": "saved:3b"}})
+    session = Install(lab)
+    monkeypatch.setattr(session.ao, "find", lambda *a, **kw: {"id": "integration"})
+    monkeypatch.setattr(
+        session.ao,
+        "list_all",
+        lambda path: [{"model_id": "saved:3b"}, {"model_id": "override:7b"}],
+    )
+    review, publish = controller.provision_jobs(session)
+    extra = json.loads(records["job_templates"][0]["extra_vars"])
+    assert extra["review_openai_model"] == "override:7b"
+
+
 def test_release_matches_bash_and_bridge_contract():
     from pathlib import Path
 
