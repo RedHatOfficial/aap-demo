@@ -3,12 +3,13 @@
 Prepared 2026-12-21 from evidence in `RedHatOfficial/aap-demo` (branch `main`)
 plus live checks of GitHub, PyPI, and bestpractices.dev.
 
-**Draft for maintainer review.** Search the [project directory](https://www.bestpractices.dev/en/projects)
-by repository URL before registering. A failed lookup by repository slug does not determine registration.
+**Draft for maintainer review.** The [repository URL lookup](https://www.bestpractices.dev/en/projects.json?url=https%3A%2F%2Fgithub.com%2FRedHatOfficial%2Faap-demo)
+returned no match on 2026-12-24. Check for alternate URLs or an existing registration with the maintainers
+before creating a new entry.
 
 Check the [official criteria](https://www.bestpractices.dev/en/criteria) before submitting.
 Record evidence for each required answer and explain exceptions to recommendations.
-The seven-day response target in this PR is a proposed change from 48 hours.
+On 2026-12-24, the published response target was 48 hours. The proposed target is seven days.
 Maintainers must confirm the policy separately from the evidence of actual response times.
 
 ---
@@ -78,7 +79,7 @@ These are proposed answers. Check the evidence against the release being assesse
 | --- | --- | --- |
 | vulnerability_report_process | **Met** | SECURITY.md publishes the process: email secalert@redhat.com, do not open public issues, proposed seven-day response target, coordinated disclosure. https://github.com/RedHatOfficial/aap-demo/blob/main/SECURITY.md |
 | vulnerability_report_private | **Met** | SECURITY.md directs reports to a private security email (secalert@redhat.com) and explicitly says not to use public issues. |
-| vulnerability_report_response | **Pending** → likely **N/A** | Verified 2026-12-23: the repository has zero security advisories, so no report was handled through a public channel. N/A applies if nothing was received via secalert@redhat.com in the last six months — maintainer to confirm. A policy target alone cannot establish compliance. |
+| vulnerability_report_response | **Pending** | Check reports received through all channels in the preceding six months. Confirm a first response within 14 days for each report. Use N/A only if none were received. |
 
 ### Build
 
@@ -115,19 +116,22 @@ These are proposed answers. Check the evidence against the release being assesse
 | know_secure_design | **Pending** | Ask a lead developer to describe their secure design knowledge and relevant project practices. |
 | know_common_errors | **Pending** | Ask a lead developer to confirm familiarity with common implementation errors and how the project prevents them. |
 
-### Cryptography (mostly N/A — the tool does not implement crypto)
+### Cryptography
+
+Fleet calls `ssh-keygen` and saves the key pair in a cluster Secret
+(`src/aap_demo/addons/fleet/sshkey.py`). Include delegated operations when assessing applicability.
 
 | ID | Answer | Justification / evidence |
 | --- | --- | --- |
-| crypto_published | **N/A** | The project does not implement or choose cryptographic protocols; it relies on platform TLS (HTTPS to PyPI/GitHub/OpenShift APIs) and OS-provided mechanisms. N/A allowed. |
-| crypto_call | **N/A** *(or Met)* | No cryptographic functions implemented; credential storage delegates to the OS keyring via `keyring`. |
-| crypto_floss | **N/A** | No project-specific crypto functionality. |
-| crypto_keylength | **N/A** | The project does not generate or choose keys; TLS key exchange is handled by the platform (OpenShift routes, PyPI/GitHub over HTTPS). |
-| crypto_working | **N/A** | No project-implemented crypto algorithms. |
-| crypto_weaknesses | **N/A** (SHOULD) | Same as above; all TLS is platform-default and current. |
-| crypto_pfs | **N/A** (SHOULD) | Key agreement is delegated to platform TLS stacks. |
-| crypto_password_storage | **N/A** | The project does not store passwords for authentication of external users. It retrieves the locally-generated AAP admin password for display and stores user-supplied credentials (pull secret, tokens) in the OS-native credential store via `keyring` (a standard system component), never in project files. |
-| crypto_random | **N/A** | The project does not generate cryptographic keys or nonces. |
+| crypto_published | **Pending** | Review the protocols used by Fleet, the CLI and add-ons. |
+| crypto_call | **Pending** | Document use of OpenSSH, the Python TLS library and credential backends. |
+| crypto_floss | **Pending** | Verify the implementations included in the release. |
+| crypto_keylength | **Pending** | Fleet requests a 3072-bit RSA key. Check the other key paths before submission. |
+| crypto_working | **Pending** | Review the deployed configurations as well as library defaults. |
+| crypto_weaknesses | **Pending** (SHOULD) | Review the supported transports and their exceptions. |
+| crypto_pfs | **Pending** (SHOULD) | Verify the protocols enabled on supported endpoints. |
+| crypto_password_storage | **Pending** | Distinguish user password verification from retrieval and storage of client credentials. |
+| crypto_random | **Pending** | Include key generation delegated to OpenSSH in the assessment. |
 
 ### Delivery
 
@@ -159,9 +163,10 @@ These are proposed answers. Check the evidence against the release being assesse
 
 ### Passing-level summary
 
-The response record is now evidenced (zero repository advisories as of 2026-12-23; maintainer to confirm nothing
-arrived via secalert@redhat.com). Secure development knowledge and vulnerability management evidence remain
-outstanding attestations. Recount the outcomes after the maintainers confirm these items and review applicability.
+The repository advisory list returned zero entries on 2026-12-24. Reports can arrive privately and
+resolutions may have no published advisory. Confirm aggregate results with the maintainers before
+answering the [Passing response criterion](https://www.bestpractices.dev/en/criteria/0).
+The secure development attestations and the credential and transport reviews remain open.
 
 ---
 
@@ -169,7 +174,7 @@ outstanding attestations. Recount the outcomes after the maintainers confirm the
 
 Silver requires **all** Silver MUSTs (plus everything at Passing). Current state:
 
-### Met at Silver (evidence as above unless noted)
+### Proposed Silver answers and evidence to verify
 
 - achieve_passing — once Passing is awarded.
 - contribution_requirements — documented (CONTRIBUTING + LINTING).
@@ -207,10 +212,11 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
 - interfaces_current (SHOULD) — ruff `UP` rules flag obsolete syntax; project tracks current AAP 2.7 / OCP 5.
 - automated_integration_testing — CI runs the test suite on every check-in to `main` and every PR, with pass/fail
   reports (required checks).
-- regression_tests_added50 — **Met (measured 2026-12-23):** of 143 `fix:` PRs merged into `main` in the last six
-  months (2026-06-23 → 2026-12-23), 74 (51.7%) changed files under `tests/` or a `test_*`/`*_test.py` file. The
-  margin is thin because the Jul–Oct window predates the v2 CLI test suite; recent cycles consistently ship
-  regression tests with fixes (e.g., #525 Python 3.14 survival, #527 tmp dir, #590 completion reader).
+- regression_tests_added50 — **Pending**. The 2026-12-23 sample found test-file changes in 74 of 143
+  fix PRs (51.7%). The [Silver criterion](https://www.bestpractices.dev/en/criteria/1) counts bugs fixed
+  in the preceding six months. For each bug, record the automated regression test added for that fix.
+  Check fixes outside the PR title filter and exclude unrelated test edits before calculating the percentage.
+
 - test_statement_coverage80 — **Met: 84% statement coverage measured 2026-12-21** (pytest-cov, FLOSS tool).
 - test_policy_mandated — formal written policy: CONTRIBUTING.md + PR template Test Plan requirement + PR Hygiene
   enforcement.
@@ -218,16 +224,14 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
 - warnings_strict — ruff/mypy strict-ish settings; same caveat as Passing (optional strengthening).
 - implement_secure_design — confirm the pending design attestation and review least-privilege CI,
   pinned actions, secret scanning and request handling.
-- crypto_weaknesses — no project crypto; platform TLS defaults only.
-- crypto_credential_agility — credentials (pull secret, tokens, AAP admin password) are stored in the OS credential
-  store via `keyring`, separate from project files/config.
-- crypto_used_network (SHOULD) — all network communication is HTTPS/TLS or SSH-based tooling (crc/oc/ssh).
-- crypto_tls12 (SHOULD) — platform TLS ≥1.2 everywhere (OpenShift routes, PyPI, GitHub).
-- crypto_certificate_verification — clients verify TLS certificates by default (Python `ssl`/`requests` defaults,
-  `oc`/`kubectl` verification); the local-cluster CA is explicitly installed into the trust store by design for the demo
-  cluster (documented, ADR-015) — verification still occurs against that CA.
-- crypto_verification_private — no private HTTP headers are sent before certificate verification; all HTTPS clients
-  verify first.
+- crypto_weaknesses and crypto_credential_agility — **Pending**. Review key rotation for Fleet cluster
+  Secrets, OS keyring entries and credentials supplied as files.
+- crypto_used_network and crypto_tls12 (SHOULD) — **Pending**. The default host Ollama connection uses
+  HTTP (ADR-046). Document its scope and check other clients before assessing coverage.
+- crypto_certificate_verification and crypto_verification_private — **Pending**. Review each supported
+  request path, including the legacy subscription script's `curl -k` calls. Record which endpoints use
+  the cluster CA and when credentials are sent.
+
 - input_validation — configuration and manifests are validated against JSON Schema (`jsonschema` dependency; config
   validation in core); add-on inputs checked before use.
 - hardening (SHOULD) — **N/A or partial**: no daemon/network service is shipped; hardening applies to the deployed local
@@ -264,9 +268,10 @@ Silver requires **all** Silver MUSTs (plus everything at Passing). Current state
   text-based. Probably fine to claim Met with a note, or skip (SHOULD).
 - internationalization (SHOULD) — **Not met / N-A-ish**: English-only UI. SHOULD, so optional; document as "English-only
   tool for a US-based demo audience" if asked.
-- vulnerability_report_credit (MUST) — **N/A**, verified 2026-12-23: the repository has zero security advisories,
-  so no report was resolved through a public channel in the last 12 months; maintainer to confirm nothing was
-  received via secalert@redhat.com. If any were, credit must appear in release notes.
+- vulnerability_report_credit (MUST) — **Pending**. Check all reports resolved during the past 12 months.
+  Confirm credit for each reporter unless they requested anonymity. Use N/A only if no vulnerabilities
+  were resolved during that period. Keep private reports and reporter identities out of this worksheet.
+
 - two_person_review is **Gold**, not Silver.
 
 ### Silver gaps to fix (all MUSTs)
@@ -310,14 +315,15 @@ grows external (unassociated) contributors and per-file licensing is adopted.
 
 ---
 
-## 5. Open questions for you before submitting
+## 5. Open questions for maintainers before submitting
 
 1. Who can attest to secure design knowledge and familiarity with common errors?
 2. Did every report in the past six months receive a response within 14 days? Record only aggregate results.
 3. Which reports were resolved in the past year, and did reporters receive credit where appropriate?
 4. Can a second builder reproduce the release artifacts?
 5. Which hardening measures apply to the released package?
-6. Has someone registered this repository with the badge program?
+6. Is the project registered under another repository URL?
+7. Which bugs fixed in the last six months gained automated regression tests?
 
 ## 6. OpenSSF Baseline
 
