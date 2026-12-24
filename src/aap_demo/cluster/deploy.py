@@ -329,13 +329,28 @@ def run(
     operator_started = clock()
     ctx.console.progress(f"AAP 2.7 in {ns}")
     olm.apply_operatorgroup(ctx, ns)
+    # Snapshot before re-applying: until OLM reconciles the new channel the
+    # Subscription still names the previous channel's CSV, and that stale
+    # read is what ``previous_csv`` guards the wait against (#296). Whether
+    # the channel actually moved decides how strictly the wait guards: a real
+    # change must never settle on the previous CSV however long OLM takes,
+    # while a same-channel redeploy has nothing to reconcile and only needs
+    # the read confirmed stable.
+    previous_channel, previous_csv = olm.subscription_snapshot(ctx, ns)
     olm.apply_subscription(ctx, ns, channel)
 
-    csv_name = olm.wait_for_csv(ctx, ns, sleep=sleep, clock=clock)
+    csv_name = olm.wait_for_csv(
+        ctx,
+        ns,
+        previous_csv=previous_csv,
+        channel_changed=previous_channel != channel,
+        sleep=sleep,
+        clock=clock,
+    )
     if not csv_name:
         raise AapDemoError(
             "CSV not found after 10 minutes",
-            hint=f"Check: kubectl get subscription -n {ns}",
+            hint=f"Check: kubectl describe subscription {olm.SUBSCRIPTION_NAME} -n {ns}",
         )
     result.csv = csv_name
 
@@ -355,14 +370,16 @@ def run(
         aap_started = clock()
         readiness = aap_mod.wait_ready(ctx, namespace=ns, sleep=sleep, clock=clock)
         aap_elapsed = clock() - aap_started
+        # The CSV deploy waited for wins over the namespace's first CSV row:
+        # after a channel switch both can exist while OLM cleans up (#296).
         result.ready, result.route, result.csv = (
             readiness.ready,
             readiness.route,
-            readiness.csv or result.csv,
+            result.csv or readiness.csv,
         )
         _finish_wait(ctx, readiness)
         _ensure_subscription(ctx, readiness, auto_attach_subscription)
-        _report_readiness(ctx, readiness, ns, operator_elapsed, aap_elapsed)
+        _report_readiness(ctx, readiness, ns, operator_elapsed, aap_elapsed, csv=result.csv)
 
     return result
 
@@ -461,6 +478,7 @@ def _report_readiness(
     ns: str,
     operator_elapsed: Optional[float] = None,
     aap_elapsed: Optional[float] = None,
+    csv: str = "",
 ) -> None:
     """Ports ``watch_aap``'s terminal summary."""
     if readiness.ready:
@@ -472,8 +490,9 @@ def _report_readiness(
     _report_times(ctx, operator_elapsed, aap_elapsed, readiness.component_times)
     if readiness.version:
         ctx.console.out(f"Version: {readiness.version}")
-    if readiness.csv:
-        ctx.console.out(f"CSV: {readiness.csv}")
+    shown_csv = csv or readiness.csv
+    if shown_csv:
+        ctx.console.out(f"CSV: {shown_csv}")
     ctx.console.out(f"Namespace: {ns}")
     ctx.console.out("")
     ctx.console.out("Login:")

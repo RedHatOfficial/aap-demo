@@ -13,6 +13,15 @@
   merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
   With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
   `AAP_DEMO_DIR` takes precedence and uses `$AAP_DEMO_DIR/addons/apme-eap/vars.yml`.
+- `deploy` now waits for the CSV its own Subscription names, not the first `aap-operator.*`
+  CSV in the namespace (#296). Switching `deploy.channel` and redeploying with `--force`
+  previously continued on the previous channel's already-Succeeded CSV: the deploy reported
+  and kept the wrong operator version. The wait follows the Subscription's
+  `status.currentCSV` — the CSV OLM resolved for the channel that was applied. When the
+  channel actually moved, the previous channel's CSV is never accepted: OLM can leave the old
+  CSV named for minutes during a switch (observed live under load), so the wait resolves to
+  the new CSV or fails. A same-channel redeploy confirms the unchanged CSV after a second
+  poll. The summary's `CSV:` line and the deploy result report that version.
 - PowerShell shell completion keeps skipping empty choices when newer argcomplete releases reshape
   the completion-file reader. The empty-line filter now matches argcomplete's `Get-Content` reader
   by the completion-file variable instead of the whole line, so upstream template changes

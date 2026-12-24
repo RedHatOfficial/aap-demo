@@ -35,3 +35,10 @@ aap-demo config set deploy.channel stable-2.7
 
 The default, if you never set one, is `stable-2.7`. Any channel name the catalog publishes is accepted.
 If the name is wrong, the install fails when it cannot find that line.
+
+## What happens when you switch
+
+Redeploying on a different channel waits for the new channel's operator. The Subscription
+names the CSV OpenShift Operator Lifecycle Manager resolved for the channel you asked for,
+so the version you had installed before is replaced, not reused — and the summary's `CSV:`
+line shows the one that got installed.

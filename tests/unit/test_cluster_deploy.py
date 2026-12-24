@@ -111,7 +111,18 @@ def healthy(app_ctx, tmp_path, monkeypatch) -> FakeRunner:
     runner.ok("kubectl apply -f -")
     runner.ok("kubectl get catalogsource", stdout="READY")
     runner.ok(["kubectl", "get", "csv", "-n", NS, "-o"], stdout="aap-operator.v2.7.0")
-    runner.ok("kubectl get csv", stdout="aap-operator.v2.7.0 AAP 2.7.0 Succeeded")
+    # The wait follows the Subscription's status (#296): empty on the snapshot
+    # read before the apply, the resolved CSV on the poll after it.
+    sub_reads = iter(["", "aap-operator.v2.7.0,aap-operator.v2.7.0"])
+    runner.register(
+        "kubectl get subscription ansible-automation-platform",
+        lambda argv: CompletedCommand(
+            argv=argv,
+            returncode=0,
+            stdout=next(sub_reads, "aap-operator.v2.7.0,aap-operator.v2.7.0"),
+        ),
+    )
+    runner.ok(["kubectl", "get", "csv", "aap-operator.v2.7.0"], stdout="")
     runner.ok("kubectl wait")
     runner.ok("kubectl get sc")
     runner.ok("kubectl get deployment")
@@ -146,6 +157,21 @@ def test_healthy_deploy_reaches_a_ready_aap(app_ctx, healthy) -> None:
     assert "AAP deployment successful" in app_ctx.console.stdout
     assert ("Waiting for AAP", "done") in app_ctx.console.task_states()
     assert _wait_task(app_ctx).note == "AAP is ready"
+
+
+def test_the_reported_csv_is_the_one_the_subscription_named(app_ctx, healthy) -> None:
+    """#296: a stale first-row CSV read must not override the deployed channel's."""
+    healthy._rules.insert(
+        0,
+        (
+            ("kubectl", "get", "csv", "-n", NS, "-o"),
+            CompletedCommand(argv=(), returncode=0, stdout="aap-operator.v2.6.0"),
+        ),
+    )
+    healthy.ok(["kubectl", "get", "csv", "aap-operator.v2.6.0"], stdout="")
+    result = _run(app_ctx, cr_name="controller")
+    assert result.csv == "aap-operator.v2.7.0"
+    assert "CSV: aap-operator.v2.7.0" in app_ctx.console.stdout
 
 
 def test_deploy_run_shows_the_resolved_vm_size_before_its_first_command(app_ctx, healthy) -> None:
@@ -418,8 +444,13 @@ def test_catalog_scc_admission_is_not_reported_as_a_timeout(app_ctx, healthy) ->
 
 
 def test_missing_csv_after_ten_minutes_is_fatal(app_ctx, healthy) -> None:
+    """The Subscription never names a CSV: fatal, not a silent pass (#296)."""
     healthy._rules.insert(
-        0, (("kubectl", "get", "csv"), CompletedCommand(argv=(), returncode=0, stdout=""))
+        0,
+        (
+            ("kubectl", "get", "subscription", "ansible-automation-platform"),
+            CompletedCommand(argv=(), returncode=0, stdout=""),
+        ),
     )
     with pytest.raises(AapDemoError) as excinfo:
         _run(app_ctx, cr_name="controller")
