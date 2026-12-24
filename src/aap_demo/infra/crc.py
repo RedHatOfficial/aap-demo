@@ -233,26 +233,26 @@ def stale_docker_socket(runner: Any, home: Path) -> Optional[Dict[str, str]]:
     flagged:
 
     * the path exists and is a Unix socket;
-    * ``crc status`` does not report the VM running;
+    * ``crc status`` explicitly reports a stopped VM;
     * nothing owns or uses it: ``lsof`` shows no opener when it can run, and
-      no ``crc start``/``crc stop``/``vfkit`` process appears otherwise. When
+      no ``crc start``/``crc stop``/``vfkit`` process appears in the process listing. When
       the host cannot be probed at all, the answer is None — never a guess.
     """
     socket_path = machine_docker_socket(home)
-    if not socket_path.is_socket():
+    if socket_path.is_symlink() or not socket_path.is_socket():
         return None
     state = state_from_status(status_json(runner))
-    if state == STATE_RUNNING:
+    if state != STATE_STOPPED:
         return None
     openers = _socket_openers(runner, socket_path)
     if openers:
         return None
+    listing = _process_listing(runner)
+    if listing and socket_owner_lines(listing):
+        return None
     if openers is None:
-        listing = _process_listing(runner)
         if listing is None:
             return None  # could not tell who owns it; never suggest a removal
-        if socket_owner_lines(listing):
-            return None
         detail = "no crc start/stop or vfkit process is running"
     else:
         detail = "lsof lists no process using the socket"

@@ -13,6 +13,7 @@ import ntpath
 import os
 import platform
 import posixpath
+import shlex
 import shutil
 import socket
 from dataclasses import dataclass
@@ -227,7 +228,7 @@ def check(probe: HostProbe, rec: Any) -> HostFindings:
         rec.fail(f"Stale docker.sock blocks 'crc start': {stale['path']}")
         rec.info(
             "The VM and its data are intact. Remove only the socket, then start again:"
-            f"  rm {stale['path']}"
+            f"  rm {shlex.quote(stale['path'])}"
         )
 
     running = state == infra_crc.STATE_RUNNING

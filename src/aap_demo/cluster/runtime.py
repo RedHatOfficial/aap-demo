@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 import platform
+import shlex
 import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Optional
 
 from aap_demo.cluster import aap as aap_mod
 from aap_demo.cluster import coredns, kubeconfig, preflight, pull_secret
@@ -74,13 +75,13 @@ def _vm_kubeconfig(ctx: AppContext):
             ctx.kubeconfig_override, ctx.runner = old_override, old_runner
 
 
-def _stale_socket_hint(stale: Dict[str, str]) -> str:
+def _stale_socket_hint(stale: dict[str, str]) -> str:
     """The issue #398 remediation: remove only the socket, never the VM."""
     return (
         f"{stale['path']} is a leftover socket from an earlier failed or interrupted CRC start.\n"
         f"  The VM and its data are intact ({stale['detail']}).\n"
         "  Remove only the stale socket, then start again:\n"
-        f"    rm {stale['path']}\n"
+        f"    rm {shlex.quote(stale['path'])}\n"
         "    aap-demo start\n"
         "  Do not run 'crc cleanup', 'crc delete', or 'aap-demo destroy' for this symptom."
     )

@@ -510,3 +510,19 @@ def test_an_unprobeable_host_is_never_claimed_stale(tmp_path, monkeypatch) -> No
 )
 def test_socket_owner_lines(line: str, owner: bool) -> None:
     assert bool(infra_crc.socket_owner_lines(line)) is owner
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_unknown_status_does_not_suggest_removing_a_socket(tmp_path, monkeypatch) -> None:
+    _plant_docker_socket(tmp_path, monkeypatch)
+    runner = FakeRunner().fail("crc status").ok("lsof").ok("ps")
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AF_UNIX socket files are POSIX-only")
+def test_competing_start_is_protected_even_before_bind(tmp_path, monkeypatch) -> None:
+    _plant_docker_socket(tmp_path, monkeypatch)
+    monkeypatch.setattr(infra_crc.shutil, "which", lambda name: name)
+    runner = FakeRunner().ok("crc status", stdout='{"crcStatus":"Stopped"}')
+    runner.ok("lsof", stdout="other sockets").ok("ps", stdout="/usr/bin/crc start")
+    assert infra_crc.stale_docker_socket(runner, tmp_path) is None
