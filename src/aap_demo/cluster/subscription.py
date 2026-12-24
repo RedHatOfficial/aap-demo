@@ -149,13 +149,12 @@ def ensure(
         if isinstance(info, dict) and info.get("valid_key"):
             return
 
+        # An empty license_info object is the controller's unlicensed
+        # response. An absent or malformed field is not consent to attach.
+        if not isinstance(info, dict) or (info and info.get("valid_key") is not False):
+            ctx.console.warn("Subscription skipped. AAP did not confirm license status.")
+            return
         if auto_attach_subscription:
-            # The controller returns an empty license_info object when unlicensed.
-            if not isinstance(info, dict) or (info and info.get("valid_key") is not False):
-                ctx.console.warn(
-                    "Developer subscription skipped. AAP did not confirm license status."
-                )
-                return
             developer_subscription.attach(ctx, call=call, read=read)
             return
 

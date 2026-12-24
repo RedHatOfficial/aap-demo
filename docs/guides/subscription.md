@@ -132,7 +132,9 @@ aap-demo config set auto-license false
 `--no-auto-license` opts out of one deploy, and `AAP_DEMO_AUTO_LICENSE=false` opts out of the
 environment. With auto-licensing off, `deploy` asks first in a terminal, and the answer defaults
 to no. With no terminal to ask in, or with `--yes`, it leaves AAP as it is and tells you how to
-apply the manifest.
+apply the manifest. Existing scripts can still pass `--auto-license` to enable automatic application
+for one run, including when a saved setting disables it. If AAP cannot confirm its license status,
+the command leaves the subscription unchanged.
 
 ### Where aap-demo looks
 

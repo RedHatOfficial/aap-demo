@@ -95,8 +95,8 @@ properties:
       the explicit act; applying it uses capacity from your subscription. Opt out with
       --no-auto-license, deploy.auto_license: false, or AAP_DEMO_AUTO_LICENSE=false.
     x-cli:
-      flag: "--no-auto-license"
-      help: Do not apply a found subscription manifest without asking.
+      flags: ["--auto-license", "--no-auto-license"]
+      help: Do not automatically apply a manifest with --no-auto-license. Use --auto-license to enable it.
     x-env: AAP_DEMO_AUTO_LICENSE
     x-config: deploy.auto_license
     x-gui: {group: deploy, widget: switch}

@@ -2,13 +2,6 @@
 
 ## Unreleased
 
-- `deploy` now applies a found subscription manifest without asking: auto-licensing is on by
-  default (#495). Saving `manifest*.zip` in the config folder is the explicit act; applying it
-  uses capacity from your subscription, and an AAP that is already licensed is left alone. Opt
-  out with `--no-auto-license`, `AAP_DEMO_AUTO_LICENSE=false`, or
-  `aap-demo config set auto-license false`. Configs that omit `deploy.auto_license` pick up the
-  new default on their next deploy. With auto-licensing off, `deploy` still asks in a terminal,
-  and the answer defaults to no.
 - AMCE no longer reads `~/.aap-demo/apme-eap-vars.yml` (#568). Before the next `enable amce`,
   merge any settings you still need into `~/.local/state/aap-demo/addons/apme-eap/vars.yml`.
   With `XDG_STATE_HOME`, use `$XDG_STATE_HOME/aap-demo/addons/apme-eap/vars.yml`. An explicit
@@ -39,6 +32,13 @@
   the chart's default repository in place, failing the rendered-values
   assertion (found during local testing).
 
+- `deploy` now applies a found subscription manifest without asking: auto-licensing is on by
+  default (#495). Saving `manifest*.zip` in the config folder is the explicit act; applying it
+  uses capacity from your subscription, and an AAP that is already licensed is left alone. Opt
+  out with `--no-auto-license`, `AAP_DEMO_AUTO_LICENSE=false`, or
+  `aap-demo config set auto-license false`. Configs that omit `deploy.auto_license` pick up the
+  new default on their next deploy. With auto-licensing off, `deploy` still asks in a terminal,
+  and the answer defaults to no.
 - `amce`: the V2 launcher now fails before any cluster change when `skopeo`,
   `helm`, or `podman` is missing, with per-platform install guidance (macOS:
   `podman machine init && podman machine start` after `brew install`). The

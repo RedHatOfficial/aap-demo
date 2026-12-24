@@ -38,6 +38,8 @@ class _Api:
         if request.data is None:
             if isinstance(self.get, Exception):
                 raise self.get
+            if self.get is not None:
+                return _Response(json.dumps(self.get).encode())
             info = {"valid_key": True} if self.licensed else {}
             return _Response(json.dumps({"license_info": info}).encode())
         self.posts.append(json.loads(request.data))
@@ -272,3 +274,12 @@ def test_local_aap_request_bypasses_configured_proxies(monkeypatch: pytest.Monke
         if isinstance(handler, subscription.urllib.request.ProxyHandler)
     )
     assert proxy_handler.proxies == {}
+
+
+@pytest.mark.parametrize("payload", [{}, {"license_info": None}, {"license_info": {"other": 1}}])
+def test_unknown_status_never_spends_capacity(ready: AppContext, payload: dict) -> None:
+    _manifest(ready.paths.config_dir)
+    api = _Api(get=payload)
+    _run(ready, api)
+    assert not api.posts
+    assert "did not confirm license status" in ready.console.stdout + ready.console.stderr

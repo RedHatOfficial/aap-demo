@@ -294,7 +294,7 @@ def test_deploy_dispatch_and_manifest_conflicts(app_ctx, monkeypatch, command):
 
     monkeypatch.setattr(lifecycle.deploy_mod, "run", deploy)
     assert args.func(app_ctx, args) == 0
-    for flags in (["--manifest", "example.zip"], ["--no-auto-license"]):
+    for flags in (["--manifest", "example.zip"], ["--no-auto-license"], ["--auto-license"]):
         with pytest.raises(UsageError):
             main._parse([command, "--auto-attach-subscription", *flags], {})
 
@@ -329,3 +329,11 @@ def test_unexpected_gateway_error_does_not_fail_deploy(app_ctx, monkeypatch):
     ready = aap.AapReadiness(ready=True, elapsed=1, route="a-different-service.test")
     deploy._ensure_subscription(app_ctx, ready, auto_attach_subscription=True)
     assert calls == []
+
+
+@pytest.mark.parametrize("command", ["create", "deploy"])
+@pytest.mark.parametrize("flag, value", [("--auto-license", True), ("--no-auto-license", False)])
+def test_manifest_flags_override_a_saved_value(command, flag, value):
+    args, supplied, _ = main._parse([command, flag], {"deploy": {"auto_license": not value}})
+    assert args.deploy__auto_license is value
+    assert supplied.deploy__auto_license is value
