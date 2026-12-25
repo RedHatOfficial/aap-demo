@@ -937,3 +937,31 @@ def test_keychain_offer_follows_the_checklist(app_ctx, monkeypatch, ready, pendi
     result = deploy_mod.DeployResult(ready=ready, trust_pending=pending)
     lifecycle._finish_deploy(app_ctx, result)
     assert calls == (["finish", "offer"] if ready and pending else [])
+
+
+# -- the channel/profile preflight when the cluster version is unknown (#697)
+
+
+def test_deploy_refuses_a_channel_that_cannot_fit_the_configured_version(
+    app_ctx, monkeypatch
+) -> None:
+    monkeypatch.setattr(deploy_mod.infra_crc, "openshift_version", lambda runner: "")
+    app_ctx.config.set("crc.ocp_version", "5")
+    app_ctx.config.set("deploy.channel", "stable-2.6")
+    with pytest.raises(AapDemoError, match="stable-2.6 is not available on OpenShift 5"):
+        deploy_mod._check_ocp_version(app_ctx)
+
+
+def test_deploy_allows_a_fitting_channel_when_the_version_is_undetectable(
+    app_ctx, monkeypatch
+) -> None:
+    monkeypatch.setattr(deploy_mod.infra_crc, "openshift_version", lambda runner: "")
+    app_ctx.config.set("crc.ocp_version", "5")
+    app_ctx.config.set("deploy.channel", "stable-2.7-cluster-scoped")
+    deploy_mod._check_ocp_version(app_ctx)
+
+
+def test_deploy_skips_the_channel_check_with_nothing_configured(app_ctx, monkeypatch) -> None:
+    monkeypatch.setattr(deploy_mod.infra_crc, "openshift_version", lambda runner: "")
+    app_ctx.config.set("deploy.channel", "stable-2.6")
+    deploy_mod._check_ocp_version(app_ctx)

@@ -170,11 +170,18 @@ def wait_for_ovn(
 def _check_ocp_version(ctx: AppContext) -> None:
     """``--ocp-version`` and ``--channel`` against the running cluster (ADR-041)."""
     version = infra_crc.openshift_version(ctx.runner)
-    if not version:
-        return
     channel = str(ctx.config.get("deploy.channel", "stable-2.7") or "stable-2.7")
     index = str(ctx.env.get("AAP_OCP_VERSION", "") or "").strip()
-    ocp_version.check_cluster(ocp_version.requested(ctx), version, channel=channel, index=index)
+    value = ocp_version.requested(ctx)
+    if not version:
+        # Nothing to match the cluster against, but a configured version still
+        # names the profile the channel must fit (#697). Refusing here beats
+        # finding the mismatch when OLM applies the Subscription.
+        if value:
+            profile = ocp_version.load_profiles().get(ocp_version.parse(value)[0])
+            ocp_version.check_channel(profile, channel)
+        return
+    ocp_version.check_cluster(value, version, channel=channel, index=index)
 
 
 def _preset(ctx: AppContext) -> str:

@@ -385,6 +385,34 @@ def test_config_set_pull_secret_stores_the_path_the_user_gave(app_ctx: AppContex
     assert "pull-secret =" in app_ctx.console.stdout
 
 
+def test_config_set_warns_when_the_channel_does_not_fit_the_target(
+    app_ctx: AppContext,
+) -> None:
+    config_file = app_ctx.paths.config_file
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text('crc:\n  ocp_version: "5"\n', encoding="utf-8")
+    rc = ops.config(
+        app_ctx,
+        argparse_namespace(config_action="set", key="deploy.channel", value="stable-2.6"),
+    )
+    assert rc == 0
+    out = app_ctx.console.stdout + app_ctx.console.stderr
+    assert "stable-2.6 is not available on OpenShift 5" in out
+    assert "stable-2.7" in out
+
+
+def test_config_set_is_quiet_when_the_channel_fits_the_target(app_ctx: AppContext) -> None:
+    config_file = app_ctx.paths.config_file
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text('crc:\n  ocp_version: "5"\n', encoding="utf-8")
+    rc = ops.config(
+        app_ctx,
+        argparse_namespace(config_action="set", key="deploy.channel", value="stable-2.7"),
+    )
+    assert rc == 0
+    assert "not available on OpenShift" not in (app_ctx.console.stdout + app_ctx.console.stderr)
+
+
 @pytest.mark.parametrize(
     ("editor", "expected"),
     [

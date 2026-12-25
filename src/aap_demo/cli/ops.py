@@ -28,7 +28,7 @@ from aap_demo.core.output import is_structured
 from aap_demo.core.paths import display_path, user_home
 from aap_demo.exec import oc as oc_mod
 from aap_demo.exec import ssh as ssh_mod
-from aap_demo.infra import bundle_mirror, ocp_list, toolchain
+from aap_demo.infra import bundle_mirror, ocp_list, ocp_version, toolchain
 from aap_demo.infra import crc as infra_crc
 
 # ---------------------------------------------------------------------------
@@ -291,6 +291,27 @@ def _editor_command(editor: str, *, windows: bool) -> List[str]:
     return argv
 
 
+def _warn_channel_fit(ctx: AppContext, merged: config_mod.Config) -> None:
+    """Warn when the channel just stored cannot deploy on the targeted OpenShift.
+
+    Advisory only (#697): ``create`` and ``deploy`` refuse a mismatch
+    themselves. An unset ``crc.ocp_version``, an unparseable one, or a profile
+    with no channels listed has nothing to judge here.
+    """
+    value = str(merged.get("crc.ocp_version") or "").strip()
+    if not value:
+        return
+    try:
+        major = ocp_version.parse(value)[0]
+    except AapDemoError:
+        return
+    problem = ocp_version.channel_problem(
+        ocp_version.load_profiles().get(major), str(merged.get("deploy.channel") or "")
+    )
+    if problem is not None:
+        ctx.console.warn(f"{problem[0]}  {problem[1]}")
+
+
 def config(ctx: AppContext, args: argparse.Namespace) -> int:
     action = getattr(args, "config_action", None)
     if getattr(args, "clear_credentials", False):
@@ -343,6 +364,8 @@ def config(ctx: AppContext, args: argparse.Namespace) -> int:
         merged.save(config_file)
         shown = args.key if args.key in CONFIG_KEY_ALIASES else key
         ctx.console.success(f"{shown} = {merged.get(key)}")
+        if key == "deploy.channel":
+            _warn_channel_fit(ctx, merged)
         return 0
 
     if action == "edit":

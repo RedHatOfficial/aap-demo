@@ -175,6 +175,31 @@ def matches(requested: str, cluster_version: str) -> bool:
     return found[: len(wanted)] == wanted
 
 
+def channel_problem(profile: Optional[Profile], channel: str) -> Optional[Tuple[str, str]]:
+    """``(message, hint)`` when ``channel`` is not one ``profile`` serves, else None.
+
+    Profile-driven: it reads ``aap_channels`` and nothing else, so a new index
+    or profile needs no code change (#697). An unknown profile, a profile with
+    no channels listed, or an empty channel has nothing to judge: ``deploy``
+    defaults the channel, and an unset channel is not a choice to refuse.
+    """
+    if profile is None or not channel or not profile.aap_channels:
+        return None
+    if channel in profile.aap_channels:
+        return None
+    return (
+        f"The AAP channel {channel} is not available on OpenShift {profile.major}",
+        f"Use one of: {', '.join(profile.aap_channels)}.",
+    )
+
+
+def check_channel(profile: Optional[Profile], channel: str) -> None:
+    """Raise the channel refusal when ``channel`` does not fit ``profile``."""
+    problem = channel_problem(profile, channel)
+    if problem is not None:
+        raise AapDemoError(problem[0], hint=problem[1])
+
+
 def check_cluster(
     value: str,
     cluster_version: str,
@@ -200,12 +225,7 @@ def check_cluster(
             f"This cluster runs OpenShift {cluster_version}, not {value}",
             hint=f"Run aap-demo destroy, then aap-demo create --ocp-version {value}.",
         )
-    profile = known.get(found[0])
-    if profile is not None and profile.aap_channels and channel not in profile.aap_channels:
-        raise AapDemoError(
-            f"The AAP channel {channel} is not available on OpenShift {found[0]}",
-            hint=f"Use one of: {', '.join(profile.aap_channels)}.",
-        )
+    check_channel(known.get(found[0]), channel)
 
 
 def requested(ctx: Any) -> str:

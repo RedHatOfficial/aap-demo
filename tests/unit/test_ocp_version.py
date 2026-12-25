@@ -147,6 +147,46 @@ def test_check_cluster_allows(value: str, cluster: str, channel: str) -> None:
     ocp.check_cluster(value, cluster, channel=channel)
 
 
+@pytest.mark.parametrize("channel", ["stable-2.5", "stable-2.6", "stable-2.6-cluster-scoped"])
+def test_channel_problem_names_the_channels_the_profile_serves(channel: str) -> None:
+    problem = ocp.channel_problem(ocp.load_profiles()[5], channel)
+    assert problem is not None
+    assert problem[0] == f"The AAP channel {channel} is not available on OpenShift 5"
+    assert "stable-2.7" in problem[1]
+    assert "stable-2.7-cluster-scoped" in problem[1]
+
+
+@pytest.mark.parametrize("channel", ["stable-2.6", "stable-2.7", "stable-2.7-cluster-scoped"])
+def test_channel_problem_accepts_what_each_profile_serves(channel: str) -> None:
+    profiles = ocp.load_profiles()
+    assert ocp.channel_problem(profiles[4], channel) is None
+    if channel.startswith("stable-2.7"):
+        assert ocp.channel_problem(profiles[5], channel) is None
+
+
+def test_channel_problem_has_nothing_to_judge() -> None:
+    profiles = ocp.load_profiles()
+    assert ocp.channel_problem(None, "stable-2.6") is None
+    assert ocp.channel_problem(profiles[5], "") is None
+    bare = ocp.Profile(
+        major=5,
+        stable="5.0.0",
+        minimum="5.0",
+        supported=False,
+        crc_bundle=None,
+        aap_channels=(),
+        operators=(),
+    )
+    assert ocp.channel_problem(bare, "stable-2.6") is None
+
+
+def test_check_channel_raises_the_refusal_deploy_gives() -> None:
+    with pytest.raises(AapDemoError, match="stable-2.6 is not available on OpenShift 5"):
+        ocp.check_channel(ocp.load_profiles()[5], "stable-2.6")
+    ocp.check_channel(ocp.load_profiles()[5], "stable-2.7")
+    ocp.check_channel(None, "stable-2.6")
+
+
 def test_versions_in_keeps_full_versions_only() -> None:
     names = ["../", "4.22.13/", "latest/", "4.9.0/", "4.22.0/", "5.0.0", "4.22/"]
     assert ocp.versions_in(names) == ["4.9.0", "4.22.0", "4.22.13", "5.0.0"]
