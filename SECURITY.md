@@ -7,7 +7,7 @@ If you discover a security vulnerability in this project, please report it respo
 **Do not open a public GitHub issue for security vulnerabilities.**
 
 Instead, please report security issues by emailing [secalert@redhat.com](mailto:secalert@redhat.com). You should
-receive a response within 48 hours. If for some reason you donot, please follow up to ensure we received your
+receive a response within 7 days. If for some reason you do not, please follow up to ensure we received your
 original message.
 
 Please include the following information in your report:
