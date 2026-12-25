@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `enable amce` reads the Galaxy token from the credential store (#699). The setup-pah
+  integration only looked for `~/.aap-demo/galaxy-token`, so users who saved the token the
+  documented way (`aap-demo config secrets set galaxy-token`) - and upgrades whose migration
+  moved the file into the store and deleted it - silently skipped setup-pah and kept the
+  portal's catalog sync off. `enable` now resolves the token like Product Demos does
+  (`GALAXY_TOKEN_FILE`, then the store) and hands it to the playbook as a 0600 file inside
+  the Ansible temp directory, which is removed when the run ends: it is never written to a
+  vars file and never printed. `~/.aap-demo/galaxy-token` still wins when present, a store
+  read error warns and continues, and the skip message now names the credential-store command.
 - `create` and `diagnose` now report the OpenShift Local disk (#287). `diagnose` gained a disk
   section: what `~/.crc` holds (cache, logs, the VM), the free space under it, and the cached
   bundles no installed CRC, VM, or requested version uses, with the exact `rm` command that

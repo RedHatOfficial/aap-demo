@@ -555,6 +555,50 @@ def _write_run_vars(ctx: AppContext, generated: Mapping[str, Any]) -> Path:
     return path
 
 
+_GALAXY_TOKEN_SECRET = "galaxy-token"
+
+
+def _resolve_galaxy_token_file(
+    ctx: AppContext, ansible_tmp: str, user_vars: Mapping[str, Any]
+) -> Optional[str]:
+    """Point the setup-pah role at a Galaxy token it cannot see on its own.
+
+    The role only stats ``~/.aap-demo/galaxy-token`` (#699), so a token saved
+    with ``aap-demo config secrets set galaxy-token`` - or pointed at by
+    ``GALAXY_TOKEN_FILE``, the Product Demos convention - was invisible to it:
+    setup-pah skipped and portal catalog sync stayed off even though the
+    credential store held a valid token. When such a token exists, return a
+    file path for ``apme_pah_galaxy_token_file``. The value is materialized
+    0600 inside the Ansible temp directory, which the caller's
+    ``TemporaryDirectory`` removes with the playbook run: nothing persists and
+    the token never reaches a vars file or the console.
+    """
+    if str(user_vars.get("apme_pah_galaxy_token_file", "")).strip():
+        return None  # the user's vars file manages this path
+    if (ctx.paths.legacy_dir / _GALAXY_TOKEN_SECRET).is_file():
+        return None  # legacy file: the role default already finds it
+    env_file = str(ctx.env.get("GALAXY_TOKEN_FILE", "")).strip()
+    if env_file and Path(env_file).is_file():
+        return env_file
+    try:
+        stored = ctx.secrets.get(_GALAXY_TOKEN_SECRET) if ctx.secrets.available() else None
+    except Exception:  # noqa: BLE001 - keyring backends raise provider-specific errors
+        ctx.console.warn("Could not read the Galaxy token from the credential store")
+        return None
+    token = "".join((stored or "").split())
+    if not token:
+        return None
+    fd, raw = tempfile.mkstemp(prefix=".galaxy-token.", dir=ansible_tmp)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", closefd=True) as handle:
+            handle.write(token)
+        os.chmod(raw, 0o600)
+    except BaseException:
+        Path(raw).unlink(missing_ok=True)
+        raise
+    return raw
+
+
 def _create_namespace(ctx: AppContext, manifest: dict) -> str:
     name = manifest["metadata"]["name"]
     result = ctx.runner.run(
@@ -727,6 +771,7 @@ class ApmeEapAddon:
                 )
                 env["K8S_AUTH_KUBECONFIG"] = str(ansible_kubeconfig)
                 vars_path = _write_run_vars(ctx, generated_vars)
+                galaxy_token_file = _resolve_galaxy_token_file(ctx, ansible_tmp, user_vars)
                 try:
                     ctx.console.addon_step("Run the APME deployment playbook")
                     result = ctx.runner.run(
@@ -743,6 +788,11 @@ class ApmeEapAddon:
                                     "apme_render_dir": str(Path(ansible_tmp) / "rendered"),
                                     "apme_report_dir": str(_state_dir(ctx)),
                                     **image_overrides,
+                                    **(
+                                        {"apme_pah_galaxy_token_file": galaxy_token_file}
+                                        if galaxy_token_file
+                                        else {}
+                                    ),
                                 }
                             ),
                         ],

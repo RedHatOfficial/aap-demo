@@ -41,8 +41,10 @@
 - name: Warn when setup-pah credentials are missing  # noqa: var-naming[no-role-prefix]
   ansible.builtin.debug:
     msg: >-
-      No ~/.aap-demo/galaxy-token or pah-config.yml found — skipping setup-pah.
-      Portal will still use AAP Automation Hub via ansible.rhaap; run
+      No Galaxy token or pah-config.yml found — skipping setup-pah. Checked the
+      aap-demo credential store too; save a token with
+      `aap-demo config secrets set galaxy-token`, then run `aap-demo enable amce`
+      again. Portal will still use AAP Automation Hub via ansible.rhaap; run
       `aap-demo enable setup-pah` to sync rh-certified collections.
   when: not (apme_pah_credentials_available | bool)
 
