@@ -1,8 +1,14 @@
+---
+type: Decision
+title: AO Uses the Host's Ollama
+description: How Automation Orchestrator reaches a local Ollama service through CRC and which workloads can use it.
+---
+
 # ADR-046: AO Uses the Host's Ollama
 
 **Status**: Accepted
 
-**Date**: 2026-11-20 (Updated: 2026-11-22 and 2026-11-25; see below)
+**Date**: 2026-11-20 (Updated: 2026-11-22, 2026-11-25 and 2026-12-23; see below)
 
 **Authors**: aap-demo maintainers
 
@@ -110,6 +116,26 @@ reachable at the libvirt bridge address, and Ollama must listen there
 (`OLLAMA_HOST`). This path needs its own test before it is documented. Until then,
 Linux users choose `external` with their own URL.
 
+### Security posture
+
+The default setup assumes a single-user demo machine and trusted workloads in the VM.
+[Ollama binds to loopback by default](https://docs.ollama.com/faq). The host uses
+`http://127.0.0.1:11434`. On supported CRC user-mode networks, pods reach the service
+through `192.168.127.254`. Changing the listener or forwarding the port can expand access.
+
+- The default connection uses HTTP without authentication. Other pods with access to the
+  host can also use the API. Treat prompts and model responses as visible to anyone who
+  can observe that traffic.
+- CRC host network access can also expose other loopback services to pods. Set
+  `AAP_DEMO_HOST_NETWORK_ACCESS=false` before creating the VM to disable that path.
+  Changing the setting does not isolate an existing VM.
+- For workloads that require authentication or transport encryption, select the
+  `external` provider with an authenticated HTTPS endpoint.
+
+The Bash and Python connectivity probes use the same UBI Minimal multi-architecture
+manifest digest. When refreshing the image, verify the supported architectures and
+update both references together.
+
 ### The `ollama` addon is removed
 
 - `enable ao` no longer installs anything for the LLM.
@@ -208,5 +234,6 @@ Ollama to the local network.
 - [ADR-040: Shared Addon Framework and Bash Fallback](040-addon-framework-and-bash-fallback.md)
 - [#204](https://github.com/RedHatOfficial/aap-demo/issues/204) — Ollama CPU request kept the pod Pending beside AAP
 - [#144](https://github.com/RedHatOfficial/aap-demo/issues/144) — Ollama rollout ProgressDeadlineExceeded
+- [#397](https://github.com/RedHatOfficial/aap-demo/issues/397) — Host Ollama hardening follow-ups
 - [Qwen2.5-3B license](https://huggingface.co/Qwen/Qwen2.5-3B/commits/main/LICENSE) — Qwen Research License
 - [Ollama API](https://github.com/ollama/ollama/blob/main/docs/api.md) — `/api/version`, `/api/tags`, `/api/show`

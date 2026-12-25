@@ -18,7 +18,8 @@ AO_HOST_OLLAMA_HOST_API="http://127.0.0.1:${AO_HOST_OLLAMA_PORT}"
 AO_HOST_OLLAMA_CLUSTER_URL="http://${AO_HOST_OLLAMA_CLUSTER_HOST}:${AO_HOST_OLLAMA_PORT}/v1"
 AO_HOST_OLLAMA_OLD_NAMESPACE=aap-demo-ollama
 AO_HOST_OLLAMA_CHECK_POD=aap-demo-ollama-check
-AO_HOST_OLLAMA_CHECK_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal:latest
+# UBI 9.9 multi-architecture index. Keep the Python probe in sync.
+AO_HOST_OLLAMA_CHECK_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal@sha256:66d1fdeeb28ccb47a769750494fddba2b23ddbca7dc3958f67ede3ff1d501b3d
 AO_HOST_OLLAMA_INSTALL_HINT="Install Ollama from https://ollama.com/download (on macOS: brew install ollama), start it, pull a model that supports tools (ollama pull <model>), then run aap-demo enable ao again. To use another LLM, set AO_LLM_PROVIDER=external, or AO_LLM_PROVIDER=none to install AO without one."
 
 # A key's value saved in the aap-demo config, if any.

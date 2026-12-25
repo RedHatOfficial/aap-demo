@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
@@ -94,6 +96,19 @@ def test_one_model_is_chosen_saved_and_checked_from_the_cluster(app_ctx) -> None
     assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
     assert overrides["spec"]["securityContext"]["runAsNonRoot"] is True
     assert "docker.io" not in host_ollama.CHECK_IMAGE
+
+
+def test_check_images_use_the_same_immutable_ubi_index() -> None:
+    assert re.fullmatch(
+        r"registry[.]access[.]redhat[.]com/ubi9/ubi-minimal@sha256:[0-9a-f]{64}",
+        host_ollama.CHECK_IMAGE,
+    )
+    include = (Path(__file__).resolve().parents[2] / "includes" / "ao-host-ollama.sh").read_text(
+        encoding="utf-8"
+    )
+    assert re.findall(r"^AO_HOST_OLLAMA_CHECK_IMAGE=(.+)$", include, re.MULTILINE) == [
+        host_ollama.CHECK_IMAGE
+    ]
 
 
 def test_ollama_not_running_says_how_to_install_it(app_ctx) -> None:

@@ -31,7 +31,11 @@ MODEL_OPTION = "ollama_model"
 #: The in-cluster Ollama that earlier releases installed (ADR-024).
 OLD_NAMESPACE = "aap-demo-ollama"
 CHECK_POD = "aap-demo-ollama-check"
-CHECK_IMAGE = "registry.access.redhat.com/ubi9/ubi-minimal:latest"
+#: UBI 9.9 multi-architecture index. Update the Bash probe at the same time.
+CHECK_IMAGE = (
+    "registry.access.redhat.com/ubi9/ubi-minimal"
+    "@sha256:66d1fdeeb28ccb47a769750494fddba2b23ddbca7dc3958f67ede3ff1d501b3d"
+)
 TIMEOUT = 5
 #: Times the model prompt asks again after an answer that names no model.
 ASK_ATTEMPTS = 3
