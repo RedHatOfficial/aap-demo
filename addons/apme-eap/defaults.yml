@@ -52,7 +52,8 @@ apme_github_catalog_org: "Automation-Portal-ACME"
 apme_add_repository_button_enabled: true
 apme_enable_ai: true
 
-# setup-pah / Automation Hub integration (see ~/.aap-demo/galaxy-token and pah-config.yml)
+# setup-pah / Automation Hub integration (credential store, ~/.aap-demo/galaxy-token,
+# or pah-config.yml; enable resolves a stored token into apme_pah_galaxy_token_file)
 apme_pah_run_setup_pah: true
 apme_pah_seed_apme_galaxy_servers: true
 apme_pah_collections_enabled: auto

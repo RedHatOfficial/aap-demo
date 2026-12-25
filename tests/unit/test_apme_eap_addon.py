@@ -16,10 +16,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from keyring.errors import KeyringError
 
 from aap_demo.addons import apme_eap, get, names, needs_cluster
 from aap_demo.core.errors import AddonError, PrerequisiteError
 from aap_demo.exec.runner import CompletedCommand
+
+SENTINEL = "private-galaxy-test-value"
 
 
 def _env(app_ctx) -> None:
@@ -351,6 +354,154 @@ def test_enable_passes_image_overrides_to_playbook(app_ctx, monkeypatch) -> None
     assert auth_path.is_file()
     payload = json.loads(auth_path.read_text(encoding="utf-8"))
     assert "quay.io" in payload["auths"]
+
+
+def _ready_for_enable(app_ctx, monkeypatch) -> None:
+    """Register the commands a clean ``enable amce`` needs, playbook included."""
+    _env(app_ctx)
+    monkeypatch.setattr(
+        "aap_demo.addons.apme_eap.shutil.which",
+        lambda name: f"/usr/bin/{name}",
+    )
+    _cached_venv(app_ctx)
+    _registry_ready(app_ctx)
+    _namespace_missing(app_ctx)
+    _registry_pull_secret_ready(app_ctx)
+    app_ctx.runner.ok(
+        ["kubectl", "config", "view", "--minify", "--flatten", "--raw"],
+        stdout="apiVersion: v1\nkind: Config\n",
+    )
+    app_ctx.runner.ok(["~ansible-playbook$"], stdout="completed\n")
+
+
+def _galaxy_token_snapshot(app_ctx, monkeypatch) -> dict:
+    """Read the inline extra-vars while the playbook runs, temp files still alive."""
+    captured: dict = {}
+    real_run = app_ctx.runner.run
+
+    def spy(argv, **kwargs):
+        for index, arg in enumerate(argv):
+            if arg == "-e" and index + 1 < len(argv) and argv[index + 1].startswith("{"):
+                token_file = json.loads(argv[index + 1]).get("apme_pah_galaxy_token_file")
+                if token_file:
+                    path = Path(token_file)
+                    captured["path"] = path
+                    captured["exists"] = path.is_file()
+                    captured["mode"] = path.stat().st_mode & 0o777 if path.exists() else None
+                    captured["content"] = path.read_text(encoding="utf-8") if path.exists() else ""
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(app_ctx.runner, "run", spy)
+    return captured
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
+def test_enable_materializes_the_stored_galaxy_token_for_setup_pah(app_ctx, monkeypatch) -> None:
+    _ready_for_enable(app_ctx, monkeypatch)
+    app_ctx.secrets.set("galaxy-token", f" \n{SENTINEL}\t\n")
+    captured = _galaxy_token_snapshot(app_ctx, monkeypatch)
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    extra = _extra_vars(_playbook_call(app_ctx))
+    assert extra["apme_pah_galaxy_token_file"] == str(captured["path"])
+    assert captured["exists"] and captured["content"] == SENTINEL
+    assert captured["mode"] == 0o600
+    # The temp directory goes away with the playbook run: nothing persists.
+    assert not captured["path"].exists()
+    assert SENTINEL not in app_ctx.console.stdout + app_ctx.console.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
+def test_enable_legacy_galaxy_token_file_stays_with_the_role(app_ctx, monkeypatch) -> None:
+    _ready_for_enable(app_ctx, monkeypatch)
+    legacy = app_ctx.paths.legacy_dir / "galaxy-token"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(f"{SENTINEL}\n", encoding="utf-8")
+    app_ctx.secrets.set("galaxy-token", "stored-token-elsewhere")
+    captured = _galaxy_token_snapshot(app_ctx, monkeypatch)
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    # The role default already stats the legacy file; the store must not shadow it.
+    assert "apme_pah_galaxy_token_file" not in _extra_vars(_playbook_call(app_ctx))
+    assert not captured
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
+def test_enable_galaxy_token_file_env_passes_through_untouched(
+    app_ctx, monkeypatch, tmp_path
+) -> None:
+    _ready_for_enable(app_ctx, monkeypatch)
+    token_file = tmp_path / "galaxy-token-file"
+    token_file.write_text(SENTINEL, encoding="utf-8")
+    app_ctx.env["GALAXY_TOKEN_FILE"] = str(token_file)
+    captured = _galaxy_token_snapshot(app_ctx, monkeypatch)
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    extra = _extra_vars(_playbook_call(app_ctx))
+    assert extra["apme_pah_galaxy_token_file"] == str(token_file)
+    # Passed through as-is: never copied, never consumed.
+    assert captured["path"] == token_file and captured["content"] == SENTINEL
+    assert token_file.read_text(encoding="utf-8") == SENTINEL
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
+def test_enable_galaxy_store_error_warns_and_continues(app_ctx, monkeypatch) -> None:
+    _ready_for_enable(app_ctx, monkeypatch)
+    real_get = app_ctx.secrets.get
+
+    def flaky_get(name, *args, **kwargs):
+        if name == "galaxy-token":
+            raise KeyringError(SENTINEL)
+        return real_get(name, *args, **kwargs)
+
+    monkeypatch.setattr(app_ctx.secrets, "get", flaky_get)
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    assert "Could not read the Galaxy token" in app_ctx.console.stderr
+    assert "apme_pah_galaxy_token_file" not in _extra_vars(_playbook_call(app_ctx))
+    assert SENTINEL not in app_ctx.console.stdout + app_ctx.console.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
+def test_enable_blank_stored_galaxy_token_keeps_setup_pah_skipped(app_ctx, monkeypatch) -> None:
+    _ready_for_enable(app_ctx, monkeypatch)
+    app_ctx.secrets.set("galaxy-token", "  \n\t ")
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    assert "apme_pah_galaxy_token_file" not in _extra_vars(_playbook_call(app_ctx))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
+def test_enable_user_vars_galaxy_token_path_is_left_alone(app_ctx, monkeypatch) -> None:
+    _ready_for_enable(app_ctx, monkeypatch)
+    user_vars = app_ctx.paths.addon_dir("apme-eap") / "vars.yml"
+    user_vars.parent.mkdir(parents=True, exist_ok=True)
+    user_vars.write_text("apme_pah_galaxy_token_file: /custom/galaxy-token\n", encoding="utf-8")
+    app_ctx.secrets.set("galaxy-token", SENTINEL)
+
+    assert get("apme-eap").enable(app_ctx, argparse.Namespace(addon="apme-eap")) == 0
+
+    assert "apme_pah_galaxy_token_file" not in _extra_vars(_playbook_call(app_ctx))
+
+
+def test_pah_skip_message_points_at_the_credential_store() -> None:
+    root = Path(__file__).resolve().parents[2]
+    tasks_text = (
+        root
+        / "addons"
+        / "apme-eap"
+        / "playbooks"
+        / "roles"
+        / "apme_pah_integration"
+        / "tasks"
+        / "main.yml"
+    ).read_text(encoding="utf-8")
+    assert "aap-demo config secrets set galaxy-token" in tasks_text
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="AMCE requires a macOS or Linux control node")
