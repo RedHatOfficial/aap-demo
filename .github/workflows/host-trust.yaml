@@ -5,7 +5,6 @@ name: Host Trust Tests
 # the runner's trust store, so tests/system is opt-in and not part of Unit.
 on:
   pull_request:
-    branches: [main, master]
     paths:
       - 'src/aap_demo/cluster/ingress_ca.py'
       - 'src/aap_demo/exec/runner.py'

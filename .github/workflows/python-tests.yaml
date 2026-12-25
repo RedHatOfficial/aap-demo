@@ -3,7 +3,6 @@ name: Python Unit Tests
 
 on:
   pull_request:
-    branches: [main, master]
     paths:
       - 'src/**'
       - 'powershell/install.ps1'
